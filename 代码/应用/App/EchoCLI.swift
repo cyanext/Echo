@@ -60,6 +60,7 @@ enum EchoCLI {
             default: throw Fail(text: "没有「\(a.cmd)」这个命令，运行 ech help 查看用法")
             }
             if a.flags.contains("help") { out = help }
+            if !a.flags.contains("json"), !a.flags.contains("help"), let n = staleNotice(a.cmd) { out += "\n\n" + n }
             if !a.flags.contains("json"), let n = skillNotice() { out += "\n\n" + n }
             print(out)
             return 0
@@ -283,6 +284,22 @@ enum EchoCLI {
         return (String(ref[..<i]), String(ref[ref.index(after: i)...]))
     }
 
+    /// 这次命令读的是哪个会话（resolve 记下），提示备份旧了时用
+    nonisolated(unsafe) static var resolved: (sid: String, computer: String)?
+
+    /// 读的是备份：本机的会话在上次备份之后又有新内容时提醒一句，要查到先 ech backup。
+    /// find、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
+    static func staleNotice(_ cmd: String) -> String? {
+        guard ["find", "list", "segs", "read", "context"].contains(cmd) else { return nil }
+        let pending = EchoBackup.pending()
+        guard let latest = pending.map(\.changed).max() else { return nil }
+        if cmd == "find" || cmd == "list" {
+            return "（本机有 \(pending.count) 个会话在上次备份之后又有新内容，最近写到 \(bj(latest, "M月d日 HH:mm"))，这里查不到：先运行 ech backup）"
+        }
+        guard let r = resolved, r.computer == EchoPrefs.computerName, let mine = pending.first(where: { $0.sid == r.sid }) else { return nil }
+        return "（这个会话在上次备份之后又有新内容，写到 \(bj(mine.changed, "M月d日 HH:mm"))，这里读到的是旧的：先运行 ech backup）"
+    }
+
     /// 会话 ID 前缀或备份文件路径 → 索引里的文件
     static func resolve(_ db: EchoDB, _ key: String) throws -> (fid: Int, path: String, title: String, sid: String, computer: String) {
         var found: [(Int, String, String, String, String)] = []
@@ -298,6 +315,7 @@ enum EchoCLI {
             throw Fail(text: "「\(key)」在几台电脑上各有新内容（分叉了），写成 会话@电脑名：\n" + found.map { "  \(short($0.3))@\($0.4)  \($0.2)" }.joined(separator: "\n"))
         }
         if found.count > 1 { throw Fail(text: "「\(key)」对上了几个会话，写长一点：\n" + found.map { "  \($0.3)  \($0.2)" }.joined(separator: "\n")) }
+        resolved = (found[0].3, found[0].4)
         return found[0]
     }
 
