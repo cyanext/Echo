@@ -1,4 +1,4 @@
-// 命令行工具 ech（需求 需求文档/版本需求/v0.9.0-ech命令和skill.html）：和应用同一个程序，用 ech 这个名字调用时走这里，不开窗口。
+// 命令行工具 ech（需求 需求文档/版本需求/v0.9.0-ech命令和skill.html，按时间列会话的改动见 待定-ech周报摘要.html）：和应用同一个程序，用 ech 这个名字调用时走这里，不开窗口。
 // 查询命令只读备份、本机索引和总览数据；backup 和回响的「立即备份」同一套；mv 和左栏目录右键「改名」同一套。输出纯文本，给各家 AI 读，--json 给脚本用。
 import Foundation
 
@@ -21,7 +21,7 @@ enum EchoCLI {
                 if x.hasPrefix("--") {
                     let k = String(x.dropFirst(2))
                     if let eq = k.firstIndex(of: "=") { opt[String(k[..<eq])] = String(k[k.index(after: eq)...]) }
-                    else if ["json", "tools", "dry-run", "help"].contains(k) { flags.insert(k) }
+                    else if ["json", "tools", "dry-run", "help", "detail"].contains(k) { flags.insert(k) }
                     else if i + 1 < a.count { opt[k] = a[i + 1]; i += 1 }
                 } else if x == "-h" { flags.insert("help") }
                 else if cmd.isEmpty { cmd = x } else { pos.append(x) }
@@ -35,6 +35,8 @@ enum EchoCLI {
 
     /// 返回退出码；输出写到标准输出，出错写到标准错误
     static func main(_ argv: [String]) -> Int32 {
+        // 终端里设了别的时区（TZ）时不跟它走：总览数据按天分用的是系统时区，ech backup、ech index 重算时要和回响算的一样
+        if getenv("TZ") != nil { unsetenv("TZ"); NSTimeZone.resetSystemTimeZone() }
         let a = Args(argv)
         // 设置里的备份位置是一台电脑的备份文件夹（应用还没启动改过来）：这次按上一级读，设置不动
         let stored = EchoPrefs.backupRoot.standardizedFileURL, fixed = EchoLayout.sharedRoot(stored)
@@ -73,7 +75,7 @@ enum EchoCLI {
     static let help = """
     ech：查回响备份里的会话（只读），和备份
       ech find <关键词> [--app claude|codex] [--since 日期] [--project 词] [--limit 20] [--tools]   按关键词找会话和段（默认只找对话，--tools 连工具调用一起找）
-      ech list [--since 日期] [--until 日期] [--project 词] [--app 名]                  按时间列会话、消息、Token、提交（默认最近 7 天）
+      ech list [--since 日期] [--until 日期] [--project 词] [--app 名] [--detail]       按时间列会话、消息、Token、提交和版本（默认最近 7 天）；--detail 每个会话带上这几天各段做了什么
       ech segs <会话>                                列一个会话的分段（每段一个引用，如 ce57ce36#3）
       ech read <引用> [--tools]                       把一段读成对话文字：ce57ce36#3 第 3 段，ce57ce36#L1200-1500 这几行，只写会话读最后一段
       ech context <会话> [--tools]                    续上一个会话：最近一次压缩的阶段总结和之后的对话
@@ -84,7 +86,7 @@ enum EchoCLI {
       ech schema [命令]                              各命令的参数（JSON）
       ech install-skill                              装 ech skill：~/.claude/skills/ech，有 Codex 时也装到 ~/.codex/skills/ech
     日期写 2026-11-16、2026/11/16、11-16（今年），或 7d（最近 7 天，含今天），按北京时间、含两头。
-    <会话> 写会话 ID（前 8 位就够）或备份文件路径；find、segs、list 的每一条都带引用，复制给 read 就行。输出超过 \(pageChars) 字时分页，加 --page 2 看下一页；加 --json 输出 JSON。
+    <会话> 写会话 ID（前 8 位就够）或备份文件路径；find、segs、list 的每一条都带引用，复制给 read 就行。输出超过 \(pageChars) 字时分页，加 --page 2 看下一页；加 --json 输出 JSON，里面的时间都是北京时间（+08:00）。
     """
 
     // MARK: 公共
@@ -119,6 +121,14 @@ enum EchoCLI {
         f.locale = Locale(identifier: "zh_CN"); f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.dateFormat = fmt
         return f.string(from: d)
     }
+
+    /// JSON 里的时间统一写成北京时间：2026-11-22T14:03:05+08:00。认不出的原样返回
+    static func iso(_ ts: String) -> String {
+        guard let d = EchoTime.parse(ts) else { return ts }
+        return iso(d.timeIntervalSince1970)
+    }
+
+    static func iso(_ t: Double) -> String { bj(Date(timeIntervalSince1970: t), "yyyy-MM-dd'T'HH:mm:ssxxx") }
 
     static func indexHead(_ db: EchoDB) -> String {
         EchoIndex.updated(db).map { "索引更新于 " + bj($0, "M月d日 HH:mm") } ?? "索引还没建好"
@@ -212,7 +222,7 @@ enum EchoCLI {
         if a.flags.contains("json") {
             return json(try hits.map { h -> [String: Any] in
                 let (n, v) = try seg(h)
-                return ["ref": "\(short(h.sid))#\(n)", "session": h.sid, "title": h.title, "computer": h.computer, "app": h.app, "seg": n, "versions": v, "line": h.line, "role": h.role, "ts": h.ts, "text": snippet(h.text, around: anchor)]
+                return ["ref": "\(short(h.sid))#\(n)", "session": h.sid, "title": h.title, "computer": h.computer, "app": h.app, "seg": n, "versions": v, "line": h.line, "role": h.role, "ts": iso(h.ts), "text": snippet(h.text, around: anchor)]
             })
         }
         guard !hits.isEmpty else { return indexHead(db) + "\n没有找到「\(q)」。今天刚聊的内容要先运行 ech backup。" }
@@ -268,7 +278,13 @@ enum EchoCLI {
         try db.rows("SELECT n, l0, l1, t0, t1, vers, head, kind FROM segs WHERE fid=? ORDER BY n", [f.fid]) { s in
             list.append(["n": s.int(0), "l0": s.int(1), "l1": s.int(2), "t0": s.text(3), "t1": s.text(4), "versions": s.text(5), "head": s.text(6), "kind": s.text(7)])
         }
-        if a.flags.contains("json") { return json(["session": f.sid, "title": f.title, "segs": list]) }
+        if a.flags.contains("json") {
+            return json(["session": f.sid, "title": f.title, "segs": list.map { s -> [String: Any] in
+                var s = s
+                s["t0"] = iso(s["t0"] as? String ?? ""); s["t1"] = iso(s["t1"] as? String ?? "")
+                return s
+            }])
+        }
         var out = ["\(f.title) · \(f.computer) · \(short(f.sid))，\(list.count) 段（\(indexHead(db))）"]
         for s in list {
             let v = s["versions"] as! String
@@ -383,66 +399,201 @@ enum EchoCLI {
             default: break
             }
         }
-        if a.flags.contains("json") { return json(["session": f.sid, "title": f.title, "range": label, "items": items]) }
+        if a.flags.contains("json") {
+            return json(["session": f.sid, "title": f.title, "range": label, "items": items.map { it -> [String: Any] in
+                var it = it
+                it["ts"] = iso(it["ts"] as? String ?? "")
+                return it
+            }])
+        }
         if out.count == 1 { out.append("（这一段没有对话）") }
         return paged(out.joined(separator: "\n"), a, shell(again + (tools ? ["--tools"] : [])))
     }
 
     // MARK: list
 
+    /// 一次提交：提交号前 7 位（会话里提交时没有输出的为空）、时间、说明第一行、在哪个项目里、是不是只在会话里有（本机仓库里没有）
+    struct ListCommit { var hash: String; var time: Double; var subject: String; var repo: String; var sessionOnly = false }
+
     static func list(_ a: Args) throws -> String {
         guard let data = EchoStats.loadLast(), let d = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Fail(text: "还没有总览数据：先运行 ech backup（或打开回响看一次总览）")
         }
         let (from, to) = try dayRange(a.opt["since"], a.opt["until"])
+        let detail = a.flags.contains("detail")
         let sessions = d["sessions"] as? [[String: Any]] ?? [], commits = d["commits"] as? [[String: Any]] ?? []
-        // 提交归到哪个会话：生成总览数据时算好的 o（EchoStats.owner），和总览一致
-        var byS: [String: [[String: Any]]] = [:]
+        var offsets: [Int: Int] = [:]
+        func inRange(_ t: Double) -> Bool { let day = EchoStats.localDay(t, &offsets); return day >= from && day <= to }
+        // 本机仓库里的提交归到哪个会话：生成总览数据时算好的 o（EchoStats.owner），和总览一致
+        var byS: [String: [ListCommit]] = [:], owned = Set<String>(), mods = Set<String>()
+        var ownedAt: [String: [Double]] = [:]     // 说明（commitKey）→ 本机仓库里这样写的提交各在什么时候
+        var latest: [String: Double] = [:]        // 电脑和项目 → 这台电脑在这个项目里、本机仓库里有的最后一次提交
+        let computerOf = Dictionary(sessions.map { ($0["id"] as? String ?? "", $0["c"] as? String ?? "") }, uniquingKeysWith: { a, _ in a })
         for c in commits {
-            let day = String((c["d"] as? String ?? "").prefix(10))
-            guard day >= from, day <= to, let o = c["o"] as? String else { continue }
-            byS[o, default: []].append(c)
+            let subject = c["s"] as? String ?? "", repo = c["p"] as? String ?? ""
+            for k in EchoIndex.versionKeys(subject) { mods.insert(module(k)) }
+            guard let o = c["o"] as? String, let t = EchoStats.epoch(c["d"] as? String ?? "") else { continue }
+            let hash = String((c["h"] as? String ?? "").prefix(7))
+            owned.insert(hash)
+            ownedAt[EchoStats.commitKey(subject), default: []].append(t)
+            let who = (computerOf[o] ?? "") + "\n" + repo
+            latest[who] = max(latest[who] ?? 0, t)
+            if inRange(t) { byS[o, default: []].append(ListCommit(hash: hash, time: t, subject: subject, repo: repo)) }
         }
-        struct Row { var last: String; var proj: String; var title: String; var m: Int; var tok: Double; var commits: [[String: Any]]; var sid: String; var app: String; var computer: String }
+        // 会话里做的提交（索引里的）：另一台电脑上提交的、本机没有这个仓库的，总览数据里没有，从这里补
+        let db = try? openIndex()
+        let commitQ = try db?.prepare("SELECT c.ts, c.hash, c.subject, c.dir FROM commits c JOIN files f ON f.id = c.fid WHERE f.path = ? ORDER BY c.line")
+        let segQ = try db?.prepare("SELECT s.n, s.t0, s.t1, s.vers, s.head, s.kind FROM segs s JOIN files f ON f.id = s.fid WHERE f.path = ? ORDER BY s.n")
+        if detail, db == nil { throw Fail(text: "还没有索引，--detail 列不出各段：先运行 ech backup") }
+        var seenExtra = Set<String>()   // 复制、分叉出来的会话带着原会话的记录：同一次提交只算给先列到的那个
+        /// 一个会话里做了、总览数据里没有的提交。这几种不算：
+        /// 本机仓库里有的（提交号对得上，或说明一样、时间差半小时以内：输出没留下提交号的、分叉会话带过来的）；
+        /// 后来改写掉的（合并成几条、修改提交）：同一台电脑在这个项目里更晚的提交本机仓库里已经有了，这条却没有
+        func extra(_ path: String, _ computer: String) throws -> [ListCommit] {
+            guard let q = commitQ else { return [] }
+            var out: [ListCommit] = []
+            try q.bind([path])
+            while try q.step() {
+                guard let t = EchoStats.epoch(q.text(0)), inRange(t) else { continue }
+                let hash = q.text(1), subject = q.text(2)
+                for k in EchoIndex.versionKeys(subject) { mods.insert(module(k)) }
+                if !hash.isEmpty, owned.contains(hash) { continue }
+                let key = EchoStats.commitKey(subject)
+                if ownedAt[key]?.contains(where: { abs($0 - t) <= 1800 }) == true { continue }
+                let repo = repoName(q.text(3))
+                if let l = latest[computer + "\n" + repo], l > t + 1800 { continue }
+                if !seenExtra.insert(hash.isEmpty ? "m:\(key)@\(q.text(0))" : hash).inserted { continue }
+                out.append(ListCommit(hash: hash, time: t, subject: subject, repo: repo, sessionOnly: true))
+            }
+            return out
+        }
+        struct Row { var last: String; var proj: String; var title: String; var m: Int; var tok: Double; var commits: [ListCommit]; var sid: String; var app: String; var computer: String; var path: String }
         var rows: [Row] = []
-        for s in sessions {
+        // 从最早开始的会话算起（和总览算 Token 一样）：复制、分叉出来的会话带着的提交算给原来那个
+        func began(_ s: [String: Any]) -> Double { (s["days"] as? [String: [String: Any]] ?? [:]).values.compactMap { $0["a"] as? Double }.min() ?? 0 }
+        for s in sessions.sorted(by: { (began($0), $0["id"] as? String ?? "") < (began($1), $1["id"] as? String ?? "") }) {
             let days = (s["days"] as? [String: [String: Any]] ?? [:]).filter { $0.key >= from && $0.key <= to }
             guard !days.isEmpty else { continue }
             if let app = a.opt["app"], (s["a"] as? String ?? "claude") != app { continue }
             if let p = a.opt["project"], !(s["d"] as? String ?? "").contains(p), !(s["p"] as? String ?? "").contains(p) { continue }
             let id = s["id"] as? String ?? ""
+            var cs = byS[id] ?? []
+            cs += try extra(id, s["c"] as? String ?? "")
+            cs.sort { $0.time < $1.time }
             let m = days.values.reduce(0) { $0 + ($1["m"] as? Int ?? 0) }
-            if m == 0, tok(s, from, to) == 0, byS[id] == nil { continue }   // 空会话不列
+            if m == 0, tok(s, from, to) == 0, cs.isEmpty { continue }   // 空会话不列
             // AI 一次都没回复的 Claude 会话（测试、开了就关）不列；Claude 每次回复都记 Token，Codex 的旧会话不记，不按这条筛
-            if (s["a"] as? String ?? "claude") == "claude", tok(s, "", "9") == 0, byS[id] == nil { continue }
+            if (s["a"] as? String ?? "claude") == "claude", tok(s, "", "9") == 0, cs.isEmpty { continue }
             rows.append(Row(last: days.keys.max()!, proj: s["d"] as? String ?? "", title: s["t"] as? String ?? "", m: m, tok: tok(s, from, to),
-                            commits: byS[id] ?? [], sid: sessionID(id), app: s["a"] as? String ?? "claude", computer: s["c"] as? String ?? ""))
+                            commits: cs, sid: sessionID(id), app: s["a"] as? String ?? "claude", computer: s["c"] as? String ?? "", path: id))
         }
         rows.sort { $0.last != $1.last ? $0.last > $1.last : $0.tok > $1.tok }
-        func vers(_ cs: [[String: Any]]) -> [String] {
+        func vers(_ cs: [ListCommit]) -> [String] {
             var v: [String] = []
-            for c in cs.sorted(by: { ($0["d"] as? String ?? "") < ($1["d"] as? String ?? "") }) {
-                if let k = EchoIndex.versionKey(c["s"] as? String ?? ""), !v.contains(k) { v.append(k) }
+            for c in cs {
+                for k in EchoIndex.versionKeys(c.subject) {
+                    // 说明里只写了号码的（v0.8.1 左栏日期筛选）是这个项目的版本，前面写上项目名，免得几个项目的号码混在一起
+                    let x = module(k).isEmpty && !c.repo.isEmpty ? c.repo + " " + k : canonical(k, mods)
+                    if !v.contains(x) { v.append(x) }
+                }
             }
             return v
         }
+        /// 这个会话在日期范围里的各段：没有第一句也没有版本的不列
+        func segs(_ r: Row) throws -> [[String: Any]] {
+            guard detail, let q = segQ else { return [] }
+            var out: [[String: Any]] = []
+            try q.bind([r.path])
+            while try q.step() {
+                let t0 = EchoStats.epoch(q.text(1)) ?? 0, t1 = EchoStats.epoch(q.text(2)) ?? t0
+                let d0 = EchoStats.localDay(t0, &offsets), d1 = EchoStats.localDay(t1, &offsets)
+                guard d1 >= from, d0 <= to, !(q.text(3).isEmpty && q.text(4).isEmpty) else { continue }
+                out.append(["n": q.int(0), "ref": "\(short(r.sid))#\(q.int(0))", "t0": q.text(1), "t1": q.text(2), "versions": q.text(3), "head": q.text(4), "kind": q.text(5)])
+            }
+            return out
+        }
+        func repos(_ cs: [ListCommit]) -> [(String, Int)] {
+            var order: [String] = [], n: [String: Int] = [:]
+            for c in cs { if n[c.repo] == nil { order.append(c.repo) }; n[c.repo, default: 0] += 1 }
+            return order.map { ($0, n[$0]!) }.sorted { $0.1 > $1.1 }
+        }
         if a.flags.contains("json") {
-            return json(["from": from, "to": to, "sessions": rows.map { r -> [String: Any] in
-                ["last": r.last, "project": r.proj, "title": r.title, "messages": r.m, "tokens": Int(r.tok), "session": r.sid, "app": r.app, "computer": r.computer,
-                 "versions": vers(r.commits), "commits": r.commits.map { ["hash": String(($0["h"] as? String ?? "").prefix(7)), "time": $0["d"] ?? "", "subject": $0["s"] ?? ""] }]
+            return json(["from": from, "to": to, "sessions": try rows.map { r -> [String: Any] in
+                var one: [String: Any] = ["last": r.last, "project": r.proj, "title": r.title, "messages": r.m, "tokens": Int(r.tok), "session": r.sid, "app": r.app, "computer": r.computer,
+                 "versions": vers(r.commits), "repos": repos(r.commits).map(\.0),
+                 "commits": r.commits.map { ["hash": $0.hash, "time": iso($0.time), "subject": $0.subject, "repo": $0.repo] }]
+                if detail {
+                    one["segs"] = try segs(r).map { s -> [String: Any] in
+                        var s = s
+                        s["t0"] = iso(s["t0"] as? String ?? ""); s["t1"] = iso(s["t1"] as? String ?? "")
+                        return s
+                    }
+                }
+                return one
             }])
         }
         let tm = rows.reduce(0) { $0 + $1.m }, tt = rows.reduce(0.0) { $0 + $1.tok }, tc = rows.reduce(0) { $0 + $1.commits.count }
-        var out = ["\(from) 至 \(to)：\(rows.count) 个会话，我的消息 \(tm) 条，Token \(fmtTok(tt))，提交 \(tc) 次（总览数据）"]
+        let only = rows.reduce(0) { $0 + $1.commits.filter(\.sessionOnly).count }
+        var out = ["\(from) 至 \(to)：\(rows.count) 个会话，我的消息 \(tm) 条，Token \(fmtTok(tt))，提交 \(tc) 次" + (only > 0 ? "（其中 \(only) 次本机仓库里没有，按会话里的记录算）" : "")]
         for r in rows {
             let v = vers(r.commits)
             var line = "\(r.last.dropFirst(5)) \(r.proj) · \(r.title) · \(r.m) 条 · \(fmtTok(r.tok))"
-            if !r.commits.isEmpty { line += " · 提交 \(r.commits.count)" + (v.isEmpty ? "" : "（\(versText(v))）") }
+            if !r.commits.isEmpty {
+                let rs = repos(r.commits)
+                line += " · 提交 \(r.commits.count)（" + (rs.count == 1 ? rs[0].0 : rs.map { "\($0.0) \($0.1)" }.joined(separator: "、")) + "）"
+                if !v.isEmpty { line += " · 版本 " + versText(v) }
+            }
             line += " · \(short(r.sid))"
             out.append(line)
+            for s in try segs(r) {
+                let ver = s["versions"] as? String ?? "", head = s["head"] as? String ?? ""
+                out.append("    \(s["ref"]!)  \(hm(s["t0"] as? String ?? "")) 至 \(hm(s["t1"] as? String ?? ""))" + (ver.isEmpty ? "" : "  版本 " + ver))
+                if !head.isEmpty { out.append("      " + head) }
+            }
         }
         if rows.isEmpty { out.append("这段时间没有会话") }
-        return paged(out.joined(separator: "\n"), a, shell(["ech", "list"] + a.opt.filter { $0.key != "page" }.flatMap { ["--" + $0.key, $0.value] }))
+        else if detail { out.append("\n读某一段：ech read <会话>#<段号>；接着某个会话的最新进展：ech context <会话>") }
+        return paged(out.joined(separator: "\n"), a, shell(["ech", "list"] + a.opt.filter { $0.key != "page" }.flatMap { ["--" + $0.key, $0.value] } + (detail ? ["--detail"] : [])))
+    }
+
+    /// 版本「后台接口 0.14.2」里的模块名；只有号码的（0.8.1）是空
+    static func module(_ key: String) -> String {
+        guard let i = key.lastIndex(of: " ") else { return "" }
+        return String(key[..<i])
+    }
+
+    /// 模块名里带着另一个模块名的，归到那个模块：「记录文件管理 0.17.2」「下载页换成应用 0.13.1」「主页版本号改成 0.12.2」是在说文件管理、应用、主页的那一版，不是新模块。
+    /// mods 是这份数据里出现过的全部模块名；先看结尾，再看开头，最后看中间，同一种里取最长的
+    static func canonical(_ key: String, _ mods: Set<String>) -> String {
+        var m = module(key)
+        guard !m.isEmpty else { return key }
+        let num = key.dropFirst(m.count)
+        for _ in 0..<3 {   // 归过去的那个名字里可能还带着更短的模块名（伙伴云 NAS 应用改 → 伙伴云 NAS 应用 → 应用）
+            let cand = mods.filter { $0.count >= 2 && $0 != m && m.contains($0) }
+            func best(_ ok: (String) -> Bool) -> String? { cand.filter(ok).max { ($0.count, $1) < ($1.count, $0) } }
+            guard let hit = best({ m.hasSuffix($0) }) ?? best({ m.hasPrefix($0) }) ?? best({ _ in true }) else { break }
+            m = hit
+        }
+        return m + num
+    }
+
+    nonisolated(unsafe) private static var repoNames: [String: String] = [:]
+
+    /// 会话里提交时所在的文件夹 → 项目名，和总览里提交的项目同一套（EchoStats.project）：分支工作区算主目录的；
+    /// 本机有这个文件夹时往上找到仓库根再取，没有时（另一台电脑上的）直接按路径取
+    static func repoName(_ dir: String) -> String {
+        if let hit = repoNames[dir] { return hit }
+        var d = EchoStats.localized(dir)
+        if let r = d.range(of: "/.worktrees/") { d = String(d[..<r.lowerBound]) }
+        let fm = FileManager.default, home = NSHomeDirectory()
+        var cur = d
+        while cur.count > 1, cur != home {
+            if fm.fileExists(atPath: cur + "/.git") { d = cur; break }
+            cur = (cur as NSString).deletingLastPathComponent
+        }
+        let name = EchoStats.project(d)
+        repoNames[dir] = name
+        return name
     }
 
     /// 会话 ID 的短写法，用在引用里：Claude Code 的取前 8 位；Codex 的是按时间排的 UUIDv7，前 8 位约一分钟才变，取前 13 位
@@ -457,9 +608,18 @@ enum EchoCLI {
         return name.hasPrefix("rollout-") ? String(name.suffix(36)) : name
     }
 
-    /// 版本号多了只写头尾：0.1.0 至 0.8.2 共 14 个版本
+    /// 版本按模块合起来写，一个模块超过 3 个只写头尾：文件管理 0.17.2 至 0.19.0（7 个）、公共层 0.13.2、0.13.3
     static func versText(_ v: [String]) -> String {
-        v.count <= 4 ? v.joined(separator: "、") : "\(v.first!) 至 \(v.last!) 共 \(v.count) 个版本"
+        var order: [String] = [], nums: [String: [String]] = [:]
+        for k in v {
+            let m = module(k)
+            if nums[m] == nil { order.append(m) }
+            nums[m, default: []].append(m.isEmpty ? k : String(k.dropFirst(m.count + 1)))
+        }
+        return order.map { m in
+            let n = nums[m]!
+            return (m.isEmpty ? "" : m + " ") + (n.count <= 3 ? n.joined(separator: "、") : "\(n.first!) 至 \(n.last!)（\(n.count) 个）")
+        }.joined(separator: "、")
     }
 
     /// 一个会话在日期范围里的 Token 合计（各模型的输入、输出、读缓存、写缓存加起来）
@@ -568,9 +728,10 @@ enum EchoCLI {
     static let commands: [[String: Any]] = [
         ["command": "find", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的", "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
          "options": [["name": "--app", "values": "claude | codex"], ["name": "--since", "values": "2026-11-16 | 2026/11/16 | 11-16 | 7d"], ["name": "--project", "desc": "项目路径里的词"], ["name": "--tools", "desc": "连工具调用和命令一起找"], ["name": "--limit", "default": 20], ["name": "--page"], ["name": "--json"]]],
-        ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据）",
-         "options": [["name": "--since", "default": "7d", "values": "2026-11-16 | 2026/11/16 | 11-16 | 7d"], ["name": "--until", "default": "今天", "values": "2026-11-22 | 11-22"], ["name": "--project"], ["name": "--app"], ["name": "--page"], ["name": "--json"]]],
-        ["command": "segs", "summary": "列一个会话的分段：段号、起止行、时间、版本、第一句（只读）", "args": [["name": "会话", "required": true, "desc": "会话 ID 前 8 位或备份文件路径"]], "options": [["name": "--json"]]],
+        ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据；本机仓库里没有的提交按会话里的记录补上）。JSON 里每次提交带项目 repo",
+         "options": [["name": "--since", "default": "7d", "values": "2026-11-16 | 2026/11/16 | 11-16 | 7d"], ["name": "--until", "default": "今天", "values": "2026-11-22 | 11-22"], ["name": "--project"], ["name": "--app"],
+                     ["name": "--detail", "desc": "每个会话带上日期范围里的各段：引用、起止时间、版本、这一段做了什么（回顾，没有时取第一句话）"], ["name": "--page"], ["name": "--json"]]],
+        ["command": "segs", "summary": "列一个会话的分段：段号、起止行、时间、版本、这一段做了什么（回顾，没有时取第一句话；只读）", "args": [["name": "会话", "required": true, "desc": "会话 ID 前 8 位或备份文件路径"]], "options": [["name": "--json"]]],
         ["command": "read", "summary": "把一段读成对话文字（只读）", "args": [["name": "引用", "required": true, "desc": "会话#段号（ce57ce36#3）、会话#L起-止（ce57ce36#L1200-1500），只写会话读最后一段"]],
          "options": [["name": "--tools", "desc": "带上工具输出，每条前 2000 字"], ["name": "--page"], ["name": "--json"]]],
         ["command": "context", "summary": "续上一个会话：最近一次压缩的阶段总结和之后的全部对话，新会话开头读它就能接着做（只读）",
