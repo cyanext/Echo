@@ -187,14 +187,17 @@ enum EchoStats {
     }
 
     /// 一条命令里 git commit 的说明原文（-m "…"、-m '…'、heredoc 的第一行）
-    static func commitTexts(in cmd: String) -> [String] {
+    static func commitTexts(in cmd: String) -> [String] { commitMatches(in: cmd).map(\.text) }
+
+    /// 同上，带上每次提交在命令里的位置（说明结束的地方：前面可能连着别的 git 命令，开头不准），按提交时所在的文件夹分时用
+    static func commitMatches(in cmd: String) -> [(at: Int, text: String)] {
         guard cmd.contains("commit") else { return [] }
         let ns = cmd as NSString
         return commitMsg.matches(in: cmd, range: NSRange(location: 0, length: ns.length)).compactMap { m in
             guard let r = (2...4).map({ m.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { return nil }
             var msg = ns.substring(with: r)
             if m.range(at: 3).location != NSNotFound { msg = msg.replacingOccurrences(of: "\\\"", with: "\"") }
-            return msg
+            return (m.range.upperBound, msg)
         }
     }
 
@@ -340,18 +343,45 @@ enum EchoStats {
     }
 
     /// 会话归到哪个项目：和左栏目录树同一套路径，取大目录下面那一级（~/Desktop/项目代码/NAS/伙伴云NAS应用 → NAS）；
-    /// 以「.」开头的目录（.worktrees）算进上一级
+    /// 以「.」开头的目录（.worktrees）算进上一级。仓库根比这一级浅时取仓库根（~/code/NAS/伙伴云NAS应用 → NAS）；
+    /// 另一台电脑上的路径（/Users/别的名字/…）按本机的家目录看，两台电脑的同一个项目归到一起
     static func project(_ path: String) -> String {
         if let a = EchoPath.alias[EchoPath.real(path)] { return a }
-        let comps = EchoPath.parts(path).comps
+        let (home, comps) = EchoPath.parts(localized(path))
+        if home, let i = shallowRepo(comps) { return comps[i] }
         return comps.count >= 3 ? comps[2] : comps.last ?? "~"
     }
 
-    /// 总览卡片上写的路径：大目录加项目（~/Desktop/项目代码/NAS/伙伴云NAS应用 → 项目代码/NAS）
+    /// 总览卡片上写的路径：大目录加项目（~/Desktop/项目代码/NAS/伙伴云NAS应用 → 项目代码/NAS，~/code/NAS/伙伴云NAS应用 → code/NAS）
     static func projectPath(_ path: String) -> String {
         if let a = EchoPath.alias[EchoPath.real(path)] { return a }
-        let comps = EchoPath.parts(path).comps
+        let (home, comps) = EchoPath.parts(localized(path))
+        if home, let i = shallowRepo(comps) { return i == 0 ? comps[0] : comps[i - 1] + "/" + comps[i] }
         return comps.count >= 3 ? comps[1] + "/" + comps[2] : comps.last ?? "~"
+    }
+
+    /// 另一台电脑的家目录换成本机的：/Users/别的名字/code/NAS → ~/code/NAS
+    static func localized(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        guard path.hasPrefix("/Users/"), path != home, !path.hasPrefix(home + "/") else { return path }
+        let c = path.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: true)
+        return c.count == 3 ? home + "/" + c[2] : home
+    }
+
+    nonisolated(unsafe) private static var repoCache: [String: Int] = [:]   // -1：前两级里没有仓库根
+    private static let repoLock = NSLock()
+
+    /// 家目录下前两级里有没有仓库根（带 .git），有的话在第几级（comps 是家目录下面的各级）；层数不够时没有
+    private static func shallowRepo(_ comps: [String]) -> Int? {
+        guard comps.count >= 2 else { return nil }
+        let key = comps.prefix(2).joined(separator: "/")
+        repoLock.lock(); let hit = repoCache[key]; repoLock.unlock()
+        if let hit { return hit < 0 ? nil : hit }
+        let fm = FileManager.default, home = NSHomeDirectory()
+        var found = -1
+        for i in 0..<2 where fm.fileExists(atPath: home + "/" + comps.prefix(i + 1).joined(separator: "/") + "/.git") { found = i; break }
+        repoLock.lock(); repoCache[key] = found; repoLock.unlock()
+        return found < 0 ? nil : found
     }
 
     // MARK: Git
@@ -462,8 +492,8 @@ enum EchoStats {
 
     /// skipCloud：会话文件或它的子代理记录只在 iCloud 云端、缓存里又没有的，这次不算，记进 waiting 并叫 iCloud 下载（应用里用，见 EchoCloud）
     static func build(_ sessions: [EchoSession], deleted: [EchoDeletedSession] = [], skipCloud: Bool) -> (data: Data, waiting: [String]) {
-        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存6.json")   // 2：加了每天的起止时间；3：加了提交号；4：插话算进我的消息；5：算子代理的 Token、记请求 ID；6：再记消息的 uuid
-        for v in 2...5 { try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent("总览缓存\(v).json")) }   // 旧版的缓存用不上了
+        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存7.json")   // 2：加了每天的起止时间；3：加了提交号；4：插话算进我的消息；5：算子代理的 Token、记请求 ID；6：再记消息的 uuid；7：终端带别的时区时 ech 算的按天分不对，重算
+        for v in 2...6 { try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent("总览缓存\(v).json")) }   // 旧版的缓存用不上了
         let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoStatsCache.self, from: $0) } ?? EchoStatsCache()
         var fresh = EchoStatsCache()
         var list: [[String: Any]] = []
