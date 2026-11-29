@@ -455,8 +455,11 @@ enum EchoStats {
 
     /// skipCloud：会话文件或它的子代理记录只在 iCloud 云端、缓存里又没有的，这次不算，记进 waiting 并叫 iCloud 下载（应用里用，见 EchoCloud）
     static func build(_ sessions: [EchoSession], deleted: [EchoDeletedSession] = [], skipCloud: Bool) -> (data: Data, waiting: [String]) {
-        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存7.json")   // 2：加了每天的起止时间；3：加了提交号；4：插话算进我的消息；5：算子代理的 Token、记请求 ID；6：再记消息的 uuid；7：终端带别的时区时 ech 算的按天分不对，重算
-        for v in 2...6 { try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent("总览缓存\(v).json")) }   // 旧版的缓存用不上了
+        // 缓存的结构变了就换文件名，旧名字的直接删，不迁移：全部从备份重算
+        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存7.json")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: EchoLibrary.supportDir.path)) ?? [] where name.hasPrefix("总览缓存") && name != cacheURL.lastPathComponent {
+            try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent(name))
+        }
         let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoStatsCache.self, from: $0) } ?? EchoStatsCache()
         var fresh = EchoStatsCache()
         var list: [[String: Any]] = []

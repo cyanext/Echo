@@ -505,7 +505,7 @@ enum EchoCLI {
             let days = (s["days"] as? [String: [String: Any]] ?? [:]).filter { $0.key >= from && $0.key <= to }
             guard !days.isEmpty else { continue }
             if let app = a.opt["app"], (s["a"] as? String ?? "claude") != app { continue }
-            if let p = a.opt["project"], !projectMatches(s["w"] as? String ?? "", p), !(s["d"] as? String ?? "").contains(p) { continue }
+            if let p = a.opt["project"], !projectMatches(s["w"] as? String ?? "", p) { continue }
             let id = s["id"] as? String ?? ""
             let cs = (byS[id] ?? []).sorted { $0.time < $1.time }
             let m = days.values.reduce(0) { $0 + ($1["m"] as? Int ?? 0) }
