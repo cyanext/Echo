@@ -20,6 +20,9 @@ struct EchoSession: Identifiable, Hashable {
     var merged: String? = nil   // 几台电脑上都有这个会话时的说明（EchoMerge）：「在 <电脑> 上接着聊过」「分叉」
     var endDate: Date? { EchoTime.parse(meta.end) }
     var projectPath: String { meta.cwd.isEmpty ? url.deletingLastPathComponent().lastPathComponent : meta.cwd }
+    /// 显示用的标题：没有标题时（标题就是会话 ID、或空着）写「未命名会话」
+    var displayTitle: String { EchoSession.displayTitle(meta.title, id: sessionId) }
+    static func displayTitle(_ title: String, id: String) -> String { title.isEmpty || title == id ? "未命名会话" : title }
 }
 
 /// 目录树的一级：名字、子目录、直接在这一级开的会话

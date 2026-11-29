@@ -21,7 +21,7 @@ struct EchoDeletedSession: Codable, Equatable {
     var c: String                     // 电脑
     var deleted: String               // 删除时间（ISO 8601）
     var days: [String: EchoDayStat]
-    var g: [String]? = nil            // 会话里 git commit 输出的提交号（前 7 位），总览按它把提交挂到会话上
+    var g: [String]? = nil            // 会话里做的提交（EchoIndex.commitKeys：提交号前 7 位、「m:」加说明），总览按它把提交挂到会话上
 }
 
 /// 已删除统计：每台电脑一个文件 <备份目录>/<电脑名>/已删除统计.json，只有这台电脑写（只能删本机的会话），读的时候各台合起来
@@ -65,9 +65,12 @@ enum EchoDeleted {
 
     /// 从备份读出这个会话按天的数
     static func make(_ s: EchoSession, at date: Date = Date()) throws -> EchoDeletedSession {
-        let (days, g, _) = try EchoStats.readAll(s.url)
-        return EchoDeletedSession(sid: s.sessionId, t: s.meta.title == s.sessionId ? "未命名会话" : s.meta.title, cwd: s.projectPath,
-                                  c: s.computer, deleted: ISO8601DateFormatter().string(from: date), days: days, g: g.isEmpty ? nil : g.sorted())
+        let days = try EchoStats.readAll(s.url).days
+        // 删掉以后索引里就没有这个会话了：它做过哪些提交在这里记下
+        let turns = (try? EchoExport.export(s.url, computer: s.computer, withLines: true))?["turns"] as? [[String: Any]] ?? []
+        let g = EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: s.meta.cwd))
+        return EchoDeletedSession(sid: s.sessionId, t: s.displayTitle, cwd: s.projectPath,
+                                  c: s.computer, deleted: ISO8601DateFormatter().string(from: date), days: days, g: g.isEmpty ? nil : g)
     }
 }
 
@@ -76,7 +79,7 @@ struct GitLogCache: Codable { var key: String; var log: String }
 
 private struct EchoStatsCache: Codable {
     /// r：会话里每次请求的 ID（Claude 的 requestId、Codex 的 response_id），总览按它去掉几个会话里重复的请求
-    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var g: [String]?; var r: [String]? }
+    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]? }
     var entries: [String: Entry] = [:]
 }
 
@@ -147,43 +150,12 @@ enum EchoStats {
         return s
     }
 
-    private static let needleChanged = [" file changed", " files changed"].map { Array($0.utf8) }
-    /// git commit 的输出第一行「[分支 提交号] 说明」
-    private static let commitOut = try! NSRegularExpression(pattern: #"\[[^\]\\]{1,120} ([0-9a-f]{7,40})\]"#)
-
-    /// 会话里 git commit 跑出的提交号（前 7 位）：只看带工具结果、又有「file(s) changed」的行
-    static func commitHashes(_ b: UnsafeBufferPointer<UInt8>, into g: inout Set<String>) {
-        guard needleChanged.contains(where: { EchoLines.has(b, $0) }) else { return }
-        let s = String(decoding: b, as: UTF8.self), ns = s as NSString
-        for m in commitOut.matches(in: s, range: NSRange(location: 0, length: ns.length)) { g.insert(String(ns.substring(with: m.range(at: 1)).prefix(7))) }
-    }
-
-    private static let needleBash = Array("\"name\":\"Bash\"".utf8), needleCommit = Array("commit".utf8)
     /// git commit -m "说明"、-qm '说明'、-m "$(cat <<'EOF' 说明 …"：取说明
     private static let commitMsg = try! NSRegularExpression(pattern: #"git\b[^\n]*?\scommit\b[^\n]*?\s-[a-zA-Z]*m\s*(?:"\$\(cat <<'?(\w+)'?\n([^\n]*)|"((?:[^"\\]|\\.)*)"|'([^']*)')"#)
 
     /// 提交说明的第一行、去掉首尾空白后的前 30 个字：会话里的 git commit 命令和 git log 的说明都按这个对
     static func commitKey(_ msg: String) -> String {
         String((msg.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "").trimmed.prefix(30))
-    }
-
-    /// 会话里跑过的 git commit 命令的说明（commitKey）。用 -q 提交时没有「[分支 提交号]」输出，只能按说明对
-    static func commitMessages(_ b: UnsafeBufferPointer<UInt8>, into g: inout Set<String>) {
-        guard EchoLines.has(b, needleBash), EchoLines.has(b, needleCommit),
-              let d = try? JSONSerialization.jsonObject(with: Data(buffer: b)) as? [String: Any],
-              let content = (d["message"] as? [String: Any])?["content"] as? [[String: Any]] else { return }
-        for c in content where c["type"] as? String == "tool_use" && c["name"] as? String == "Bash" {
-            guard let cmd = (c["input"] as? [String: Any])?["command"] as? String else { continue }
-            commitMessages(in: cmd, into: &g)
-        }
-    }
-
-    /// 一条命令里 git commit 的说明（commitKey），记成「m:说明」
-    static func commitMessages(in cmd: String, into g: inout Set<String>) {
-        for msg in commitTexts(in: cmd) {
-            let k = commitKey(msg)
-            if !k.isEmpty { g.insert("m:" + k) }
-        }
     }
 
     /// 一条命令里 git commit 的说明原文（-m "…"、-m '…'、heredoc 的第一行）
@@ -201,14 +173,14 @@ enum EchoStats {
         }
     }
 
-    /// 读一个会话文件，按天汇总；顺带收 git commit 跑出的提交号。同一次回复拆成几行记录，按 requestId 去重。
+    /// 读一个会话文件，按天汇总。同一次回复拆成几行记录，按 requestId 去重。
     /// 子代理的 Token 算进这个会话（按子代理记录里的时间归到哪天）；我的消息、AI 干活时长只看主会话。
     /// skip：这几次请求、这几条消息已经算在别的会话里了（复制、分叉出来的会话带着原会话的记录），Token、我的消息、AI 干活时长、起止时间都不再算。
     /// ids 是读到的全部请求 ID，加上我的消息、插话、AI 干活时长那几行的 uuid。
     /// 只取要用的几个字段：用保留原文的解析器（RawJSON，不建字典），只有不带工具结果的用户消息才完整解析，判断是不是人打的字
-    static func readAll(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], g: Set<String>, ids: Set<String>) {
+    static func readAll(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
         if try EchoExport.isCodexFile(url) { return try readCodex(url, skip: skip) }
-        var days: [String: EchoDayStat] = [:], seen = Set<String>(), uids = Set<String>(), offsets: [Int: Int] = [:], g = Set<String>()
+        var days: [String: EchoDayStat] = [:], seen = Set<String>(), uids = Set<String>(), offsets: [Int: Int] = [:]
         var skipping = false   // 上一条记下的行算在别的会话里：紧跟着的工具输出也不算起止时间
         func str(_ v: RawJSON?) -> String? { v?.stringRaw.flatMap { EchoSlim.decode($0) } }
         func num(_ v: RawJSON?) -> Double {
@@ -239,8 +211,6 @@ enum EchoStats {
             let isUsage = !isUser && EchoLines.has(b, needleAsst) && EchoLines.has(b, needleUsage)
             let isTurn = !isUser && !isUsage && EchoLines.has(b, needleTurn)
             let isQueued = !isUser && !isUsage && !isTurn && EchoLines.has(b, needleQueued)
-            if isUser, EchoLines.has(b, needleToolResult) { commitHashes(b, into: &g) }
-            else if !isUser, EchoLines.has(b, needleAsst) { commitMessages(b, into: &g) }
             guard isUser || isUsage || isTurn || isQueued, let j = RawJSON.parse(b),
                   let ts = str(j[kTs]), let t = epoch(ts) else { return }
             // 算在别的会话里的行：请求按 requestId，其余按 uuid；工具输出跟着前一条
@@ -288,15 +258,15 @@ enum EchoStats {
                 usage(j, localDay(t, &offsets))
             }
         }
-        return (days, g, seen.union(uids))
+        return (days, seen.union(uids))
     }
 
     /// Codex 的会话按天汇总：我的消息数人打的字（EchoExport.codexUserParts）；Token 取 token_usage_record（按 response_id 去重，
     /// 模型取最近一条 turn_context）：缓存读取含在输入里，思考含在输出里，所以 [输入 − 读缓存, 输出, 读缓存, 0, 0]；
-    /// AI 干活取 task_complete 的 duration_ms；提交取 git commit 命令里的说明和输出里的提交号
-    static func readCodex(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], g: Set<String>, ids: Set<String>) {
-        var days: [String: EchoDayStat] = [:], seen = Set<String>(), offsets: [Int: Int] = [:], g = Set<String>(), model = "?"
-        let wanted = ["\"type\":\"turn_context\"", "\"type\":\"token_usage_record\"", "\"task_complete\"", "\"role\":\"user\"", "commit"].map { Array($0.utf8) }
+    /// AI 干活取 task_complete 的 duration_ms
+    static func readCodex(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
+        var days: [String: EchoDayStat] = [:], seen = Set<String>(), offsets: [Int: Int] = [:], model = "?"
+        let wanted = ["\"type\":\"turn_context\"", "\"type\":\"token_usage_record\"", "\"task_complete\"", "\"role\":\"user\""].map { Array($0.utf8) }
         func touch(_ ts: String?) -> String? {
             guard let ts, let t = epoch(ts) else { return nil }
             let day = localDay(t, &offsets)
@@ -329,17 +299,10 @@ enum EchoStats {
             case ("response_item", "message") where p["role"] as? String == "user":
                 guard !EchoExport.codexUserParts(p).human.isEmpty, let day = touch(ts) else { return }
                 days[day]!.m += 1
-            case ("response_item", "function_call"), ("response_item", "custom_tool_call"):
-                let v = (p["arguments"] ?? p["input"]) as? String ?? ""
-                // function_call 的参数是 JSON（{"cmd": …}），解开再找；custom_tool_call 是一段脚本，直接找
-                let cmd = ((try? JSONSerialization.jsonObject(with: Data(v.utf8))) as? [String: Any]).flatMap { ($0["cmd"] ?? $0["command"]).map { "\($0)" } } ?? v
-                commitMessages(in: cmd, into: &g)
-            case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
-                commitHashes(b, into: &g)
             default: break
             }
         }
-        return (days, g, seen)
+        return (days, seen)
     }
 
     /// 会话归到哪个项目：和左栏目录树同一套路径，取大目录下面那一级（~/Desktop/项目代码/NAS/伙伴云NAS应用 → NAS）；
@@ -499,7 +462,7 @@ enum EchoStats {
         var list: [[String: Any]] = []
         // 缓存里没有、或文件变了的，并发读（第一次打开时一百多个文件，一个个读要十几秒）
         let stamps = sessions.map { stamp($0.url) }
-        var read = [(days: [String: EchoDayStat], g: Set<String>, ids: Set<String>)?](repeating: nil, count: sessions.count)
+        var read = [(days: [String: EchoDayStat], ids: Set<String>)?](repeating: nil, count: sessions.count)
         var todo = sessions.indices.filter { i in stamps[i] != nil && cache.entries[sessions[i].url.path]?.stamp != stamps[i] }
         var waiting: [String] = [], held = Set<Int>()   // held：在等 iCloud 下载的会话
         if skipCloud {
@@ -518,7 +481,7 @@ enum EchoStats {
         for (i, s) in sessions.enumerated() {
             guard let stamp = stamps[i] else { continue }
             if let e = cache.entries[s.url.path], e.stamp == stamp { entries[i] = e }
-            else if let d = read[i] { entries[i] = .init(stamp: stamp, days: d.days, g: d.g.isEmpty ? nil : d.g.sorted(), r: d.ids.isEmpty ? nil : d.ids.sorted()) }
+            else if let d = read[i] { entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted()) }
             else if held.contains(i), let e = cache.entries[s.url.path] { entries[i] = e }   // 等 iCloud 下载的：先算上次的，记录不换，下完再读
             if let e = entries[i] { fresh.entries[s.url.path] = e }
         }
@@ -534,11 +497,13 @@ enum EchoStats {
             days[i] = dup.isEmpty || cloud ? e.days : (try? readAll(sessions[i].url, skip: dup).days) ?? e.days
             counted.formUnion(ids)
         }
+        // 会话里做的提交从索引取（EchoIndex.commits），归会话、补本机仓库里没有的提交都用它；索引还没建好时是空的，提交只按时间归
+        let made = EchoIndex.sessionCommits()
         for (i, s) in sessions.enumerated() {
-            guard let e = entries[i], let days = days[i], !days.isEmpty else { continue }
-            let g = e.g ?? []
+            guard entries[i] != nil, let days = days[i], !days.isEmpty else { continue }
+            let g = EchoIndex.commitKeys(made[s.id] ?? [])
             let dict = days.mapValues { d -> [String: Any] in ["m": d.m, "ms": d.ms, "lg": d.lg, "k": d.k, "a": d.a, "b": d.b] }
-            var one: [String: Any] = ["id": s.id, "t": s.meta.title == s.sessionId ? "未命名会话" : s.meta.title,
+            var one: [String: Any] = ["id": s.id, "t": s.displayTitle, "w": s.projectPath,
                                       "p": project(s.projectPath), "d": projectPath(s.projectPath), "c": s.computer, "days": dict]
             if !g.isEmpty { one["g"] = g }
             if s.app != .claude { one["a"] = s.app.rawValue }
@@ -551,7 +516,7 @@ enum EchoStats {
         let gone = deleted.filter { !live.contains($0.c + "/" + $0.sid) && !$0.days.isEmpty }
         for g in gone {
             let dict = g.days.mapValues { d -> [String: Any] in ["m": d.m, "ms": d.ms, "lg": d.lg, "k": d.k, "a": d.a, "b": d.b] }
-            var one: [String: Any] = ["id": "deleted:" + g.c + "/" + g.sid, "x": 1, "t": g.t, "p": project(g.cwd), "d": projectPath(g.cwd), "c": g.c, "days": dict]
+            var one: [String: Any] = ["id": "deleted:" + g.c + "/" + g.sid, "x": 1, "t": g.t, "w": g.cwd, "p": project(g.cwd), "d": projectPath(g.cwd), "c": g.c, "days": dict]
             if let h = g.g, !h.isEmpty { one["g"] = h }
             list.append(one)
         }
@@ -564,11 +529,12 @@ enum EchoStats {
                        + gone.filter { $0.c == EchoPrefs.computerName }.map(\.cwd))
         let commits = first.isEmpty ? [] : self.commits(cwds: cwds, since: since)
         let owners = owner(commits, list)
-        let gitList = commits.enumerated().map { i, c -> [String: Any] in
+        var gitList = commits.enumerated().map { i, c -> [String: Any] in
             var x: [String: Any] = ["h": c.h, "p": c.p, "d": c.d, "s": c.s, "a": c.a, "r": c.r, "f": c.f]
             if let o = owners[i] { x["o"] = o }
             return x
         }
+        gitList += sessionOnly(commits, owners, list, made, since: since)
 
         let out: [String: Any] = ["today": EchoTime.formatted(Date(), "yyyy-MM-dd"), "sessions": list, "commits": gitList, "backup": backupSummary(sessions)]
         let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("{}".utf8)
@@ -576,7 +542,61 @@ enum EchoStats {
         return (data, waiting)
     }
 
-    /// 提交归到哪个会话（总览和 ech 用同一个结果）：先看哪个会话里做了这次提交（会话的 g：git commit 输出里的提交号前 7 位，
+    /// 会话里做了、本机仓库里没有的提交（另一台电脑上提交还没拉到的、本机没有这个仓库的），补进总览数据，总览和 ech 用同一个结果。
+    /// 每条带 x: 1，没有增删行和文件。这几种不补：
+    /// 本机仓库里有的（提交号对得上，或说明一样、时间差半小时以内：输出没留下提交号的、分叉会话带过来的）；
+    /// 后来改写掉的（合并成几条、修改提交）：同一台电脑在这个项目里更晚的提交本机仓库里已经有了，这条却没有；
+    /// 复制、分叉出来的会话带着的：只算给最早开始的那个会话（和算 Token 一样）
+    static func sessionOnly(_ commits: [Commit], _ owners: [String?], _ sessions: [[String: Any]], _ made: [String: [EchoIndex.CommitRow]], since: String) -> [[String: Any]] {
+        guard !made.isEmpty else { return [] }
+        let computerOf = Dictionary(sessions.map { ($0["id"] as? String ?? "", $0["c"] as? String ?? "") }, uniquingKeysWith: { a, _ in a })
+        var have = Set<String>(), ownedAt: [String: [Double]] = [:], latest: [String: Double] = [:]
+        for (i, c) in commits.enumerated() {
+            have.insert(String(c.h.prefix(7)))
+            guard let o = owners[i], let t = epoch(c.d) else { continue }
+            ownedAt[commitKey(c.s), default: []].append(t)
+            let who = (computerOf[o] ?? "") + "\n" + c.p
+            latest[who] = max(latest[who] ?? 0, t)
+        }
+        func began(_ s: [String: Any]) -> Double { (s["days"] as? [String: [String: Any]] ?? [:]).values.compactMap { $0["a"] as? Double }.min() ?? 0 }
+        var seen = Set<String>(), out: [[String: Any]] = [], offsets: [Int: Int] = [:]
+        for s in sessions.sorted(by: { (began($0), $0["id"] as? String ?? "") < (began($1), $1["id"] as? String ?? "") }) {
+            let id = s["id"] as? String ?? "", computer = s["c"] as? String ?? ""
+            for r in made[id] ?? [] {
+                guard let t = epoch(r.ts), localDay(t, &offsets) >= since else { continue }
+                if !r.hash.isEmpty, have.contains(r.hash) { continue }
+                let key = commitKey(r.subject)
+                if ownedAt[key]?.contains(where: { abs($0 - t) <= 1800 }) == true { continue }
+                let repo = repoProject(r.dir)
+                if let l = latest[computer + "\n" + repo], l > t + 1800 { continue }
+                if !seen.insert(r.hash.isEmpty ? "m:\(key)@\(r.ts)" : r.hash).inserted { continue }
+                out.append(["h": r.hash, "p": repo, "d": r.ts, "s": r.subject, "a": 0, "r": 0, "f": [String](), "o": id, "x": 1])
+            }
+        }
+        return out
+    }
+
+    nonisolated(unsafe) private static var repoProjects: [String: String] = [:]
+
+    /// 提交时所在的文件夹 → 项目名，和本机仓库里的提交同一套（project）：分支工作区算主目录的；
+    /// 本机有这个文件夹时往上找到仓库根再取，没有时（另一台电脑上的）直接按路径取
+    static func repoProject(_ dir: String) -> String {
+        repoLock.lock(); let hit = repoProjects[dir]; repoLock.unlock()
+        if let hit { return hit }
+        var d = localized(dir)
+        if let r = d.range(of: "/.worktrees/") { d = String(d[..<r.lowerBound]) }
+        let fm = FileManager.default, home = NSHomeDirectory()
+        var cur = d
+        while cur.count > 1, cur != home {
+            if fm.fileExists(atPath: cur + "/.git") { d = cur; break }
+            cur = (cur as NSString).deletingLastPathComponent
+        }
+        let name = project(d)
+        repoLock.lock(); repoProjects[dir] = name; repoLock.unlock()
+        return name
+    }
+
+    /// 提交归到哪个会话（总览和 ech 用同一个结果）：先看哪个会话里做了这次提交（会话的 g，从索引里这个会话做的提交来：提交号前 7 位，
     /// 和「m:」加说明第一行前 30 字），在别的文件夹里提交的也对得上；没有的，同一项目、提交时间落在会话这天的起止之间
     /// （前后各放宽 10 分钟），几个都对得上取这天 Token 多的；都对不上的不归任何会话，只算进当天的提交次数
     static func owner(_ commits: [Commit], _ sessions: [[String: Any]]) -> [String?] {
@@ -638,4 +658,6 @@ enum EchoStats {
     /// 上次整理好的总览：应用打开时先显示它，后台整理完再换
     private static var lastURL: URL { EchoLibrary.supportDir.appendingPathComponent("总览数据.json") }
     static func loadLast() -> Data? { try? Data(contentsOf: lastURL) }
+    /// 总览数据是什么时候生成的
+    static var lastUpdated: Date? { (try? FileManager.default.attributesOfItem(atPath: lastURL.path))?[.modificationDate] as? Date }
 }

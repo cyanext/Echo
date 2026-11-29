@@ -107,8 +107,8 @@ Requires an Apple silicon Mac with macOS 14 or later. Supports Claude Code and C
 
 | Command | What it does |
 |---|---|
-| `ech find <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--app`, `--since`, `--project`; `--tools` also searches tool calls |
-| `ech segs <session>` | A session's segments: time range, versions committed, first line of each |
+| `ech find <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--app`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
+| `ech segs <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |
 | `ech list --since 7d` | Sessions, your messages, tokens, commits and versions by date; add `--detail` for what each segment of a session did in that range. Dates like `2026-11-16` or `11-16` also work |

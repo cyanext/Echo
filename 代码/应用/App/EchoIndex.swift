@@ -86,14 +86,15 @@ final class EchoStmt {
 enum EchoIndex {
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("索引.sqlite") }
     /// 表结构改了就加一，旧索引整个重建
-    static let schemaVersion = "5"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表，分段第一句太短时改用这段最后一句回复
+    static let schemaVersion = "5"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复
     /// 一行进索引的字最多多长：贴进来的长文按前面这些字搜
     static let maxText = 8000
 
     struct Row { var line: Int; var role: String; var ts: String; var text: String }
+    /// vers 只用来定在哪里分段（一个版本最后一次提交结束这一段），不进索引：显示的版本从 commits 表算（EchoCLI.segVersions）
     struct Seg { var n: Int; var l0: Int; var l1: Int; var t0: String; var t1: String; var vers: [String]; var head: String; var kind: String
         var recap = ""   // 这一段最后一条回顾：段的第一句优先用它（Claude 写的阶段小结，比我说的第一句更能说明这段做了什么）
-        var reply = ""   // 这一段最后一句回复：没有回顾、我说的第一句又不到 12 个字（「可以」「继续」「你觉得怎么方案好」）时用它
+        var reply = ""   // 这一段最后一句回复：没有回顾、我说的第一句又不到 6 个字（「可以」「继续」「先做这个吧」）时用它；Claude 的空话「No response requested.」不算
     }
     /// 会话里做的一次提交：在哪一行、什么时候、提交号（输出里没有时为空）、说明第一行、在哪个文件夹里提交的
     struct CommitRow: Equatable { var line: Int; var ts: String; var hash: String; var subject: String; var dir: String }
@@ -199,7 +200,7 @@ enum EchoIndex {
 
     /// 分段：阶段总结开始新的一段（压缩点）；一个版本最后一次提交结束这一段，下一行开始新的一段（和要点栏一样，提交是这一版的终点）；
     /// 北京时间跨天后我的第一句话开始新的一段。每段记起止行、起止时间、这一段里提交的版本、第一句话：
-    /// 有回顾时取最后一条回顾，没有时取我说的第一句（Codex 的阶段总结也算），这一句不到 12 个字时取这一段最后一句回复
+    /// 有回顾时取最后一条回顾，没有时取我说的第一句（Codex 的阶段总结也算），这一句不到 6 个字时取这一段最后一句回复
     static func segments(_ turns: [[String: Any]]) -> [Seg] {
         let rs = rows(turns)
         // 每个版本最后一次提交在哪一行
@@ -212,7 +213,7 @@ enum EchoIndex {
         func close(_ c: Seg) -> Seg {
             var c = c
             if !c.recap.isEmpty { c.head = firstSentence(c.recap, limit: 120) }
-            else if c.head.count < 12, !c.reply.isEmpty { c.head = firstSentence(c.reply, limit: 120) }
+            else if c.head.count < 6, !c.reply.isEmpty { c.head = firstSentence(c.reply, limit: 120) }
             return c
         }
         func start(_ r: Row, _ kind: String) {
@@ -230,7 +231,7 @@ enum EchoIndex {
             // 第一句：我说的第一句；Codex 的阶段总结是正文，可以用；Claude Code 的压缩摘要开头是固定的一句套话，跳过
             if cur!.head.isEmpty, r.role == "我" || (r.role == "总结" && !r.text.hasPrefix("This session is being continued")) { cur!.head = firstSentence(r.text) }
             if r.role == "回顾" { cur!.recap = r.text }
-            if r.role == "AI" { cur!.reply = r.text }
+            if r.role == "AI", !r.text.hasPrefix("No response requested") { cur!.reply = r.text }
             for v in versions(r) where !cur!.vers.contains(v) { cur!.vers.append(v) }
             if ends.contains(r.line) { closeNext = true }
         }
@@ -317,6 +318,27 @@ enum EchoIndex {
         return out
     }
 
+    /// 归会话用的键：提交号前 7 位，和「m:」加说明第一行前 30 字（EchoStats.owner 按它对本机仓库里的提交）
+    static func commitKeys(_ rows: [CommitRow]) -> [String] {
+        var out = Set<String>()
+        for r in rows {
+            if !r.hash.isEmpty { out.insert(r.hash) }
+            let k = EchoStats.commitKey(r.subject)
+            if !k.isEmpty { out.insert("m:" + k) }
+        }
+        return out.sorted()
+    }
+
+    /// 索引里各个会话做的提交：备份文件路径 → 提交，按行号排。索引还没建、读不了时是空的
+    static func sessionCommits() -> [String: [CommitRow]] {
+        guard FileManager.default.fileExists(atPath: url.path), let db = try? open(readonly: true) else { return [:] }
+        var out: [String: [CommitRow]] = [:]
+        try? db.rows("SELECT f.path, c.line, c.ts, c.hash, c.subject, c.dir FROM commits c JOIN files f ON f.id = c.fid ORDER BY c.fid, c.line") {
+            out[$0.text(0), default: []].append(CommitRow(line: $0.int(1), ts: $0.text(2), hash: $0.text(3), subject: $0.text(4), dir: $0.text(5)))
+        }
+        return out
+    }
+
     /// 路径所在的家目录（/Users/名字），会话是另一台电脑上的时候和本机的不一样
     static func home(of path: String) -> String {
         let c = path.split(separator: "/")
@@ -338,7 +360,7 @@ enum EchoIndex {
             DROP TRIGGER IF EXISTS lines_ai; DROP TRIGGER IF EXISTS lines_ad;
             CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime REAL, sid TEXT, app TEXT, computer TEXT,
                                title TEXT, cwd TEXT, start TEXT, end TEXT);
-            CREATE TABLE segs(fid INTEGER, n INTEGER, l0 INTEGER, l1 INTEGER, t0 TEXT, t1 TEXT, vers TEXT, head TEXT, kind TEXT);
+            CREATE TABLE segs(fid INTEGER, n INTEGER, l0 INTEGER, l1 INTEGER, t0 TEXT, t1 TEXT, head TEXT, kind TEXT);
             CREATE INDEX segs_fid ON segs(fid, n);
             CREATE TABLE commits(fid INTEGER, line INTEGER, ts TEXT, hash TEXT, subject TEXT, dir TEXT);
             CREATE INDEX commits_fid ON commits(fid, line);
@@ -401,17 +423,16 @@ enum EchoIndex {
             for (path, o) in old where !keep.contains(path) { try drop(o.id); r.removed += 1 }
             let insFile = try db.prepare("INSERT INTO files(path, size, mtime, sid, app, computer, title, cwd, start, end) VALUES(?,?,?,?,?,?,?,?,?,?)")
             let insLine = try db.prepare("INSERT INTO lines(fid, line, role, ts, text) VALUES(?,?,?,?,?)")
-            let insSeg = try db.prepare("INSERT INTO segs(fid, n, l0, l1, t0, t1, vers, head, kind) VALUES(?,?,?,?,?,?,?,?,?)")
+            let insSeg = try db.prepare("INSERT INTO segs(fid, n, l0, l1, t0, t1, head, kind) VALUES(?,?,?,?,?,?,?,?)")
             let insCommit = try db.prepare("INSERT INTO commits(fid, line, ts, hash, subject, dir) VALUES(?,?,?,?,?,?)")
             for b in built {
                 guard let (s, size, mtime, rs, sg, cs) = b else { continue }
                 if let o = old[s.url.path] { try drop(o.id) }
-                let title = s.meta.title == s.sessionId ? "未命名会话" : s.meta.title
-                try insFile.run([s.url.path, size, mtime, s.sessionId, s.app.rawValue, s.computer, title, s.projectPath,
+                try insFile.run([s.url.path, size, mtime, s.sessionId, s.app.rawValue, s.computer, s.displayTitle, s.projectPath,
                                  sg.first?.t0 ?? "", sg.last?.t1 ?? ""])
                 let fid = Int(db.lastID)
                 for x in rs { try insLine.run([fid, x.line, x.role, x.ts, x.text]) }
-                for x in sg { try insSeg.run([fid, x.n, x.l0, x.l1, x.t0, x.t1, x.vers.joined(separator: "、"), x.head, x.kind]) }
+                for x in sg { try insSeg.run([fid, x.n, x.l0, x.l1, x.t0, x.t1, x.head, x.kind]) }
                 for x in cs { try insCommit.run([fid, x.line, x.ts, x.hash, x.subject, x.dir]) }
                 r.changed += 1
             }
@@ -453,12 +474,27 @@ extension EchoIndex {
         return t.first { $0.count >= 3 } ?? t.first ?? q
     }
 
+    /// 关键词附近的一截（ech find 和左栏搜索共用）：前面留 before 个字、后面留 after 个字，换行换成空格；
+    /// strip 时去掉 Markdown 的加粗、代码符号、表格竖线和标题井号，空白合成一个。没有这个词时取开头
+    static func snippet(_ text: String, around q: String, before: Int, after: Int, strip: Bool = false) -> String {
+        var flat = text.replacingOccurrences(of: "\n", with: " ")
+        if strip {
+            let plain = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "#{1,6} ", with: "", options: .regularExpression)
+            flat = plain.split(whereSeparator: { $0 == "\n" || $0 == " " || $0 == "\t" }).joined(separator: " ")
+        }
+        guard !q.isEmpty, let r = flat.range(of: q, options: .caseInsensitive) else { return String(flat.prefix(before + after)) }
+        let s = flat.index(r.lowerBound, offsetBy: -before, limitedBy: flat.startIndex) ?? flat.startIndex
+        let e = flat.index(r.upperBound, offsetBy: after, limitedBy: flat.endIndex) ?? flat.endIndex
+        return (s > flat.startIndex ? "…" : "") + flat[s..<e] + (e < flat.endIndex ? "…" : "")
+    }
+
     /// 找含这几个词的行，按时间从近到远。3 个字以上的词走全文索引（trigram 至少 3 个字），短的逐行比对（全表扫，约 1 秒）
     /// roles 只找这几种行（我、AI、总结…），nil 是全部；byRole 时按 roles 的先后排，同一种再按时间从近到远
-    static func search(_ db: EchoDB, _ q: String, limit: Int, app: String? = nil, project: String? = nil, since: String? = nil, roles: [String]? = nil, byRole: Bool = false) throws -> [Hit] {
+    /// files 只在这几个会话文件里找（nil 是全部）；from、until 是 UTC 时间的起止（「2026-11-15T16:00:00」，含起不含止）
+    static func search(_ db: EchoDB, _ q: String, limit: Int, app: String? = nil, files: Set<Int>? = nil, from: String? = nil, until: String? = nil, roles: [String]? = nil, byRole: Bool = false) throws -> [Hit] {
         let ts = terms(q)
         let long = ts.filter { $0.count >= 3 }, short = ts.filter { $0.count < 3 }
-        guard !ts.isEmpty else { return [] }
+        guard !ts.isEmpty, files?.isEmpty != true else { return [] }
         var sql = "SELECT l.fid, l.line, l.role, l.ts, l.text, f.title, f.computer, f.app, f.sid, f.path FROM "
         var args: [Any?] = []
         if long.isEmpty {
@@ -469,8 +505,9 @@ extension EchoIndex {
         }
         for t in short { sql += " AND l.text LIKE ?"; args.append("%" + t + "%") }
         if let app { sql += " AND f.app = ?"; args.append(app) }
-        if let project { sql += " AND f.cwd LIKE ?"; args.append("%" + project + "%") }
-        if let since { sql += " AND l.ts >= ?"; args.append(since) }
+        if let files { sql += " AND l.fid IN (" + files.sorted().map(String.init).joined(separator: ",") + ")" }
+        if let from { sql += " AND l.ts >= ?"; args.append(from) }
+        if let until { sql += " AND l.ts < ?"; args.append(until) }
         if let roles, !roles.isEmpty { sql += " AND l.role IN (" + roles.map { _ in "?" }.joined(separator: ",") + ")"; args += roles.map { $0 } }
         sql += " ORDER BY "
         if byRole, let roles, !roles.isEmpty {
