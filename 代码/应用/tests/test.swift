@@ -22,7 +22,7 @@ enum EchoTests {
             if let r = ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] { EchoPrefs.backupRoot = URL(fileURLWithPath: r) }
             exit(EchoCLI.main(Array(a.dropFirst(2))))
         }
-        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try listTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
+        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try listTest(); try pendingTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
         else if a.count == 4, a[1] == "--overview" {   // 手动排查：按应用的方式整理总览数据，写到文件，看用了多久
             let t0 = Date()
             let list = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: a[2]))
@@ -1009,6 +1009,36 @@ enum EchoTests {
         let segsText = try EchoCLI.segs(EchoCLI.Args(["segs", "s9"]))
         check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segs 和 ech list --detail 的分段应是同一种写法：\(segsText)")
         print("  ech 按时间列会话、找、分段 16 项")
+    }
+
+    /// 上次备份之后又有新内容的会话：大小或修改时间和备份记录对不上的算，新开的算，空会话、子代理记录不算
+    static func pendingTest() throws {
+        let fm = FileManager.default
+        let r = fm.temporaryDirectory.appendingPathComponent("回响没备份的-\(UUID().uuidString)").standardizedFileURL
+        defer { try? fm.removeItem(at: r) }
+        let src = r.appendingPathComponent("原会话"), dir = r.appendingPathComponent("备份/本机/claude")
+        func put(_ rel: String, _ text: String) throws {
+            let u = src.appendingPathComponent(rel)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: u, atomically: true, encoding: .utf8)
+        }
+        func line(_ id: String, _ text: String) -> String {
+            #"{"type":"user","uuid":"u-\#(id)","sessionId":"\#(id)","timestamp":"2026-11-20T00:00:00Z","cwd":"/tmp/p","origin":{"kind":"human"},"message":{"role":"user","content":"\#(text)"}}"# + "\n"
+        }
+        try put("-p/旧的.jsonl", line("旧的", "备份过"))
+        try put("-p/变了.jsonl", line("变了", "备份过"))
+        try put("-p/新开.jsonl", line("新开", "还没备份"))
+        try put("-p/空的.jsonl", #"{"type":"summary","summary":"只有一条系统记录"}"# + "\n")
+        try put("-p/旧的/subagents/agent-1.jsonl", line("子代理", "子代理记录不算"))
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var record = EchoBackupRecord()
+        for f in try EchoBackup.claudeItems(src) where f.rel.hasSuffix("旧的.jsonl") || f.rel.hasSuffix("变了.jsonl") { record.files[f.rel] = f.stamp }
+        try record.save(dir.appendingPathComponent("备份记录.json"))
+        try put("-p/变了.jsonl", line("变了", "备份过") + line("变了", "又聊了一句"))
+        let got = Set(EchoBackup.pending([(.claude, dir)], claude: src).map(\.sid))
+        check(got == ["变了", "新开"], "没备份的会话：变了的、新开的算，没变的、空会话、子代理记录不算，实际 \(got.sorted())")
+        check(EchoBackup.pending([], claude: src).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
+        print("  上次备份之后的新内容 2 项")
     }
 
     /// 备份位置选进了某台电脑的备份文件夹（0.14.1 及以前能选）：选的时候改用上一级；已经设错的，启动时改回来，多套那层的备份挪回来
