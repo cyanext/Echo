@@ -1241,21 +1241,69 @@ enum EchoTests {
         check(EchoBackup.pending([], claude: src).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
     }
 
-    /// 在设置里选备份位置：选进了某台电脑的备份文件夹、或里面 claude/ 这一级时，改用放各台电脑的那一级
+    /// 在设置里选备份位置：选进了某台电脑的备份文件夹、或里面 claude/ 这一级时，改用放各台电脑的那一级；
+    /// 升级转换第 1 步：以前设错过的（多套了一层电脑名）改回来，多套那层的备份挪回来，做完不再做
     static func backupRootTest() throws {
         let fm = FileManager.default
         let r = fm.temporaryDirectory.appendingPathComponent("回响备份位置-\(UUID().uuidString)").standardizedFileURL
         defer { try? fm.removeItem(at: r) }
-        let mac = r.appendingPathComponent("本机")
-        try fm.createDirectory(at: mac.appendingPathComponent("claude"), withIntermediateDirectories: true)
-        try "{\"a\":1}\n".write(to: mac.appendingPathComponent("备份日志.jsonl"), atomically: true, encoding: .utf8)
-        try "{}".write(to: mac.appendingPathComponent("claude/备份记录.json"), atomically: true, encoding: .utf8)
+        let mac = r.appendingPathComponent("本机"), nested = mac.appendingPathComponent("本机")
+        func put(_ rel: String, _ text: String, at base: URL, age: Double = 0) throws {
+            let u = base.appendingPathComponent(rel)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: u, atomically: true, encoding: .utf8)
+            if age > 0 { try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: u.path) }
+        }
+        func line(_ id: String, _ text: String) -> String {
+            #"{"type":"user","uuid":"u-\#(id)","sessionId":"\#(id)","timestamp":"2026-11-20T00:00:00Z","cwd":"/tmp/p","origin":{"kind":"human"},"message":{"role":"user","content":"\#(text)"}}"# + "\n"
+        }
+        // 设错之前：本机的备份；设错之后写进多套的那层：s1 更新了，s3 是新会话（原会话之后被自动清理，只在这层有）
+        try put("备份日志.jsonl", "{\"a\":1}\n", at: mac)
+        try put("claude/备份记录.json", "{}", at: mac)
+        try put("claude/projects/-p/s1.jsonl", line("s1", "旧"), at: mac, age: 3600)
+        try put("claude/projects/-p/s2.jsonl", line("s2", "只在本机"), at: mac)
+        try EchoMoved.add(["s1": "/x"], mac.appendingPathComponent("claude"))
+        try EchoDeleted.add([EchoDeletedSession(sid: "a", t: "删掉的 a", cwd: "/p", c: "本机", deleted: "2026-11-01T00:00:00Z", days: [:])], mac)
+        try put("备份日志.jsonl", "{\"b\":2}\n", at: nested)
+        try put("claude/备份记录.json", "{}", at: nested)
+        try put("claude/projects/-p/s1.jsonl", line("s1", "新"), at: nested)
+        try put("claude/projects/-p/s3.jsonl", line("s3", "只在多套的那层"), at: nested)
+        try EchoMoved.add(["s3": "/y"], nested.appendingPathComponent("claude"))
+        try EchoDeleted.add([EchoDeletedSession(sid: "b", t: "删掉的 b", cwd: "/p", c: "本机", deleted: "2026-11-21T00:00:00Z", days: [:])], nested)
+
         check(EchoLayout.sharedRoot(r).path == r.path, "备份位置：放各台电脑的那一级原样用")
         check(EchoLayout.sharedRoot(mac).path == r.path, "备份位置：选了电脑的备份文件夹改用上一级")
         check(EchoLayout.sharedRoot(mac.appendingPathComponent("claude")).path == r.path, "备份位置：选了电脑里的 claude/ 改用放各台电脑的那一级")
         let fresh = r.appendingPathComponent("新文件夹")
         try fm.createDirectory(at: fresh, withIntermediateDirectories: true)
         check(EchoLayout.sharedRoot(fresh).path == fresh.path, "备份位置：新建的空文件夹原样用")
+        try fm.removeItem(at: fresh)
+
+        let d = EchoPrefs.store, savedRoot = d.string(forKey: "backupRoot"), savedName = d.string(forKey: "computerName"), savedStep = EchoPrefs.migrated
+        defer {
+            if let savedRoot { d.set(savedRoot, forKey: "backupRoot") } else { d.removeObject(forKey: "backupRoot") }
+            if let savedName { d.set(savedName, forKey: "computerName") } else { d.removeObject(forKey: "computerName") }
+            EchoPrefs.migrated = savedStep
+        }
+        EchoPrefs.backupRoot = mac
+        EchoPrefs.computerName = "本机"
+        check(EchoMigrate.nestedRoot(trash: { try fm.removeItem(at: $0) }), "升级转换：多套一层的应能做完")
+        check(EchoPrefs.backupRoot.path == r.path, "升级转换：备份位置改回上一级，实际 \(EchoPrefs.backupRoot.path)")
+        let p = mac.appendingPathComponent("claude/projects/-p")
+        check(fm.fileExists(atPath: p.appendingPathComponent("s3.jsonl").path), "升级转换：只在多套那层的会话挪回来")
+        check((try? String(contentsOf: p.appendingPathComponent("s1.jsonl"), encoding: .utf8))?.contains("新") == true, "升级转换：两边都有的会话留新的")
+        check(fm.fileExists(atPath: p.appendingPathComponent("s2.jsonl").path), "升级转换：只在本机的会话不动")
+        check(!fm.fileExists(atPath: nested.path), "升级转换：都挪回来后多套的那层移到废纸篓")
+        check(Set(EchoDeleted.load(mac).map(\.sid)) == ["a", "b"], "升级转换：已删除统计合到一起")
+        check(EchoMoved.load(mac.appendingPathComponent("claude")) == ["s1": "/x", "s3": "/y"], "升级转换：移动记录合到一起")
+        check((try? String(contentsOf: mac.appendingPathComponent("备份日志.jsonl"), encoding: .utf8)) == "{\"a\":1}\n{\"b\":2}\n", "升级转换：备份日志接在后面")
+        let list = EchoLibrary.scan(backupRoot: r)
+        check(list.map(\.computer) == ["本机", "本机", "本机"] && Set(list.map(\.sessionId)) == ["s1", "s2", "s3"], "升级转换：改对后三个会话都在「本机」下，实际 \(list.map { $0.computer + "/" + $0.sessionId })")
+        // 记做到第几步：做完的不再做，没做完的停在那一步
+        EchoPrefs.migrated = 0
+        EchoMigrate.runPending()
+        check(EchoPrefs.migrated == EchoMigrate.steps.last?.id && EchoPrefs.backupRoot.path == r.path, "升级转换：做完应记下做到最后一步")
+        check(EchoMigrate.steps.map(\.id) == Array(1...EchoMigrate.steps.count), "升级转换：步骤编号应从 1 连着往下排")
     }
 
     /// 备份布局：各台电脑的 claude/projects、codex/sessions；同一台电脑两个文件夹编码下都有同一个会话时只留最后写过的；
