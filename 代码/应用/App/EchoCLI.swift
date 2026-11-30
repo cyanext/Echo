@@ -38,9 +38,6 @@ enum EchoCLI {
         // 终端里设了别的时区（TZ）时不跟它走：总览数据按天分用的是系统时区，ech backup、ech index 重算时要和回响算的一样
         if getenv("TZ") != nil { unsetenv("TZ"); NSTimeZone.resetSystemTimeZone() }
         let a = Args(argv)
-        // 设置里的备份位置是一台电脑的备份文件夹（应用还没启动改过来）：这次按上一级读，设置不动
-        let stored = EchoPrefs.backupRoot.standardizedFileURL, fixed = EchoLayout.sharedRoot(stored)
-        if fixed.path != stored.path { EchoPrefs.runRoot = fixed }
         do {
             var out: String
             switch a.cmd {

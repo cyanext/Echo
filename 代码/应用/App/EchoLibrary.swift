@@ -315,10 +315,12 @@ private struct EchoScanCache: Codable {
 }
 
 enum EchoLibrary {
-    /// 本机缓存和暂存目录。测试程序（-D TEST）用临时目录，免得把测试数据写进回响真实的缓存和「上次的总览」
+    /// 本机缓存和暂存目录。测试程序（-D TEST）用 ECHO_TEST_DIR（tests/run.sh 给一个跑完就删的临时目录），没给时用临时目录里的「回响测试」，
+    /// 免得把测试数据写进回响真实的缓存和「上次的总览」
     static var supportDir: URL {
         #if TEST
-        let u = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("回响测试")
+        let u = ProcessInfo.processInfo.environment["ECHO_TEST_DIR"].map { URL(fileURLWithPath: $0) }
+            ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("回响测试")
         #else
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("回响")
         #endif
@@ -337,7 +339,6 @@ enum EchoLibrary {
         scanLock.lock(); defer { scanLock.unlock() }
         let fm = FileManager.default
         let cacheURL = supportDir.appendingPathComponent("会话列表缓存2.json")   // 2：加了空会话标记，旧缓存里没有，换个文件重扫一遍
-        try? fm.removeItem(at: supportDir.appendingPathComponent("会话列表缓存.json"))
         var cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoScanCache.self, from: $0) } ?? EchoScanCache()
         var fresh = EchoScanCache()
         var out: [EchoSession] = []
@@ -350,17 +351,21 @@ enum EchoLibrary {
         var items: [Item] = []
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
         for c in list(backupRoot, [.isDirectoryKey]) {
-            // Claude 的备份在 claude/projects，没升级的电脑还在电脑这一级的 projects；两处都有同一个会话时用 claude/ 里的
-            var seen = Set<String>()
+            // Claude：claude/projects/<文件夹编码>/<会话ID>.jsonl。同一个会话在这台电脑的两个文件夹编码下都有时
+            // （同步到本机时选了别的文件夹，原来那份备份还在）只留最后写过的那份，旧的那份不会再变
+            var newest: [String: Item] = [:]
             for r in EchoLayout.sessionRoots(c) where r.source == .claude {
                 let moved = EchoMoved.load(r.root.deletingLastPathComponent())   // 挪过文件夹的会话按新文件夹显示
                 for p in list(r.root) {
                     for f in list(p, Array(keys)) where f.pathExtension == "jsonl" {
-                        guard seen.insert(f.lastPathComponent).inserted, let v = try? f.resourceValues(forKeys: keys) else { continue }
-                        items.append(Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved))
+                        guard let v = try? f.resourceValues(forKeys: keys) else { continue }
+                        let it = Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved)
+                        if let o = newest[f.lastPathComponent], o.stamp.mtime >= it.stamp.mtime { continue }
+                        newest[f.lastPathComponent] = it
                     }
                 }
             }
+            items += newest.values.sorted { $0.f.path < $1.f.path }
             // Codex：codex/sessions/年/月/日/rollout-….jsonl
             for r in EchoLayout.sessionRoots(c) where r.source == .codex {
                 let codexMoved = EchoMoved.load(r.root.deletingLastPathComponent())   // 移动过的 Codex 会话（只改了 Codex 的记录）按新文件夹显示

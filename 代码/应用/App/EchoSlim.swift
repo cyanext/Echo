@@ -232,7 +232,7 @@ struct EchoPolicy {
     }
 
     /// 期限的写法，清理记录里比对用（期限改了要重新看）
-    var key: String { "\(toolUse),\(toolResult),\(thinking),\(system)" + (media == 0 ? "" : ",m\(media)") }   // 不备份图片时和旧版一样，清理记录不用重算
+    var key: String { "\(toolUse),\(toolResult),\(thinking),\(system),\(media)" }
 }
 
 /// 一个文件从头处理到尾时要记住的：git 提交、合并命令的调用编号（它的结果也一直留着）

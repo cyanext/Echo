@@ -86,8 +86,8 @@ enum EchoCollections {
         try enc.encode(list).write(to: url(root), options: .atomic)
     }
 
-    /// 合集成员的键：相对备份目录的路径。Claude 的会话 0.8 起挪进了 <电脑名>/claude/，键照旧写成 <电脑名>/projects/…，
-    /// 以前建的合集不用改，另一台电脑升级前后也对得上
+    /// 合集成员的键：备份文件相对备份目录的路径，Claude 的会话不写 claude/ 这一级（<电脑名>/projects/…）。
+    /// 已有的合集.json 都是这种写法，改写法就得把各台电脑的合集转换一遍，所以不改
     static func key(_ s: EchoSession, root: URL) -> String { key(s.url, root: root) }
 
     /// 同上，按备份文件的位置算（会话移动后算新的键）
