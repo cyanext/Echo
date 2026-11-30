@@ -11,7 +11,26 @@ extension WKWebView {
         cfg.userContentController.add(handler, name: "echo")
         let w = WKWebView(frame: .zero, configuration: cfg)
         w.setValue(false, forKey: "drawsBackground")
+        w.navigationDelegate = EchoWebGuard.shared
         return w
+    }
+}
+
+/// 这两个网页只加载 echo://app/ 的页面。点了回复里的链接（http、https、mailto）交给系统打开，不在这里开：
+/// 外部网页要是开在这个视图里，就拿得到给回响发消息的通道（写剪贴板、打开会话），原来的页面也回不来
+@MainActor final class EchoWebGuard: NSObject, WKNavigationDelegate {
+    static let shared = EchoWebGuard()
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else { decisionHandler(.cancel); return }
+        if scheme == "echo" || scheme == "about" { decisionHandler(.allow); return }
+        if navigationAction.targetFrame?.isMainFrame != false, ["http", "https", "mailto"].contains(scheme) { NSWorkspace.shared.open(url) }
+        decisionHandler(.cancel)
+    }
+
+    /// 消息是不是回响自己的页面（主框架、echo://）发来的
+    static func trusted(_ message: WKScriptMessage) -> Bool {
+        message.frameInfo.isMainFrame && message.frameInfo.request.url?.scheme?.lowercased() == "echo"
     }
 }
 
@@ -224,7 +243,7 @@ struct EchoWebView: NSViewRepresentable {
 
         /// 网页里点「复制恢复命令」
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], let cmd = body["copy"] as? String else { return }
+            guard EchoWebGuard.trusted(message), let body = message.body as? [String: Any], let cmd = body["copy"] as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(cmd, forType: .string)
         }
@@ -267,7 +286,7 @@ struct EchoOverviewWeb: NSViewRepresentable {
 
         /// 网页里点了会话：{open: 会话 id}；点了已删除会话的「删统计」：{forget: 电脑/会话 ID}
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any] else { return }
+            guard EchoWebGuard.trusted(message), let body = message.body as? [String: Any] else { return }
             if let f = body["forget"] as? String { EchoState.shared.forgetStats(f); return }
             guard let id = body["open"] as? String else { return }
             EchoState.shared.openAt = (body["at"] as? NSNumber)?.doubleValue
