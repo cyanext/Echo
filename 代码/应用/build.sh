@@ -65,7 +65,7 @@ if [[ "$1" == release ]]; then
   [[ -n "$FIXED" ]] || { echo "发版要用固定的「Echo Local Signing」证书签名，这次签出来的对不上（证书换过？）" >&2; exit 1; }
   # 发版说明：CHANGELOG 里这一版那一节，末尾带上这一版删掉了第几步以前的升级转换（自动更新按它找不能跳过的版本，见 EchoUpdate），gh release create 用它
   NOTES="$D/dist/Echo-$VERSION.md"
-  awk -v h="## v$VERSION（" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' "$D/../../CHANGELOG.md" > "$NOTES"
+  awk -v h="## v$VERSION（" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' "$D/../../CHANGELOG.md" > "$NOTES" 2>/dev/null || true
   if [[ ! -s "$NOTES" ]]; then
     [[ -n "$ECHO_TEST_VERSION" ]] || { echo "CHANGELOG.md 里还没有「## v$VERSION（日期）」这一节，先写更新记录" >&2; exit 1; }
     echo "测试自动更新用的版本" > "$NOTES"
