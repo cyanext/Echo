@@ -200,11 +200,6 @@ enum EchoBackup {
         return out
     }
 
-    /// Claude 的备份（兼容老调用）
-    static func run(source: URL, computerDir: URL, policy: EchoPolicy = EchoPolicy(), progress: (Int, Int) -> Void = { _, _ in }) throws -> EchoBackupResult {
-        try run(items: claudeItems(source), computerDir: computerDir, policy: policy, progress: progress)
-    }
-
     /// computerDir 是这个应用的备份文件夹（备份/<电脑名>/claude/ 或 codex/）。同步执行，放在后台线程调用。progress(已处理, 总数)
     static func run(items todo: [Item], computerDir: URL, policy: EchoPolicy = EchoPolicy(), progress: (Int, Int) -> Void = { _, _ in }) throws -> EchoBackupResult {
         try EchoBackupLock.hold { try locked(items: todo, computerDir: computerDir, policy: policy, progress: progress) }

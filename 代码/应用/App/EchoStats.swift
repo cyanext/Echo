@@ -626,7 +626,7 @@ enum EchoStats {
     static func backupSummary(_ sessions: [EchoSession]) -> [String: Any] {
         let fm = FileManager.default, comp = EchoPrefs.computerDir, me = EchoPrefs.computerName
         var apps: [[String: Any]] = []
-        let dirs: [(EchoSource, URL, URL)] = [(.claude, EchoLayout.claudeDirs(comp).first ?? EchoPrefs.claudeDir, EchoBackup.source),
+        let dirs: [(EchoSource, URL, URL)] = [(.claude, EchoPrefs.claudeDir, EchoBackup.source),
                                               (.codex, EchoPrefs.codexDir, EchoBackup.codexSource)]
         for (src, dir, origin) in dirs {
             let rec = EchoBackupRecord.load(dir.appendingPathComponent("备份记录.json"))

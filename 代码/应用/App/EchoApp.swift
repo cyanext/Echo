@@ -8,14 +8,26 @@ import SwiftUI
 // MARK: - 设置项
 
 enum EchoPrefs {
-    /// 应用里是自己的设置；ech 从终端调用时没有应用的包身份，显式读回响的设置（备份目录等）
+    /// 应用里是自己的设置；ech 从终端调用时没有应用的包身份，显式读回响的设置（备份目录等）。
+    /// 测试程序用单独的一份（com.cyanext.echo.tests），每次从空的开始，不碰回响和别的程序的设置
     private static let d: UserDefaults = {
         #if TEST
-        return .standard
+        return UserDefaults(suiteName: "com.cyanext.echo.tests")!
         #else
         return Bundle.main.bundleIdentifier == "com.cyanext.echo" ? .standard : (UserDefaults(suiteName: "com.cyanext.echo") ?? .standard)
         #endif
     }()
+
+    #if TEST
+    static var store: UserDefaults { d }
+    /// 测试开始时清空测试用的设置，备份位置、电脑名设成给的
+    static func resetForTests(root: URL, computer: String) {
+        d.removePersistentDomain(forName: "com.cyanext.echo.tests")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        backupRoot = root
+        computerName = computer
+    }
+    #endif
 
     static var defaultComputerName: String {
         (Host.current().localizedName ?? "本机").replacingOccurrences(of: "/", with: "-")
@@ -27,14 +39,11 @@ enum EchoPrefs {
         set { d.set(newValue.trimmed.replacingOccurrences(of: "/", with: "-"), forKey: "computerName") }
     }
 
-    /// 没在设置里选过位置时用的：0.12.0 及以前的默认位置（桌面/项目代码/回响备份）已有备份的接着用，不挪；
-    /// 新装的：有 iCloud 云盘放「iCloud 云盘/回响备份」（几台电脑共用），没有放「文稿/回响备份」；系统语言不是中文时文件夹叫「Echo Backup」
+    /// 没在设置里选过位置时用的：有 iCloud 云盘放「iCloud 云盘/回响备份」（几台电脑共用），没有放「文稿/回响备份」；系统语言不是中文时文件夹叫「Echo Backup」
     static var defaultBackupRoot: URL { defaultBackupRoot(home: URL(fileURLWithPath: NSHomeDirectory())) }
 
     static func defaultBackupRoot(home: URL) -> URL {
         let fm = FileManager.default
-        let legacy = home.appendingPathComponent("Desktop/项目代码/回响备份")
-        if fm.fileExists(atPath: legacy.path) { return legacy }
         let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
         let name = Locale.preferredLanguages.first?.hasPrefix("zh") == false ? "Echo Backup" : "回响备份"
         return fm.fileExists(atPath: icloud.path) ? icloud.appendingPathComponent(name) : home.appendingPathComponent("Documents/" + name)
@@ -46,28 +55,12 @@ enum EchoPrefs {
     }
 
     static var backupRoot: URL {
-        get { runRoot ?? d.string(forKey: "backupRoot").map { URL(fileURLWithPath: $0) } ?? defaultBackupRoot }
+        get { d.string(forKey: "backupRoot").map { URL(fileURLWithPath: $0) } ?? defaultBackupRoot }
         set { d.set(newValue.path, forKey: "backupRoot") }
-    }
-    /// 只在这次运行里用的备份位置：ech 发现设置里的位置是一台电脑的备份文件夹时，按上一级读，设置留给应用启动时改
-    static var runRoot: URL?
-
-    /// 0.14.1 及以前，设置里能把备份位置选进某台电脑的备份文件夹，之后的备份多套一层电脑名。
-    /// 应用启动时改回放各台电脑的那一级，设错那段时间写进多套那层的备份挪回来
-    /// trash：测试时换成直接删，不往系统的废纸篓里放
-    static func repairBackupRoot(trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
-        let root = backupRoot.standardizedFileURL, fixed = EchoLayout.sharedRoot(root)
-        if fixed.path != root.path {
-            NSLog("回响：备份位置是一台电脑的备份文件夹，改用上一级：%@ → %@", root.path, fixed.path)
-            backupRoot = fixed
-        }
-        // 每次启动都看一眼：上次没挪完的接着挪（没有多套那层时只查几个文件在不在）
-        let n = EchoLayout.rescueNested(computerDir, name: computerName, trash: trash)
-        if n > 0 { NSLog("回响：多套那层的 %d 个文件挪回了 %@", n, computerDir.path) }
     }
 
     static var computerDir: URL { backupRoot.appendingPathComponent(computerName) }
-    /// 这台电脑 Claude 的备份：projects/、备份记录.json、移动记录.json（0.8 起分应用放，见 EchoLayout）
+    /// 这台电脑 Claude 的备份：projects/、备份记录.json、移动记录.json（各应用分开放，见 EchoLayout）
     static var claudeDir: URL { EchoLayout.dir(computerDir, .claude) }
     static var codexDir: URL { EchoLayout.dir(computerDir, .codex) }
 
@@ -170,8 +163,6 @@ final class EchoState: ObservableObject {
 
     func start() {
         EchoPrefs.pinBackupRoot()
-        EchoPrefs.repairBackupRoot()
-        do { try EchoLayout.migrate(EchoPrefs.computerDir) } catch { NSLog("回响：Claude 的备份没挪进 claude/：%@", error.localizedDescription) }
         overview = EchoStats.loadLast()   // 先显示上次整理好的总览，后台再刷新
         EchoPrices.refreshIfDue()
         lastSuccess = EchoPrefs.lastSuccess
