@@ -25,7 +25,7 @@ enum EchoTests {
          ("改 Claude 设置", { try claudeSettingsTest() }), ("检查更新和默认位置", { try updateTest() }), ("空会话", { try emptySessionTest() }),
          ("菜单栏", { menuBarTest() }), ("恢复命令", { resumeTest() }), ("同步到本机", { try restoreTest() }), ("交给另一台电脑", { try handoffTest() }),
          ("几台电脑上的同一个会话", { mergeTest() }), ("图片和文件", { try mediaTest() }), ("iCloud 云端", { try cloudTest() }),
-         ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() })]
+         ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() }), ("只处理新增的行", { try appendTest(fixture: fixture) })]
     }
 
     static func main() throws {
@@ -689,7 +689,8 @@ enum EchoTests {
         check(EchoDateFilter.title("y1") == "昨天" && EchoDateFilter.short("y1") == "昨天", "昨天的名字不对")
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let g = ISO8601DateFormatter()
-        for s in ["2026-11-04T11:41:10.072Z", "2026-02-28T23:59:59.999Z", "2024-02-29T16:00:00Z", "2000-01-01T00:00:00.5Z", "2026-12-31T15:59:60Z"] {
+        for s in ["2026-11-04T11:41:10.072Z", "2026-02-28T23:59:59.999Z", "2024-02-29T16:00:00Z", "2000-01-01T00:00:00.5Z", "2026-12-31T15:59:60Z",
+                  "2026-11-30T10:27:33+08:00", "2026-03-01T01:00:00-05:30"] {
             let want = (f.date(from: s) ?? g.date(from: s))?.timeIntervalSince1970
             let got = EchoTime.fastEpoch(s)
             check(want == nil || abs((got ?? -1) - want!) < 0.001, "时间解析 \(s)：\(String(describing: got))，格式器 \(String(describing: want))")
@@ -699,7 +700,7 @@ enum EchoTests {
                 check(EchoStats.localDay(t, &o) == String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!), "本地日期 \(s) 不对")
             }
         }
-        check(EchoTime.fastEpoch("2026-11-04 11:41:10") == nil && EchoTime.parse("2026-11-04T11:41:10+08:00") != nil, "认不出的格式应退回格式器")
+        check(EchoTime.fastEpoch("2026-11-04 11:41:10") == nil && EchoTime.fastEpoch("2026-11-04T11:41:10+0800") == nil, "认不出的格式应返回 nil，退回格式器")
     }
 
     /// 总览把提交挂到会话：从会话里的 git commit 命令取说明（-m、-qm、单引号、heredoc），从输出取提交号
@@ -1245,6 +1246,101 @@ enum EchoTests {
         var row: [String] = []
         try EchoIndex.open(readonly: true).rows("SELECT title, cwd FROM files WHERE sid='i1'") { row = [$0.text(0), $0.text(1)] }
         check(again.changed == 0 && row == ["新标题", "/新文件夹"], "索引：文件没变时标题和文件夹也要跟上，不用重新整理：\(row) 重做了 \(again.changed) 个")
+    }
+
+    /// 只处理新增的行：原会话只在末尾变长时，备份接着上次的写、索引只换新增的行，结果和整份重做逐字节一样（在哪一行切开都一样，
+    /// 跨在两次备份之间的 git 提交也一样）；原会话前面变了、备份文件被换过时整份重写
+    static func appendTest(fixture: URL) throws {
+        let fm = FileManager.default
+        let t = fm.temporaryDirectory.appendingPathComponent("回响追加-\(UUID().uuidString)").standardizedFileURL
+        defer { try? fm.removeItem(at: t) }
+        var policy = EchoPolicy(); policy.now = EchoTime.parse("2026-11-21T00:00:00Z")!
+        let dir = fixture.deletingLastPathComponent()
+        func lines(_ u: URL) throws -> [String] { try String(contentsOf: u, encoding: .utf8).split(separator: "\n").map { $0 + "\n" } }
+        func append(_ u: URL, _ s: String) throws { let h = try FileHandle(forWritingTo: u); try h.seekToEnd(); try h.write(contentsOf: Data(s.utf8)); try h.close() }
+        // 一个会话放进原会话的位置：Claude 的放 projects/-p/，Codex 的放 sessions/年/月/日/
+        func place(_ base: URL, codex: Bool) -> (src: URL, items: () throws -> [EchoBackup.Item], out: URL) {
+            let comp = base.appendingPathComponent("备份/本机/\(codex ? "codex" : "claude")")
+            if codex {
+                let name = "rollout-2026-09-01T02-00-00-cx-1.jsonl"
+                return (base.appendingPathComponent("codex/sessions/2026/09/01/" + name), { EchoBackup.codexItems(base.appendingPathComponent("codex")) },
+                        comp.appendingPathComponent("sessions/2026/09/01/" + name))
+            }
+            return (base.appendingPathComponent("projects/-p/s.jsonl"), { try EchoBackup.claudeItems(base.appendingPathComponent("projects")) }, comp.appendingPathComponent("projects/-p/s.jsonl"))
+        }
+        for (name, codex) in [("清理规则.jsonl", false), ("各类记录.jsonl", false), ("codex-样例.jsonl", true)] {
+            let all = try lines(dir.appendingPathComponent(name))
+            let ref = t.appendingPathComponent("整份-\(name)")
+            try fm.createDirectory(at: t, withIntermediateDirectories: true)
+            try all.joined().write(to: t.appendingPathComponent("原-\(name)"), atomically: true, encoding: .utf8)
+            try EchoSlim.slimFile(t.appendingPathComponent("原-\(name)"), to: ref, policy: policy)
+            let want = try Data(contentsOf: ref)
+            var resumed = 0, firsts = 0
+            for k in 1..<all.count {
+                let base = t.appendingPathComponent("\(name)-\(k)"), p = place(base, codex: codex)
+                try fm.createDirectory(at: p.src.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try all[..<k].joined().write(to: p.src, atomically: true, encoding: .utf8)
+                let first = try EchoBackup.run(items: p.items(), computerDir: p.out.pathComponents.contains("codex") ? base.appendingPathComponent("备份/本机/codex") : base.appendingPathComponent("备份/本机/claude"), policy: policy)
+                try append(p.src, all[k...].joined())
+                let second = try EchoBackup.run(items: p.items(), computerDir: base.appendingPathComponent("备份/本机/\(codex ? "codex" : "claude")"), policy: policy)
+                if first.copied == 1 { firsts += 1; resumed += second.appended }
+                check(second.copied == 1 && (try? Data(contentsOf: p.out)) == want, "\(name) 在第 \(k) 行切开：接着写的备份应和整份重写的一样")
+            }
+            check(firsts > 0 && resumed == firsts, "\(name)：第一次写过的，第二次都应只接新增的行（\(resumed)/\(firsts)）")
+        }
+
+        // 原会话前面变了（长度不变）、备份文件被换过（清理换了占位）：整份重写，结果照样对
+        let all = try lines(dir.appendingPathComponent("清理规则.jsonl"))
+        let want = try Data(contentsOf: t.appendingPathComponent("整份-清理规则.jsonl"))
+        for (k, what) in [(6, "原会话前面变了"), (6, "备份文件被换过")] {
+            let base = t.appendingPathComponent("变了-\(what)"), p = place(base, codex: false), comp = base.appendingPathComponent("备份/本机/claude")
+            try fm.createDirectory(at: p.src.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var head = all[..<k].joined()
+            if what == "原会话前面变了" { head = head.replacingOccurrences(of: "旧回复", with: "别的回") }
+            try head.write(to: p.src, atomically: true, encoding: .utf8)
+            _ = try EchoBackup.run(items: p.items(), computerDir: comp, policy: policy)
+            if what == "原会话前面变了" { try all[..<k].joined().write(to: p.src, atomically: true, encoding: .utf8) }
+            else { try append(p.out, "\n") }
+            try append(p.src, all[k...].joined())
+            let r = try EchoBackup.run(items: p.items(), computerDir: comp, policy: policy)
+            check(r.copied == 1 && r.appended == 0 && (try? Data(contentsOf: p.out)) == want, "\(what)：应整份重写，和整份重写的结果一样（只接了 \(r.appended) 个）")
+        }
+
+        // 索引：备份文件只在末尾变长时只换新增的行（原有的行不重插），结果和整个重建的一样
+        let ib = t.appendingPathComponent("索引/本机/claude/projects/-p/ia.jsonl"), full = t.appendingPathComponent("索引/本机/claude/projects/-p/ib.jsonl")
+        try fm.createDirectory(at: ib.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let rows = try lines(fixture)
+        func sess(_ u: URL, _ sid: String) -> EchoSession { EchoSession(url: u, sessionId: sid, computer: "本机", size: 1, meta: EchoSessionMeta(title: sid, cwd: "/p", start: "", end: "")) }
+        func dump(_ u: URL) throws -> (lines: [String], segs: [String], commits: [String], first: Int) {
+            let db = try EchoIndex.open(readonly: true)
+            var fid = 0, l: [String] = [], g: [String] = [], c: [String] = [], first = 0
+            try db.rows("SELECT id FROM files WHERE path=?", [u.path]) { fid = $0.int(0) }
+            try db.rows("SELECT line, role, ts, text, id FROM lines WHERE fid=? ORDER BY line, id", [fid]) { l.append("\($0.int(0))|\($0.text(1))|\($0.text(2))|\($0.text(3))"); if first == 0 { first = $0.int(4) } }
+            try db.rows("SELECT n, l0, l1, t0, t1, head, kind FROM segs WHERE fid=? ORDER BY n", [fid]) { r in g.append((0..<7).map { r.text(Int32($0)) }.joined(separator: "|")) }
+            try db.rows("SELECT line, hash, subject, dir FROM commits WHERE fid=? ORDER BY line", [fid]) { r in c.append((0..<4).map { r.text(Int32($0)) }.joined(separator: "|")) }
+            return (l, g, c, first)
+        }
+        try rows[..<20].joined().write(to: ib, atomically: true, encoding: .utf8)
+        try EchoIndex.update(backupRoot: t, sessions: [sess(ib, "ia")])
+        let before = try dump(ib)
+        try append(ib, rows[20...].joined())
+        try rows.joined().write(to: full, atomically: true, encoding: .utf8)
+        try EchoIndex.update(backupRoot: t, sessions: [sess(ib, "ia"), sess(full, "ib")])
+        let a = try dump(ib), b = try dump(full)
+        check(a.lines == b.lines && a.segs == b.segs && a.commits == b.commits, "索引：只换新增的行后应和整个重建的一样")
+        check(before.first > 0 && a.first == before.first && a.lines.count > before.lines.count, "索引：原有的行不该删了重插")
+        // 全文索引只收对话：工具调用默认找不到，带上工具（roles 为 nil）逐行比对能找到；对话照常走全文索引
+        let tool = a.lines.first { $0.split(separator: "|")[1] == "工具" }.map { String($0.split(separator: "|")[3].prefix(12)) } ?? ""
+        let talk = a.lines.first { $0.split(separator: "|")[1] == "AI" }.map { String($0.split(separator: "|", maxSplits: 3)[3].prefix(6)) } ?? ""
+        let sdb = try EchoIndex.open(readonly: true)
+        func found(_ q: String, _ roles: [String]?) throws -> Bool { try EchoIndex.search(sdb, q, limit: 50, roles: roles).contains { $0.sid == "ia" } }
+        check(tool.count >= 3 && talk.count >= 3, "样例里应有工具调用和回复：\(tool) \(talk)")
+        check(try found(tool, nil) && !(try found(tool, ["我", "AI"])) && (try found(talk, ["我", "AI"])) && (try found(talk, nil)), "搜索：工具调用只在带上工具时找到，对话两种都找到")
+        // 前面变了的整个重做
+        try rows.joined().replacingOccurrences(of: "\"timestamp\":\"2026-11-20T01", with: "\"timestamp\":\"2026-11-19T01").write(to: ib, atomically: true, encoding: .utf8)
+        try append(ib, "\n")
+        try EchoIndex.update(backupRoot: t, sessions: [sess(ib, "ia"), sess(full, "ib")])
+        check(try dump(ib).first != a.first, "索引：备份文件前面变了应整个重做")
     }
 
     /// 上次备份之后又有新内容的会话：大小或修改时间和备份记录对不上的算，新开的算，空会话、子代理记录不算

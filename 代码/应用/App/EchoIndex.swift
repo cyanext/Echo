@@ -87,7 +87,9 @@ final class EchoStmt {
 enum EchoIndex {
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("索引.sqlite") }
     /// 表结构改了就加一，旧索引整个重建
-    static let schemaVersion = "5"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复
+    static let schemaVersion = "7"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
+                                     // 6：files 记行数和开头、末尾的校验（lines、sig），备份文件只在末尾变长时只换新增的行；
+                                     // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘
     /// 一行进索引的字最多多长：贴进来的长文按前面这些字搜
     static let maxText = 8000
 
@@ -360,18 +362,21 @@ enum EchoIndex {
             DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS segs; DROP TABLE IF EXISTS lines; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS commits;
             DROP TRIGGER IF EXISTS lines_ai; DROP TRIGGER IF EXISTS lines_ad;
             CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime REAL, sid TEXT, app TEXT, computer TEXT,
-                               title TEXT, cwd TEXT, start TEXT, end TEXT);
+                               title TEXT, cwd TEXT, start TEXT, end TEXT, lines INTEGER, sig TEXT);
             CREATE TABLE segs(fid INTEGER, n INTEGER, l0 INTEGER, l1 INTEGER, t0 TEXT, t1 TEXT, head TEXT, kind TEXT);
             CREATE INDEX segs_fid ON segs(fid, n);
             CREATE TABLE commits(fid INTEGER, line INTEGER, ts TEXT, hash TEXT, subject TEXT, dir TEXT);
             CREATE INDEX commits_fid ON commits(fid, line);
             CREATE TABLE lines(id INTEGER PRIMARY KEY, fid INTEGER, line INTEGER, role TEXT, ts TEXT, text TEXT);
             CREATE INDEX lines_fid ON lines(fid, line);
+            CREATE INDEX lines_role ON lines(role, ts);
             CREATE VIRTUAL TABLE fts USING fts5(text, content='lines', content_rowid='id', tokenize='trigram');
-            CREATE TRIGGER lines_ai AFTER INSERT ON lines BEGIN INSERT INTO fts(rowid, text) VALUES (new.id, new.text); END;
-            CREATE TRIGGER lines_ad AFTER DELETE ON lines BEGIN INSERT INTO fts(fts, rowid, text) VALUES('delete', old.id, old.text); END;
+            CREATE TRIGGER lines_ai AFTER INSERT ON lines WHEN new.role <> '工具' BEGIN INSERT INTO fts(rowid, text) VALUES (new.id, new.text); END;
+            CREATE TRIGGER lines_ad AFTER DELETE ON lines WHEN old.role <> '工具' BEGIN INSERT INTO fts(fts, rowid, text) VALUES('delete', old.id, old.text); END;
             INSERT OR REPLACE INTO meta VALUES('schema', '\(schemaVersion)');
             """)
+            // 删行、换行空出来的页不留在文件里（旧索引有三成是空页）：结构换了的这次整理一遍，之后每次更新完还回去
+            try db.exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
         }
         return db
     }
@@ -379,8 +384,9 @@ enum EchoIndex {
     /// waiting：只在 iCloud 云端、这次没做的文件
     struct UpdateResult { var changed = 0; var removed = 0; var total = 0; var seconds = 0.0; var waiting: [String] = [] }
 
-    /// 增量更新：大小、修改时间或所在电脑变了的备份文件整个重做（备份位置改到上一级后，同一个文件归到的电脑会变），备份里没有了的删掉。
-    /// 整理会话多个文件同时做，写库在一个事务里
+    /// 增量更新：大小、修改时间或所在电脑变了的备份文件重做（备份位置改到上一级后，同一个文件归到的电脑会变），备份里没有了的删掉。
+    /// 备份文件只在末尾变长的（开头、上次末尾的校验对得上），索引里只换新增的行，原有的行不删不重插（一个大会话几千行，删了重插要一秒）；
+    /// 分段和提交还是按整个会话重算（一个版本的最后一次提交可能在新增的行里，前面的分段会变）。整理会话多个文件同时做，写库在一个事务里
     @discardableResult
     static func update(backupRoot: URL, sessions given: [EchoSession]? = nil) throws -> UpdateResult {
         try update(given ?? EchoLibrary.scan(backupRoot: backupRoot), skipCloud: false)
@@ -396,10 +402,12 @@ enum EchoIndex {
         let t0 = Date()
         let db = try open()
         try db.exec("PRAGMA busy_timeout=60000")   // 回响和 ech 可能同时更新：后来的等先来的写完（整库重建要几十秒），不直接报错
-        var old: [String: (size: Int, mtime: Double, computer: String, title: String, cwd: String)] = [:]
-        try db.rows("SELECT path, size, mtime, computer, title, cwd FROM files") { old[$0.text(0)] = ($0.int(1), $0.double(2), $0.text(3), $0.text(4), $0.text(5)) }
+        var old: [String: (size: Int, mtime: Double, computer: String, title: String, cwd: String, lines: Int, sig: String)] = [:]
+        try db.rows("SELECT path, size, mtime, computer, title, cwd, lines, sig FROM files") {
+            old[$0.text(0)] = ($0.int(1), $0.double(2), $0.text(3), $0.text(4), $0.text(5), $0.int(6), $0.text(7))
+        }
         let fm = FileManager.default
-        var todo: [(EchoSession, Int, Double)] = []
+        var todo: [(s: EchoSession, size: Int, mtime: Double, from: Int)] = []   // from：从第几行起是新增的，0 是整个重做
         var keep = Set(keepPaths), waiting: [String] = []
         var renamed: [(path: String, title: String, cwd: String)] = []   // 文件没变，标题或文件夹变了（改名、移动记录、Codex 里改的名字）：只改这两项，不重新整理
         for s in sessions {
@@ -412,12 +420,18 @@ enum EchoIndex {
                 continue
             }
             if skipCloud, EchoCloud.isPlaceholder(s.url.path) { waiting.append(s.url.path); continue }
-            todo.append((s, size, mtime))
+            var from = 0
+            if let o = old[s.url.path], o.computer == s.computer, o.lines > 0, !o.sig.isEmpty, size > o.size, signature(s.url, upTo: o.size) == o.sig { from = o.lines + 1 }
+            todo.append((s, size, mtime, from))
         }
-        let built: [(EchoSession, Int, Double, [Row], [Seg], [CommitRow])?] = EchoParallel.map(todo) { s, size, mtime in
-            guard let d = try? EchoExport.export(s.url, computer: s.computer, withLines: true),
+        struct Built { var s: EchoSession; var size: Int; var mtime: Double; var from: Int; var rows: [Row]; var segs: [Seg]; var commits: [CommitRow]; var lines: Int; var sig: String }
+        let built: [Built?] = EchoParallel.map(todo) { x in
+            guard let d = try? EchoExport.export(x.s.url, computer: x.s.computer, withLines: true),
                   let turns = d["turns"] as? [[String: Any]] else { return nil }
-            return (s, size, mtime, rows(turns), segments(turns), commits(turns, cwd: s.meta.cwd))
+            var n = 0
+            try? EchoLines.each(x.s.url) { _ in n += 1 }
+            return Built(s: x.s, size: x.size, mtime: x.mtime, from: x.from, rows: rows(turns), segs: segments(turns), commits: commits(turns, cwd: x.s.meta.cwd),
+                         lines: n, sig: signature(x.s.url, upTo: x.size) ?? "")
         }
         EchoCloud.download(waiting)
         var r = UpdateResult(total: sessions.count, waiting: waiting)
@@ -432,19 +446,28 @@ enum EchoIndex {
             for (path, id) in ids where !keep.contains(path) { try drop(id); r.removed += 1 }
             let retitle = try db.prepare("UPDATE files SET title=?, cwd=? WHERE path=?")
             for x in renamed { try retitle.run([x.title, x.cwd, x.path]) }
-            let insFile = try db.prepare("INSERT INTO files(path, size, mtime, sid, app, computer, title, cwd, start, end) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            let insFile = try db.prepare("INSERT INTO files(path, size, mtime, sid, app, computer, title, cwd, start, end, lines, sig) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+            let updFile = try db.prepare("UPDATE files SET size=?, mtime=?, title=?, cwd=?, start=?, end=?, lines=?, sig=? WHERE id=?")
+            let delTail = try db.prepare("DELETE FROM lines WHERE fid=? AND line>=?")
             let insLine = try db.prepare("INSERT INTO lines(fid, line, role, ts, text) VALUES(?,?,?,?,?)")
             let insSeg = try db.prepare("INSERT INTO segs(fid, n, l0, l1, t0, t1, head, kind) VALUES(?,?,?,?,?,?,?,?)")
             let insCommit = try db.prepare("INSERT INTO commits(fid, line, ts, hash, subject, dir) VALUES(?,?,?,?,?,?)")
-            for b in built {
-                guard let (s, size, mtime, rs, sg, cs) = b else { continue }
-                if let id = ids[s.url.path] { try drop(id) }
-                try insFile.run([s.url.path, size, mtime, s.sessionId, s.app.rawValue, s.computer, s.displayTitle, s.projectPath,
-                                 sg.first?.t0 ?? "", sg.last?.t1 ?? ""])
-                let fid = Int(db.lastID)
-                for x in rs { try insLine.run([fid, x.line, x.role, x.ts, x.text]) }
-                for x in sg { try insSeg.run([fid, x.n, x.l0, x.l1, x.t0, x.t1, x.head, x.kind]) }
-                for x in cs { try insCommit.run([fid, x.line, x.ts, x.hash, x.subject, x.dir]) }
+            for case let b? in built {
+                let s = b.s, start = b.segs.first?.t0 ?? "", end = b.segs.last?.t1 ?? ""
+                let fid: Int
+                if b.from > 0, let id = ids[s.url.path] {
+                    // 只换新增的行：先删掉库里这一行以后的（另一个进程可能已经写过），分段和提交整个换
+                    fid = id
+                    try delTail.run([fid, b.from]); try delSegs.run([fid]); try delCommits.run([fid])
+                    try updFile.run([b.size, b.mtime, s.displayTitle, s.projectPath, start, end, b.lines, b.sig, fid])
+                } else {
+                    if let id = ids[s.url.path] { try drop(id) }
+                    try insFile.run([s.url.path, b.size, b.mtime, s.sessionId, s.app.rawValue, s.computer, s.displayTitle, s.projectPath, start, end, b.lines, b.sig])
+                    fid = Int(db.lastID)
+                }
+                for x in b.rows where x.line >= b.from { try insLine.run([fid, x.line, x.role, x.ts, x.text]) }
+                for x in b.segs { try insSeg.run([fid, x.n, x.l0, x.l1, x.t0, x.t1, x.head, x.kind]) }
+                for x in b.commits { try insCommit.run([fid, x.line, x.ts, x.hash, x.subject, x.dir]) }
                 r.changed += 1
             }
             try db.exec("INSERT OR REPLACE INTO meta VALUES('updated', '\(Date().timeIntervalSince1970)')")
@@ -453,8 +476,21 @@ enum EchoIndex {
             try? db.exec("ROLLBACK")
             throw error
         }
+        try? db.exec("PRAGMA incremental_vacuum")
         r.seconds = Date().timeIntervalSince(t0)
         return r
+    }
+
+    /// 文件前 n 个字节的校验：开头 64 KB 和第 n 个字节往前 4 KB 各一个。第 n 个字节不是换行（停在半行）时没有，下次整个重做。
+    /// 备份文件只在末尾追加时，前 n 个字节不变，校验对得上；清理换过占位、整份重写过的，对不上
+    static func signature(_ url: URL, upTo n: Int) -> String? {
+        guard n > 0, let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        let headLen = min(65536, n), tailAt = max(0, n - 4096)
+        guard let head = try? fh.read(upToCount: headLen), head.count == headLen,
+              (try? fh.seek(toOffset: UInt64(tailAt))) != nil, let tail = try? fh.read(upToCount: n - tailAt), tail.count == n - tailAt,
+              tail.last == 0x0A else { return nil }
+        return String(EchoHash.fnv(head), radix: 36) + "-" + String(EchoHash.fnv(tail), radix: 36)
     }
 
     /// 上次更新索引的时间
@@ -499,33 +535,44 @@ extension EchoIndex {
         return (s > flat.startIndex ? "…" : "") + flat[s..<e] + (e < flat.endIndex ? "…" : "")
     }
 
-    /// 找含这几个词的行，按时间从近到远。3 个字以上的词走全文索引（trigram 至少 3 个字），短的逐行比对（全表扫，约 1 秒）
+    /// 找含这几个词的行，按时间从近到远。3 个字以上的词走全文索引（trigram 至少 3 个字），短的逐行比对（约 0.5 秒）；
+    /// 全文索引只收对话，要找工具调用时（roles 含「工具」或为 nil）工具调用那些行逐行比对
     /// roles 只找这几种行（我、AI、总结…），nil 是全部；byRole 时按 roles 的先后排，同一种再按时间从近到远
     /// files 只在这几个会话文件里找（nil 是全部）；from、until 是 UTC 时间的起止（「2026-11-15T16:00:00」，含起不含止）
     static func search(_ db: EchoDB, _ q: String, limit: Int, app: String? = nil, files: Set<Int>? = nil, from: String? = nil, until: String? = nil, roles: [String]? = nil, byRole: Bool = false) throws -> [Hit] {
         let ts = terms(q)
         let long = ts.filter { $0.count >= 3 }, short = ts.filter { $0.count < 3 }
         guard !ts.isEmpty, files?.isEmpty != true else { return [] }
-        var sql = "SELECT l.fid, l.line, l.role, l.ts, l.text, f.title, f.computer, f.app, f.sid, f.path FROM "
-        var args: [Any?] = []
+        // 各部分共用的条件
+        var cond = "", condArgs: [Any?] = []
+        for t in short { cond += " AND l.text LIKE ?"; condArgs.append("%" + t + "%") }
+        if let app { cond += " AND f.app = ?"; condArgs.append(app) }
+        if let files { cond += " AND l.fid IN (" + files.sorted().map(String.init).joined(separator: ",") + ")" }
+        if let from { cond += " AND l.ts >= ?"; condArgs.append(from) }
+        if let until { cond += " AND l.ts < ?"; condArgs.append(until) }
+        if let roles, !roles.isEmpty { cond += " AND l.role IN (" + roles.map { _ in "?" }.joined(separator: ",") + ")"; condArgs += roles.map { $0 } }
+        let cols = "SELECT l.fid, l.line, l.role, l.ts, l.text, f.title, f.computer, f.app, f.sid, f.path FROM "
+        var parts: [String] = [], args: [Any?] = []
         if long.isEmpty {
-            sql += "lines l JOIN files f ON f.id = l.fid WHERE 1"
+            parts.append(cols + "lines l JOIN files f ON f.id = l.fid WHERE 1" + cond); args += condArgs
         } else {
-            sql += "fts JOIN lines l ON l.id = fts.rowid JOIN files f ON f.id = l.fid WHERE fts MATCH ?"
-            args.append(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "))
+            let tools = roles?.contains("工具") ?? true, talk = roles?.contains { $0 != "工具" } ?? true
+            if talk {
+                parts.append(cols + "fts JOIN lines l ON l.id = fts.rowid JOIN files f ON f.id = l.fid WHERE fts MATCH ?" + cond)
+                args.append(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "))
+                args += condArgs
+            }
+            if tools {
+                parts.append(cols + "lines l JOIN files f ON f.id = l.fid WHERE l.role = '工具'" + long.map { _ in " AND l.text LIKE ?" }.joined() + cond)
+                args += long.map { "%" + $0 + "%" } + condArgs
+            }
         }
-        for t in short { sql += " AND l.text LIKE ?"; args.append("%" + t + "%") }
-        if let app { sql += " AND f.app = ?"; args.append(app) }
-        if let files { sql += " AND l.fid IN (" + files.sorted().map(String.init).joined(separator: ",") + ")" }
-        if let from { sql += " AND l.ts >= ?"; args.append(from) }
-        if let until { sql += " AND l.ts < ?"; args.append(until) }
-        if let roles, !roles.isEmpty { sql += " AND l.role IN (" + roles.map { _ in "?" }.joined(separator: ",") + ")"; args += roles.map { $0 } }
-        sql += " ORDER BY "
+        var sql = "SELECT * FROM (" + parts.joined(separator: " UNION ALL ") + ") ORDER BY "
         if byRole, let roles, !roles.isEmpty {
-            sql += "CASE l.role " + roles.indices.map { "WHEN ? THEN \($0) " }.joined() + "END, "
+            sql += "CASE role " + roles.indices.map { "WHEN ? THEN \($0) " }.joined() + "END, "
             args += roles.map { $0 }
         }
-        sql += "l.ts DESC LIMIT ?"
+        sql += "ts DESC LIMIT ?"
         args.append(limit)
         var hits: [Hit] = []
         try db.rows(sql, args) { s in

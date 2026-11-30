@@ -110,6 +110,15 @@ enum EchoPath {
 }
 
 /// 多个文件同时处理：并发算每一项，结果按原顺序。f 要线程安全
+/// 64 位 FNV-1a：判断一段内容变没变（缓存的键、文件开头的校验），不防有意的碰撞
+enum EchoHash {
+    static func fnv<S: Sequence>(_ bytes: S, _ seed: UInt64 = 0xcbf29ce484222325) -> UInt64 where S.Element == UInt8 {
+        var h = seed
+        for b in bytes { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        return h
+    }
+}
+
 enum EchoParallel {
     static func map<T, R>(_ items: [T], _ f: (T) -> R) -> [R] {
         var out = [R?](repeating: nil, count: items.count)
@@ -135,7 +144,7 @@ enum EchoTime {
         return frac.date(from: s) ?? plain.date(from: s)
     }
 
-    /// 只认「YYYY-MM-DDTHH:MM:SS[.小数]Z」，认不出返回 nil
+    /// 只认「YYYY-MM-DDTHH:MM:SS[.小数]」后面跟 Z 或「+08:00」这样的时区（git 的提交时间），认不出返回 nil
     static func fastEpoch(_ s: String) -> Double? {
         let u = Array(s.utf8)
         func num(_ i: Int, _ n: Int) -> Int? {
@@ -152,8 +161,13 @@ enum EchoTime {
             i += 1
             while i < u.count, u[i] >= 48, u[i] <= 57 { frac += Double(u[i] - 48) * scale; scale /= 10; i += 1 }
         }
-        guard i == u.count - 1, u[i] == 90 else { return nil }
-        return Double(daysFromCivil(y, m, d) * 86400 + H * 3600 + M * 60 + S) + frac
+        var off = 0
+        if i == u.count - 6, u[i] == 43 || u[i] == 45, u[i + 3] == 58, let oh = num(i + 1, 2), let om = num(i + 4, 2), oh < 24, om < 60 {
+            off = (u[i] == 43 ? 1 : -1) * (oh * 3600 + om * 60)
+        } else {
+            guard i == u.count - 1, u[i] == 90 else { return nil }
+        }
+        return Double(daysFromCivil(y, m, d) * 86400 + H * 3600 + M * 60 + S - off) + frac
     }
 
     /// 公历日期到 1970-01-01 的天数（Howard Hinnant 的算法）

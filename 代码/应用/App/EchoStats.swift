@@ -78,8 +78,9 @@ enum EchoDeleted {
 struct GitLogCache: Codable { var key: String; var log: String }
 
 private struct EchoStatsCache: Codable {
-    /// r：会话里每次请求的 ID（Claude 的 requestId、Codex 的 response_id），总览按它去掉几个会话里重复的请求
-    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]? }
+    /// r：会话里每次请求的 ID（Claude 的 requestId、Codex 的 response_id），总览按它去掉几个会话里重复的请求；
+    /// dk、dd：去掉重复以后的按天统计和当时去掉的是哪些（dk 是它们的校验），文件和要去掉的都没变就不再重读
+    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]? }
     var entries: [String: Entry] = [:]
 }
 
@@ -497,9 +498,15 @@ enum EchoStats {
             guard let e = entries[i] else { continue }
             let ids = Set(e.r ?? [])
             let dup = ids.intersection(counted)
-            let cloud = skipCloud && !dup.isEmpty && ([sessions[i].url] + subagentFiles(sessions[i].url)).contains { EchoCloud.isPlaceholder($0.path) }
-            days[i] = dup.isEmpty || cloud ? e.days : (try? readAll(sessions[i].url, skip: dup).days) ?? e.days
             counted.formUnion(ids)
+            if dup.isEmpty { days[i] = e.days; continue }
+            let key = String(EchoHash.fnv(dup.sorted().joined(separator: "\n").utf8), radix: 36) + "/\(dup.count)"
+            if e.dk == key, let dd = e.dd { days[i] = dd; continue }
+            let cloud = skipCloud && ([sessions[i].url] + subagentFiles(sessions[i].url)).contains { EchoCloud.isPlaceholder($0.path) }
+            guard !cloud, let dd = try? readAll(sessions[i].url, skip: dup).days else { days[i] = e.days; continue }
+            days[i] = dd
+            fresh.entries[sessions[i].url.path]?.dk = key
+            fresh.entries[sessions[i].url.path]?.dd = dd
         }
         // 会话里做的提交从索引取（EchoIndex.commits），归会话、补本机仓库里没有的提交都用它；索引还没建好时是空的，提交只按时间归
         let made = EchoIndex.sessionCommits()
@@ -605,13 +612,18 @@ enum EchoStats {
     /// （前后各放宽 10 分钟），几个都对得上取这天 Token 多的；都对不上的不归任何会话，只算进当天的提交次数
     static func owner(_ commits: [Commit], _ sessions: [[String: Any]]) -> [String?] {
         var byKey: [String: String] = [:]
-        for s in sessions { for h in s["g"] as? [String] ?? [] { byKey[h.hasPrefix("m:") ? h : String(h.prefix(7))] = s["id"] as? String } }
+        var byProject: [String: [[String: Any]]] = [:]   // 几千次提交逐个对几百个会话：先按项目分好
+        for s in sessions {
+            for h in s["g"] as? [String] ?? [] { byKey[h.hasPrefix("m:") ? h : String(h.prefix(7))] = s["id"] as? String }
+            byProject[s["p"] as? String ?? "", default: []].append(s)
+        }
+        var offsets: [Int: Int] = [:]
         return commits.map { c in
             if let o = byKey[String(c.h.prefix(7))] ?? byKey["m:" + commitKey(c.s)] { return o }
             guard let t = EchoTime.parse(c.d)?.timeIntervalSince1970 else { return nil }
-            let day = EchoTime.formatted(Date(timeIntervalSince1970: t), "yyyy-MM-dd")
+            let day = localDay(t, &offsets)
             var best: (String, Double)?
-            for s in sessions where s["p"] as? String == c.p {
+            for s in byProject[c.p] ?? [] {
                 guard let d = (s["days"] as? [String: [String: Any]])?[day], let a = d["a"] as? Double, let b = d["b"] as? Double,
                       t >= a - 600, t <= b + 600 else { continue }
                 let tok = (d["k"] as? [String: [Double]] ?? [:]).values.reduce(0) { $0 + $1.reduce(0, +) }
