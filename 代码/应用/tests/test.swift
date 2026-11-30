@@ -94,6 +94,25 @@ enum EchoTests {
             let r = try EchoClean.run(computerDir: URL(fileURLWithPath: a[2]), policy: EchoPolicy(), dryRun: true)
             print(String(format: "  %d 个文件，%.0fMB → %.0fMB，%.1f 秒", r.files, Double(r.bytesBefore) / 1e6, Double(r.bytesAfter) / 1e6, Date().timeIntervalSince(t0)))
         }
+        else if a.count == 3, a[1] == "--clean-run" {   // 发版前验收：对一份备份的副本（别对真的）按默认期限真清理一遍，规则变了全部重过（和升级后第一次清理一样）
+            let t0 = Date(), dir = URL(fileURLWithPath: a[2])
+            var trashed: [String] = []
+            let r = try EchoClean.run(computerDir: dir, policy: EchoPolicy(), force: true, remove: { u in
+                trashed.append(String(u.path.dropFirst(dir.path.count + 1)))
+                let to = dir.deletingLastPathComponent().appendingPathComponent("清理移走的").appendingPathComponent(UUID().uuidString + "-" + u.lastPathComponent)
+                try FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: u, to: to); return to
+            })
+            print(String(format: "  %d 个文件，重写或移走 %d 个，%.0fMB → %.0fMB，失败 %d，%.1f 秒", r.files, r.rewritten, Double(r.bytesBefore) / 1e6, Double(r.bytesAfter) / 1e6, r.failures.count, Date().timeIntervalSince(t0)))
+            let tool = trashed.filter { EchoBackupRule.isToolText($0) }
+            print("  移走的旧文件 \(trashed.count) 个，其中到期的工具输出文本 \(tool.count) 个")
+            for f in r.failures.prefix(5) { print("    失败 \(f.path)：\(f.message)") }
+        }
+        else if a.count == 5, a[1] == "--update-pick" {   // 发版前验收：拿真实的发版列表（gh api repos/cyanext/Echo/releases）看从某一版升级会先停在哪：test --update-pick <列表.json> <当前版本> <转换做到第几步>
+            let list = EchoUpdate.releases(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: a[2])))) ?? []
+            let p = EchoUpdate.pick(list, current: a[3], done: Int(a[4]) ?? 0)
+            print("  \(list.count) 个发版；从 \(a[3])（转换做到第 \(a[4]) 步）：" + (p.map { "先到 \($0.next?.ver ?? "先不升")，最新 \($0.latest.ver)" } ?? "已是最新"))
+        }
         else if a.count == 4, a[1] == "--autodelete-preview" {   // 手动排查：按期限列出会被自动删除的会话（只列不删）：test --autodelete-preview <电脑备份目录> <天数>
             let list = EchoAutoDelete.candidates(source: EchoBackup.source, computerDir: URL(fileURLWithPath: a[2]), days: Int(a[3]) ?? 30)
             for c in list { print(String(format: "  %@  %.1fMB", c.rel, Double(c.bytes) / 1e6)) }
