@@ -106,6 +106,8 @@ final class EchoState: ObservableObject {
             if case .success = r {
                 await MainActor.run { EchoState.shared.indexing = true }
                 fresh = EchoState.scanAndIndex(EchoPrefs.backupRoot)
+                // 本机仓库的提交记录写进备份，另一台电脑的总览和 ech list 也算得上（只读仓库）
+                if let fresh { EchoGitLog.write(EchoGitLog.dirs(fresh.0.sessions)) }
             }
             await MainActor.run {
                 let s = EchoState.shared
