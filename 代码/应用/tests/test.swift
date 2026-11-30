@@ -1303,7 +1303,23 @@ enum EchoTests {
         EchoPrefs.migrated = 0
         EchoMigrate.runPending()
         check(EchoPrefs.migrated == EchoMigrate.steps.last?.id && EchoPrefs.backupRoot.path == r.path, "升级转换：做完应记下做到最后一步")
-        check(EchoMigrate.steps.map(\.id) == Array(1...EchoMigrate.steps.count), "升级转换：步骤编号应从 1 连着往下排")
+        check(EchoMigrate.steps.allSatisfy { $0.id > EchoMigrate.removedUpTo } && EchoMigrate.steps.map(\.id) == Array((EchoMigrate.removedUpTo + 1)...(EchoMigrate.removedUpTo + EchoMigrate.steps.count)),
+              "升级转换：留着的步骤编号应接着删掉的往下排")
+        // 删掉前 3 步以后：用过的旧电脑挡下（要先装中间版），新装的直接当作做过了，做过的照常
+        check(EchoMigrate.gate(migrated: 1, usedBefore: true, removedUpTo: 3) == (true, 1), "升级转换：用过、没做到删掉的那几步的应挡下")
+        check(EchoMigrate.gate(migrated: 0, usedBefore: false, removedUpTo: 3) == (false, 3), "升级转换：新装的应直接当作做过了删掉的那几步")
+        check(EchoMigrate.gate(migrated: 4, usedBefore: true, removedUpTo: 3) == (false, 4), "升级转换：做过的照常往后做")
+        // 备份日志每行带版本和做到第几步
+        let logDir = r.appendingPathComponent("日志")
+        EchoBackupLog.append(logDir, [["t": "2026-11-30T00:00:00Z", "app": "claude"]])
+        let logged = EchoBackupLog.load(logDir).last
+        check(logged?["step"] as? Int == EchoPrefs.migrated && logged?["ver"] != nil, "备份日志：每行应带版本和转换做到第几步：\(String(describing: logged))")
+        // 到期提醒：当前版本（build.sh 的 VERSION，开发期间是上一个发出去的版本）到了 removeAfter，提醒去看两台电脑的备份日志
+        if let v = ProcessInfo.processInfo.environment["ECHO_APP_VERSION"] {
+            for s in EchoMigrate.steps where !EchoUpdate.isNewer(s.removeAfter, than: v) {
+                print("  注意：升级转换第 \(s.id) 步到期了（\(s.removeAfter) 已发），各台电脑的备份日志 step 都到 \(s.id) 以上就删，见开发说明「升级时的转换」")
+            }
+        }
     }
 
     /// 备份布局：各台电脑的 claude/projects、codex/sessions；同一台电脑两个文件夹编码下都有同一个会话时只留最后写过的；

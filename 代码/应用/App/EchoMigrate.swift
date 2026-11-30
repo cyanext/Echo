@@ -1,6 +1,6 @@
 // 升级时的一次性转换：旧版本留下的数据，新版第一次打开时转成现在的样子；之后的代码只认现在的样子，不留新旧两套读法。
-// 每一步写明加在哪一版、到哪一版可以删（什么时候删见 开发说明「升级时的转换」）。做完的记进设置（EchoPrefs.migrated），
-// 有一步没做完（中途失败）就停在那一步，下次启动接着做。
+// 每一步写明加在哪一版、到哪一版可以删（什么时候删、怎么知道能删见 开发说明「升级时的转换」）。做完的记进设置（EchoPrefs.migrated），
+// 也写进每行备份日志（step），有一步没做完（中途失败）就停在那一步，下次启动接着做。
 // 只转这台电脑自己的数据（设置、自己的备份文件夹）。几台电脑共用的（备份位置那一级的合集.json、别的电脑的文件夹）不在这里转：
 // 别的电脑还开着旧版时会读不懂；真要转，先让每台电脑在自己的备份文件夹里记下版本，等都升上来再转
 import Foundation
@@ -19,12 +19,26 @@ enum EchoMigrate {
              run: { nestedRoot() }),
     ]
 
-    /// 应用启动时调：没做过的按顺序做，有一步没做完就停下
-    static func runPending() {
+    /// 已经删掉的步里编号最大的，和删的时候让人先装的那一版（还带着这些步的最后一版）。删掉一步时改这两个
+    static let removedUpTo = 0, bridge = ""
+
+    /// 删掉几步以后，这台电脑能不能直接升上来：以前用过（备份过）、转换却没做到 removedUpTo 的，缺的那几步代码已经没了，要先装 bridge 打开一次；
+    /// 新装的（没备份过）没有旧数据，直接当作做过了。返回挡不挡、转换从第几步往后做
+    static func gate(migrated: Int, usedBefore: Bool, removedUpTo: Int = removedUpTo) -> (blocked: Bool, migrated: Int) {
+        guard migrated < removedUpTo else { return (false, migrated) }
+        return usedBefore ? (true, migrated) : (false, removedUpTo)
+    }
+
+    /// 应用启动时调：没做过的按顺序做，有一步没做完就停下。版本太旧、跳过了已删掉的转换时返回给用户看的提示
+    static func runPending() -> String? {
+        let g = gate(migrated: EchoPrefs.migrated, usedBefore: EchoPrefs.lastSuccess != nil)
+        if g.blocked { return "这台电脑上的回响版本太旧，直接升到这一版会少几步数据转换：请先安装回响 \(bridge) 打开一次，再升到最新版" }
+        EchoPrefs.migrated = g.migrated
         for s in steps where s.id > EchoPrefs.migrated {
-            guard s.run() else { NSLog("回响：升级转换第 %d 步没做完，下次启动接着做：%@", s.id, s.what); return }
+            guard s.run() else { NSLog("回响：升级转换第 %d 步没做完，下次启动接着做：%@", s.id, s.what); return nil }
             EchoPrefs.migrated = s.id
         }
+        return nil
     }
 
     // MARK: 1 备份位置多套一层（加在 0.17.0，0.19.0 后删）
