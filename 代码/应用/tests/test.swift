@@ -1056,7 +1056,7 @@ enum EchoTests {
         check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segs 和 ech list --detail 的分段应是同一种写法：\(segsText)")
     }
 
-    /// 写操作的保护（需求 待定-写操作保护）：读不了就不判断、先备好再动本机那份、做到一半撤回、软链和不能动的文件夹不改名、
+    /// 写操作的保护（需求 v0.17.0-写操作保护）：读不了就不判断、先备好再动本机那份、做到一半撤回、软链和不能动的文件夹不改名、
     /// 工具输出的文本打码和到期、备份记录合并着存、开着的不删
     static func guardTest() throws {
         let fm = FileManager.default
