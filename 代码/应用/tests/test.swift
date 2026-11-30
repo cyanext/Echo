@@ -596,6 +596,17 @@ enum EchoTests {
             #"{"type":"system","subtype":"turn_duration","timestamp":"2026-11-20T02:05:00Z","durationMs":30000}"#,
         ]
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("回响统计测试.jsonl")
+        // 只读末尾新接的行：从哪一行接上，结果都和整个读一遍一样（同一个 requestId 跨在两段里也只算一次）
+        try (rows.joined(separator: "\n") + "\n").write(to: u, atomically: true, encoding: .utf8)
+        let whole = try EchoStats.readAll(u)
+        for k in 1..<rows.count {
+            let head = rows[..<k].joined(separator: "\n") + "\n"
+            try head.write(to: u, atomically: true, encoding: .utf8)
+            let first = try EchoStats.readAll(u)
+            try (rows.joined(separator: "\n") + "\n").write(to: u, atomically: true, encoding: .utf8)
+            let next = try EchoStats.readAll(u, from: UInt64(head.utf8.count), days: first.days, seen: first.ids)
+            check(next.days == whole.days && next.ids == whole.ids, "总览统计：从第 \(k + 1) 行接着读，应和整个读一遍一样：\(next.days) \(whole.days)")
+        }
         try rows.joined(separator: "\n").write(to: u, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: u) }
         let days = try EchoStats.read(u)
