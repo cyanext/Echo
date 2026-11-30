@@ -650,9 +650,10 @@ enum EchoStats {
             }
             // 原文件不在了的会话：Claude 看 <项目目录>/<会话>.jsonl；Codex 同一个会话可能在 sessions 和 archived_sessions 都记过，按文件名算
             var gone = 0
-            if src == .claude {
+            switch src {
+            case .claude:
                 gone = rec.files.keys.filter { $0.hasSuffix(".jsonl") && $0.split(separator: "/").count == 2 && !fm.fileExists(atPath: origin.appendingPathComponent($0).path) }.count
-            } else {
+            case .codex:
                 var alive: [String: Bool] = [:]
                 for k in rec.files.keys where k.contains("rollout-") {
                     let name = (k as NSString).lastPathComponent.replacingOccurrences(of: ".zst", with: "")

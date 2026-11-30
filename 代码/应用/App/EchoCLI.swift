@@ -263,7 +263,7 @@ enum EchoCLI {
         for h in hits { if groups[h.fid] == nil { order.append(h.fid) }; groups[h.fid, default: []].append(h) }
         for fid in order {
             let g = groups[fid]!, f = g[0]
-            out.append("\n■ \(f.title) · \(f.computer) · \(f.app == "codex" ? "Codex" : "Claude Code") · \(short(f.sid))")
+            out.append("\n■ \(f.title) · \(f.computer) · \(EchoSource(rawValue: f.app)?.title ?? f.app) · \(short(f.sid))")
             for h in g {
                 let (n, v) = try seg(h)
                 out.append("  \(short(h.sid))#\(n)\(v.isEmpty ? "" : "（\(versText(v))）") \(hm(h.ts)) 第 \(h.line) 行")
@@ -372,7 +372,7 @@ enum EchoCLI {
         try db.rows("SELECT app, cwd FROM files WHERE id=?", [f.fid]) { app = EchoSource(rawValue: $0.text(0)) ?? .claude; cwd = $0.text(1) }
         let cmd = EchoResume.command(app, cwd: cwd, id: f.sid)
         let local = f.computer == EchoPrefs.computerName
-        let gone = local && app == .claude && EchoRestore.existing(f.sid) == nil
+        let gone = local && app.writesSessionFile && EchoRestore.existing(f.sid) == nil
         let note = !local ? "这个会话在 \(f.computer) 上：在那台电脑上运行，或在回响左栏右键这个会话「同步到本机…」"
             : gone ? "原会话已被清理，本机只剩回响的备份：先在回响左栏右键这个会话「同步到本机…」" : ""
         if a.flags.contains("json") { return json(["session": f.sid, "title": f.title, "computer": f.computer, "cwd": cwd, "command": cmd, "ready": note.isEmpty, "note": note]) }

@@ -11,15 +11,15 @@ enum EchoRename {
     static func originalURL(for s: EchoSession) -> URL? {
         guard s.computer == EchoPrefs.computerName else { return nil }
         let fm = FileManager.default
-        if s.app == .codex {
+        switch s.app {
+        case .codex:
             let name = s.url.lastPathComponent, day = s.url.deletingLastPathComponent().pathComponents.suffix(3).joined(separator: "/")
-            let root = EchoBackup.codexSource
             return ["sessions/\(day)/\(name)", "sessions/\(day)/\(name).zst", "archived_sessions/\(name)", "archived_sessions/\(name).zst"]
-                .map { root.appendingPathComponent($0) }.first { fm.fileExists(atPath: $0.path) }
+                .map { s.app.origin.appendingPathComponent($0) }.first { fm.fileExists(atPath: $0.path) }
+        case .claude:
+            let u = s.app.origin.appendingPathComponent(s.url.deletingLastPathComponent().lastPathComponent).appendingPathComponent(s.url.lastPathComponent)
+            return fm.fileExists(atPath: u.path) ? u : nil
         }
-        let u = EchoBackup.source.appendingPathComponent(s.url.deletingLastPathComponent().lastPathComponent)
-            .appendingPathComponent(s.url.lastPathComponent)
-        return fm.fileExists(atPath: u.path) ? u : nil
     }
 
     /// 2 分钟内还在写的会话：Claude Code 可能再写一次旧标题，把名字改回去
@@ -148,14 +148,16 @@ enum EchoDelete {
 
     static func paths(for s: EchoSession) -> Paths {
         let orig = EchoRename.originalURL(for: s), mine = s.computer == EchoPrefs.computerName
-        if s.app == .codex {   // 备份在 codex/sessions/年/月/日/，备份记录在 codex/
+        switch s.app {
+        case .codex:   // 备份在 codex/sessions/年/月/日/，备份记录在 codex/
             let codexDir = s.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            let rel = orig.map { String($0.standardizedFileURL.path.dropFirst(EchoBackup.codexSource.standardizedFileURL.path.count + 1)) } ?? s.url.lastPathComponent
+            let rel = orig.map { String($0.standardizedFileURL.path.dropFirst(s.app.origin.standardizedFileURL.path.count + 1)) } ?? s.url.lastPathComponent
             return Paths(original: orig, backup: s.url, record: mine ? codexDir.appendingPathComponent("备份记录.json") : nil, rel: rel)
+        case .claude:   // 备份在 claude/projects/<项目目录>/
+            let rel = s.url.deletingLastPathComponent().lastPathComponent + "/" + s.url.lastPathComponent
+            let record = s.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("备份记录.json")
+            return Paths(original: orig, backup: s.url, record: mine ? record : nil, rel: rel)
         }
-        let rel = s.url.deletingLastPathComponent().lastPathComponent + "/" + s.url.lastPathComponent
-        let record = s.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("备份记录.json")
-        return Paths(original: orig, backup: s.url, record: mine ? record : nil, rel: rel)
     }
 
     /// remove 默认移到废纸篓，测试时换成移到临时目录。原会话在就和备份一起移走，不在就只移备份。
@@ -205,7 +207,7 @@ enum EchoMove {
     }
 
     static func paths(for s: EchoSession, to dir: String, source: URL = EchoBackup.source) -> Paths? {
-        guard s.computer == EchoPrefs.computerName, s.app == .claude else { return nil }   // Codex 的会话按日期存，不按文件夹，不挪
+        guard s.computer == EchoPrefs.computerName, s.app.writesSessionFile else { return nil }   // Codex 的会话按日期存，不按文件夹，不挪
         let oldDir = s.url.deletingLastPathComponent().lastPathComponent, name = s.url.lastPathComponent
         let original = source.appendingPathComponent(oldDir).appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: original.path) else { return nil }
@@ -285,7 +287,7 @@ enum EchoMove {
 /// 右键菜单、移动完的提示框用；网页标题栏的复制按钮在 Web/app.js 里按同样的格式拼
 enum EchoResume {
     static func command(_ app: EchoSource, cwd: String, id: String) -> String {
-        "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && " + (app == .codex ? "codex resume " : "claude --resume ") + id
+        "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && \(app.resumeCommand) " + id
     }
 }
 
@@ -424,9 +426,9 @@ extension EchoMove {
         // 新文件夹按真实路径算（解析软链，保留 /private）：Claude Code 按进程的真实工作目录给会话目录起名，写法不一样就找不到会话
         let dir = EchoPath.resolve((dir as NSString).expandingTildeInPath), root = EchoPrefs.backupRoot
         // Codex 的会话另走一套：只改 Codex 记录里的文件夹（EchoCodexMove）
-        let cx = EchoCodexMove.move(list.filter { $0.app == .codex }, to: dir, backupFirst: codexBackup)
+        let cx = EchoCodexMove.move(list.filter { !$0.app.writesSessionFile }, to: dir, backupFirst: codexBackup)
         var done: [EchoSession] = cx.done, firstError: Error? = cx.error, moves: [String: String] = [:], keys: [String: String] = [:]
-        for s in list where s.app == .claude {
+        for s in list where s.app.writesSessionFile {
             do {
                 guard let p = paths(for: s, to: dir) else { throw fail("「\(s.meta.title)」在 \(s.computer) 上，请在该电脑上移动") }
                 try move(p, sessionId: s.sessionId)
@@ -584,7 +586,7 @@ enum EchoDirMove {
             if p.busy == nil, EchoRename.isActive(orig) || EchoMove.isOpen(s.sessionId) { p.busy = s }
         }
         for s in sessions {
-            if s.computer == me, s.app == .claude { known.insert(s.sessionId) }
+            if s.computer == me, s.app.writesSessionFile { known.insert(s.sessionId) }
             add(s, EchoRename.originalURL(for: s))
         }
         // 上次备份之后才开的会话备份里还没有：直接看 ~/.claude/projects 里旧路径（和它下面）对应的目录，一起挪、一起查是不是正在用。

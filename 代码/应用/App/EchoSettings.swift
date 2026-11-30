@@ -62,11 +62,13 @@ enum EchoSettingsStyle {
         return dir.flatMap { NSImage(contentsOf: $0.appendingPathComponent(name)) }
     }
     /// 各应用的小图标：圆角方块（Claude 补了白底），目录树会话行、筛选菜单用（设计稿 设计/多应用/）
-    nonisolated(unsafe) private static var appIcons: [EchoSource: NSImage] = [:]
-    static func appIcon(_ s: EchoSource) -> NSImage? {
-        if let i = appIcons[s] { return i }
-        let i = webImage("app-\(s.rawValue).svg")
-        appIcons[s] = i
+    nonisolated(unsafe) private static var appIcons: [String: NSImage] = [:]
+    static func appIcon(_ s: EchoSource) -> NSImage? { appIcon(s.rawValue) }
+    /// 名字是 Web/app-<名字>.svg 里的：还不支持的应用（WorkBuddy）只在设置里画个卡片
+    static func appIcon(_ name: String) -> NSImage? {
+        if let i = appIcons[name] { return i }
+        let i = webImage("app-\(name).svg")
+        appIcons[name] = i
         return i
     }
     static let chrome = EchoColor.chrome
@@ -411,17 +413,17 @@ struct EchoSourcesBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !onboarding { EchoBlockHeader(title: "来源", sum: "勾选要备份的应用") }
-            EchoSourceCard(app: .claude, name: "Claude Code", meta: meta(model.claude, .claude), on: $on) {
+            EchoSourceCard(icon: "claude", name: "Claude Code", meta: meta(model.claude, .claude), on: $on) {
                 if showCleanup { cleanup }
             }
             if model.codexLoaded && model.codex == nil {
-                EchoSourceCard(app: .codex, name: "Codex", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
+                EchoSourceCard(icon: "codex", name: "Codex", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
             } else {
-                EchoSourceCard(app: .codex, name: "Codex", meta: meta(model.codex, .codex), on: $codexOn) {
+                EchoSourceCard(icon: "codex", name: "Codex", meta: meta(model.codex, .codex), on: $codexOn) {
                     if showCleanup { codexCleanup }
                 }
             }
-            EchoSourceCard(app: .workbuddy, name: "WorkBuddy", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
+            EchoSourceCard(icon: "workbuddy", scale: 0.86, name: "WorkBuddy", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
         }
     }
 
@@ -491,7 +493,8 @@ struct EchoSourcesBlock: View {
 
 /// 来源卡片：图标、名字、会话数等、勾选；下面接这个应用自己的选项。以后加 Codex 等只多一张卡
 struct EchoSourceCard<Content: View>: View {
-    let app: EchoSource
+    let icon: String
+    var scale: CGFloat = 1   // WorkBuddy 整块绿底，缩到 86% 和另两家视觉一样大（设计规范「应用图标」）
     let name: String
     let meta: String
     @Binding var on: Bool
@@ -502,7 +505,7 @@ struct EchoSourceCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 // 官方 logo 直接画成 32 的圆角方块，不套白框、不画线框
-                Group { if let i = EchoSettingsStyle.appIcon(app) { EchoAppLogo(app: app, image: i, size: 32) } }
+                Group { if let i = EchoSettingsStyle.appIcon(icon) { EchoAppLogo(image: i, size: 32, scale: scale) } }
                     .frame(width: 32, height: 32)
                     .saturation(enabled ? 1 : 0).opacity(enabled ? 1 : 0.45)
                 VStack(alignment: .leading, spacing: 0) {

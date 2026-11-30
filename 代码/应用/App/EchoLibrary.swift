@@ -367,28 +367,30 @@ enum EchoLibrary {
         for c in list(backupRoot, [.isDirectoryKey]) {
             // Claude：claude/projects/<文件夹编码>/<会话ID>.jsonl。同一个会话在这台电脑的两个文件夹编码下都有时
             // （同步到本机时选了别的文件夹，原来那份备份还在）只留最后写过的那份，旧的那份不会再变
-            var newest: [String: Item] = [:]
-            for r in EchoLayout.sessionRoots(c) where r.source == .claude {
-                let moved = EchoMoved.load(r.root.deletingLastPathComponent())   // 挪过文件夹的会话按新文件夹显示
-                for p in list(r.root) {
-                    for f in list(p, Array(keys)) where f.pathExtension == "jsonl" {
+            var newest: [String: Item] = [:], codex: [Item] = []
+            for r in EchoLayout.sessionRoots(c) {
+                switch r.source {
+                case .claude:
+                    let moved = EchoMoved.load(r.root.deletingLastPathComponent())   // 挪过文件夹的会话按新文件夹显示
+                    for p in list(r.root) {
+                        for f in list(p, Array(keys)) where f.pathExtension == "jsonl" {
+                            guard let v = try? f.resourceValues(forKeys: keys) else { continue }
+                            let it = Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved)
+                            if let o = newest[f.lastPathComponent], o.stamp.mtime >= it.stamp.mtime { continue }
+                            newest[f.lastPathComponent] = it
+                        }
+                    }
+                case .codex:
+                    // Codex：codex/sessions/年/月/日/rollout-….jsonl
+                    let codexMoved = EchoMoved.load(r.root.deletingLastPathComponent())   // 移动过的 Codex 会话（只改了 Codex 的记录）按新文件夹显示
+                    let en = fm.enumerator(at: r.root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+                    for case let f as URL in en?.allObjects ?? [] where f.pathExtension == "jsonl" {
                         guard let v = try? f.resourceValues(forKeys: keys) else { continue }
-                        let it = Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved)
-                        if let o = newest[f.lastPathComponent], o.stamp.mtime >= it.stamp.mtime { continue }
-                        newest[f.lastPathComponent] = it
+                        codex.append(Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: codexMoved, app: .codex))
                     }
                 }
             }
-            items += newest.values.sorted { $0.f.path < $1.f.path }
-            // Codex：codex/sessions/年/月/日/rollout-….jsonl
-            for r in EchoLayout.sessionRoots(c) where r.source == .codex {
-                let codexMoved = EchoMoved.load(r.root.deletingLastPathComponent())   // 移动过的 Codex 会话（只改了 Codex 的记录）按新文件夹显示
-                let en = fm.enumerator(at: r.root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-                for case let f as URL in en?.allObjects ?? [] where f.pathExtension == "jsonl" {
-                    guard let v = try? f.resourceValues(forKeys: keys) else { continue }
-                    items.append(Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: codexMoved, app: .codex))
-                }
-            }
+            items += newest.values.sorted { $0.f.path < $1.f.path } + codex
         }
         var titles: [String: [String: String]] = [:]   // 电脑 → Codex 的会话名
         for it in items where it.app == .codex && titles[it.c.path] == nil { titles[it.c.path] = EchoSessionScan.codexTitles(EchoLayout.dir(it.c, .codex)) }
@@ -396,7 +398,10 @@ enum EchoLibrary {
         let metas = EchoParallel.map(items) { it -> EchoSessionMeta? in
             if let e = cache.entries[it.f.path], e.stamp == it.stamp { return e.meta }
             if skipCloud, EchoCloud.isPlaceholder(it.f.path) { return nil }
-            return try? (it.app == .codex ? EchoSessionScan.readCodex(it.f) : EchoSessionScan.read(it.f))
+            switch it.app {
+            case .claude: return try? EchoSessionScan.read(it.f)
+            case .codex: return try? EchoSessionScan.readCodex(it.f)
+            }
         }
         if skipCloud {
             waiting = zip(items, metas).filter { $1 == nil && EchoCloud.isPlaceholder($0.f.path) }.map(\.0.f.path)

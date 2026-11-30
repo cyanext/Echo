@@ -3,20 +3,70 @@
 // 已删除统计.json、备份日志.jsonl 在电脑这一级（各应用合在一起）。
 import Foundation
 
+/// 回响能备份的应用。各来源不一样的地方都写在这里的 switch 里（没有 default）：加一个来源，编译器会指出每一处要补的
 enum EchoSource: String, CaseIterable, Codable, Identifiable {
-    case claude, codex, workbuddy
+    case claude, codex
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
-        case .workbuddy: "WorkBuddy"
         }
     }
 
     /// 备份目录/<电脑名>/ 下的子文件夹名
     var folder: String { rawValue }
+
+    /// 原会话在本机的根目录
+    var origin: URL {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        switch self {
+        case .claude: return home.appendingPathComponent(".claude/projects")
+        case .codex: return home.appendingPathComponent(".codex")
+        }
+    }
+
+    /// 要备份的文件（origin 给了就从那里列，测试用）
+    func items(from root: URL? = nil) throws -> [EchoBackup.Item] {
+        switch self {
+        case .claude: try EchoBackup.claudeItems(root ?? origin)
+        case .codex: EchoBackup.codexItems(root ?? origin)
+        }
+    }
+
+    /// 是会话本身：Claude 是项目目录下的 <会话>.jsonl（子代理的不算），Codex 是 rollout 文件（会话名索引不算）
+    func isSession(_ f: EchoBackup.Item) -> Bool {
+        switch self {
+        case .claude: f.rel.split(separator: "/").count == 2 && f.rel.hasSuffix(".jsonl")
+        case .codex: f.out.hasPrefix("sessions/")
+        }
+    }
+
+    /// 备份文件夹（folder）里放会话的子文件夹
+    var sessionsFolder: String {
+        switch self {
+        case .claude: "projects"
+        case .codex: "sessions"
+        }
+    }
+
+    /// 恢复命令里接着会话的那条命令
+    var resumeCommand: String {
+        switch self {
+        case .claude: "claude --resume"
+        case .codex: "codex resume"
+        }
+    }
+
+    /// 回响能写这个应用的会话文件：改名、同步到本机、交给另一台电脑、按文件夹移动都靠它。
+    /// Codex 的会话按日期存、名字在它自己的库里，这几样不做（移动只改 Codex 库里的文件夹）
+    var writesSessionFile: Bool {
+        switch self {
+        case .claude: true
+        case .codex: false
+        }
+    }
 }
 
 enum EchoLayout {
@@ -26,10 +76,7 @@ enum EchoLayout {
     /// 一台电脑的备份里放会话的几个根目录（存在的）：claude/projects、codex/sessions
     static func sessionRoots(_ computerDir: URL) -> [(source: EchoSource, root: URL)] {
         let fm = FileManager.default
-        let all: [(EchoSource, URL)] = [
-            (.claude, dir(computerDir, .claude).appendingPathComponent("projects")),
-            (.codex, dir(computerDir, .codex).appendingPathComponent("sessions")),
-        ]
+        let all = EchoSource.allCases.map { ($0, dir(computerDir, $0).appendingPathComponent($0.sessionsFolder)) }
         // 会话目录本身是符号链接时跟到真实位置（列目录不会自己跟进去）；路径上别处的链接不动，合集的键还按备份目录截
         return all.filter { fm.fileExists(atPath: $0.1.path) }.map { s, u in
             (s, (try? fm.destinationOfSymbolicLink(atPath: u.path)).map { URL(fileURLWithPath: $0, relativeTo: u.deletingLastPathComponent()).standardizedFileURL } ?? u)

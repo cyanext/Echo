@@ -1367,9 +1367,9 @@ enum EchoTests {
         for f in try EchoBackup.claudeItems(src) where f.rel.hasSuffix("旧的.jsonl") || f.rel.hasSuffix("变了.jsonl") { record.files[f.rel] = f.stamp }
         try record.save(dir.appendingPathComponent("备份记录.json"))
         try put("-p/变了.jsonl", line("变了", "备份过") + line("变了", "又聊了一句"))
-        let got = Set(EchoBackup.pending([(.claude, dir)], claude: src).map(\.sid))
+        let got = Set(EchoBackup.pending([(.claude, dir)], origins: [.claude: src]).map(\.sid))
         check(got == ["变了", "新开"], "没备份的会话：变了的、新开的算，没变的、空会话、子代理记录不算，实际 \(got.sorted())")
-        check(EchoBackup.pending([], claude: src).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
+        check(EchoBackup.pending([], origins: [.claude: src]).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
     }
 
     /// 在设置里选备份位置：选进了某台电脑的备份文件夹、或里面 claude/ 这一级时，改用放各台电脑的那一级；
