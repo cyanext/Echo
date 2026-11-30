@@ -75,12 +75,16 @@ enum EchoDeleted {
 }
 
 /// 一个仓库上次的 git log 结果：key 是起始日期加各分支指向的提交
-struct GitLogCache: Codable { var key: String; var log: String }
+struct GitLogCache: Codable { var key: String; var log: String; var root: String? }
 
 private struct EchoStatsCache: Codable {
     /// r：会话里每次请求的 ID（Claude 的 requestId、Codex 的 response_id），总览按它去掉几个会话里重复的请求；
-    /// dk、dd：去掉重复以后的按天统计和当时去掉的是哪些（dk 是它们的校验），文件和要去掉的都没变就不再重读
-    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]? }
+    /// dk、dd：去掉重复以后的按天统计和当时去掉的是哪些（dk 是它们的校验），文件和要去掉的都没变就不再重读；
+    /// off、sig、sub：Claude 会话读到了第几个字节、那一段的校验、子代理记录的状态。备份只在末尾接了新行、子代理没变时，只读新接的行（EchoAppend 那样）
+    struct Entry: Codable {
+        var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]?
+        var off: Int64?; var sig: String?; var sub: EchoFileStamp?
+    }
     var entries: [String: Entry] = [:]
 }
 
@@ -137,14 +141,23 @@ enum EchoStats {
 
     /// 总览缓存认的文件状态：会话文件加上子代理记录（子代理写完时主会话不一定变）
     static func stamp(_ url: URL) -> EchoFileStamp? {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        func one(_ u: URL) -> EchoFileStamp? {
-            guard let v = try? u.resourceValues(forKeys: keys) else { return nil }
-            return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        }
-        guard var s = one(url) else { return nil }
+        guard var s = fileStamp(url) else { return nil }
+        let x = subStamp(url)
+        s.size += x.size
+        s.mtime = max(s.mtime, x.mtime)
+        return s
+    }
+
+    static func fileStamp(_ u: URL) -> EchoFileStamp? {
+        guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
+        return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
+    }
+
+    /// 子代理记录合起来的状态（没有时是 0）
+    static func subStamp(_ url: URL) -> EchoFileStamp {
+        var s = EchoFileStamp(size: 0, mtime: 0)
         for f in subagentFiles(url) {
-            guard let x = one(f) else { continue }
+            guard let x = fileStamp(f) else { continue }
             s.size += x.size
             s.mtime = max(s.mtime, x.mtime)
         }
@@ -201,9 +214,10 @@ enum EchoStats {
     /// skip：这几次请求、这几条消息已经算在别的会话里了（复制、分叉出来的会话带着原会话的记录），Token、我的消息、AI 干活时长、起止时间都不再算。
     /// ids 是读到的全部请求 ID，加上我的消息、插话、AI 干活时长那几行的 uuid。
     /// 只取要用的几个字段：用保留原文的解析器（RawJSON，不建字典），只有不带工具结果的用户消息才完整解析，判断是不是人打的字
-    static func readAll(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
+    /// from、days、seen：接着上次读到的地方往下读（只读末尾新接的行），上次的按天统计和读到的 ID 接着累加；这时子代理记录不读（没变）
+    static func readAll(_ url: URL, skip: Set<String> = [], from: UInt64 = 0, days start: [String: EchoDayStat] = [:], seen ids: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
         if try EchoExport.isCodexFile(url) { return try readCodex(url, skip: skip) }
-        var days: [String: EchoDayStat] = [:], seen = Set<String>(), uids = Set<String>(), offsets: [Int: Int] = [:]
+        var days = start, seen = ids, uids = Set<String>(), offsets: [Int: Int] = [:]
         var skipping = false   // 上一条记下的行算在别的会话里：紧跟着的工具输出也不算起止时间
         func str(_ v: RawJSON?) -> String? { v?.stringRaw.flatMap { EchoSlim.decode($0) } }
         func num(_ v: RawJSON?) -> Double {
@@ -228,7 +242,7 @@ enum EchoStats {
             s.k[model] = zip(s.k[model] ?? [0, 0, 0, 0, 0], add).map { $0 + $1 }
             days[day] = s
         }
-        try EchoLines.each(url) { line in
+        try EchoLines.each(url, from: from) { line in
             let b = EchoLines.trim(line)
             let isUser = EchoLines.has(b, needleUser)
             let isUsage = !isUser && EchoLines.has(b, needleAsst) && EchoLines.has(b, needleUsage)
@@ -273,7 +287,7 @@ enum EchoStats {
                 days[day] = s
             }
         }
-        for f in subagentFiles(url) {
+        for f in from > 0 ? [] : subagentFiles(url) {
             try EchoLines.each(f) { line in
                 let b = EchoLines.trim(line)
                 guard !EchoLines.has(b, needleUser), EchoLines.has(b, needleAsst), EchoLines.has(b, needleUsage), let j = RawJSON.parse(b),
@@ -375,7 +389,7 @@ enum EchoStats {
     struct Commit: Codable { var h: String; var p: String; var d: String; var s: String; var a: Int; var r: Int; var f: [String] }
 
     /// 跑一条 git 命令（只读），出错返回空
-    private static func git(_ args: [String]) -> String {
+    static func git(_ args: [String]) -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = args
@@ -417,8 +431,10 @@ enum EchoStats {
     }
 
     /// 会话所在目录里的 Git 仓库，从 since 起的提交（不含合并提交）；同一个提交在几个工作区只算一次。
-    /// 会话目录不在仓库里时，算它下面两层里的仓库（规则见 设计/总览/说明.md「数怎么算」）
-    static func commits(cwds: Set<String>, since: String) -> [Commit] {
+    /// 会话目录不在仓库里时，算它下面两层里的仓库（规则见 设计/总览/说明.md「数怎么算」）。
+    /// 改到的文件写成「仓库第一次提交的前 12 位/相对路径」，和各台电脑的提交记录（EchoGitLog）一个写法，同一个文件只算一次；
+    /// roots：本机仓库第一次提交 → 仓库目录，记录里的提交归到本机这个仓库的项目
+    static func commits(cwds: Set<String>, since: String) -> (list: [Commit], roots: [String: String]) {
         // 几十个目录、十几个仓库，一个个跑要几秒：并行跑
         let dirs = Set(cwds.compactMap(liveDir)).sorted()
         var tops = [[String]](repeating: [], count: dirs.count)
@@ -434,37 +450,38 @@ enum EchoStats {
         // 指纹和起始日期都没变就用上次的结果，只重跑变了的仓库
         let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览git缓存.json")
         let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode([String: GitLogCache].self, from: $0) } ?? [:]
-        var logs = [String](repeating: "", count: repos.count), keys = [String](repeating: "", count: repos.count)
-        logs.withUnsafeMutableBufferPointer { buf in
-            keys.withUnsafeMutableBufferPointer { kb in
-                DispatchQueue.concurrentPerform(iterations: repos.count) { i in
-                    let key = since + "\n" + git(["-C", repos[i], "rev-parse", "--all"])
-                    kb[i] = key
-                    if let c = cache[repos[i]], c.key == key { buf[i] = c.log; return }
-                    buf[i] = git(["-C", repos[i], "log", "--all", "--no-merges", "--since=\(since) 00:00:00", "--date=iso-strict",
-                                  "--pretty=format:%x1e%H%x1f%aI%x1f%s", "--numstat"])
-                }
+        var got = [GitLogCache?](repeating: nil, count: repos.count)
+        got.withUnsafeMutableBufferPointer { buf in
+            DispatchQueue.concurrentPerform(iterations: repos.count) { i in
+                let key = since + "\n" + git(["-C", repos[i], "rev-parse", "--all"])
+                if let c = cache[repos[i]], c.key == key, c.root != nil { buf[i] = c; return }
+                buf[i] = GitLogCache(key: key, log: EchoGitLog.log(repos[i], since: since), root: EchoGitLog.root(repos[i]) ?? "")
             }
         }
         var fresh: [String: GitLogCache] = [:]
-        for (i, r) in repos.enumerated() { fresh[r] = GitLogCache(key: keys[i], log: logs[i]) }
+        for (i, r) in repos.enumerated() { fresh[r] = got[i] }
         if let d = try? JSONEncoder().encode(fresh) { try? d.write(to: cacheURL, options: .atomic) }
-        var seen = Set<String>(), out: [Commit] = []
-        for (r, log) in zip(repos, logs) {
-            for rec in log.split(separator: "\u{1e}") {
-                let lines = rec.split(separator: "\n", omittingEmptySubsequences: true)
-                guard let head = lines.first else { continue }
-                let f = head.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
-                guard f.count >= 3, seen.insert(f[0]).inserted else { continue }
-                var c = Commit(h: f[0], p: project(r), d: f[1], s: f[2], a: 0, r: 0, f: [])
-                for l in lines.dropFirst() {
-                    let n = l.split(separator: "\t", maxSplits: 2).map(String.init)
-                    guard n.count == 3 else { continue }
-                    c.a += Int(n[0]) ?? 0
-                    c.r += Int(n[1]) ?? 0
-                    c.f.append(r + "/" + n[2])
-                }
-                out.append(c)
+        var seen = Set<String>(), out: [Commit] = [], roots: [String: String] = [:]
+        for (r, g) in zip(repos, got) {
+            guard let g else { continue }
+            let root = g.root ?? ""
+            if !root.isEmpty, roots[root] == nil { roots[root] = r }
+            let base = root.isEmpty ? r : String(root.prefix(12))
+            for c in EchoGitLog.parse(g.log) where seen.insert(c.h).inserted {
+                out.append(Commit(h: c.h, p: project(r), d: c.d, s: c.s, a: c.a, r: c.r, f: c.f.map { base + "/" + $0 }))
+            }
+        }
+        return (out, roots)
+    }
+
+    /// 本机仓库里的提交，加上各台电脑的提交记录里本机仓库没有的（另一台电脑上提交、本机没拉取的，只在另一台电脑上的仓库，挪走、删掉了的仓库），按提交号去重。
+    /// 记录里的仓库本机也有时项目按本机的仓库取，没有时按记录里的路径换成本机的项目（project）
+    static func merged(_ local: [Commit], roots: [String: String], records: [(computer: String, record: EchoGitLog.Record)], since: String) -> [Commit] {
+        var seen = Set(local.map(\.h)), out = local
+        for (_, rec) in records.sorted(by: { ($0.computer, $0.record.root) < ($1.computer, $1.record.root) }) {
+            let p = roots[rec.root].map(project) ?? project(rec.path), base = String(rec.root.prefix(12))
+            for c in rec.commits where String(c.d.prefix(10)) >= since && seen.insert(c.h).inserted {
+                out.append(Commit(h: c.h, p: p, d: c.d, s: c.s, a: c.a, r: c.r, f: c.f.map { base + "/" + $0 }))
             }
         }
         return out
@@ -496,14 +513,33 @@ enum EchoStats {
             }
             EchoCloud.download(waiting)
         }
+        var marks = [(off: Int64, sig: String, sub: EchoFileStamp)?](repeating: nil, count: sessions.count)
         read.withUnsafeMutableBufferPointer { buf in
-            DispatchQueue.concurrentPerform(iterations: todo.count) { n in buf[todo[n]] = try? self.readAll(sessions[todo[n]].url) }
+            marks.withUnsafeMutableBufferPointer { mb in
+                DispatchQueue.concurrentPerform(iterations: todo.count) { n in
+                    let i = todo[n], url = sessions[i].url
+                    // Claude 的会话：记下读到哪、那一段的校验；备份只在末尾接了新行（开头一段和那时一样）、子代理没变，就只读新接的行
+                    guard !((try? EchoExport.isCodexFile(url)) ?? true), let size = fileStamp(url)?.size, let sig = EchoIndex.signature(url, upTo: Int(size)) else {
+                        buf[i] = try? self.readAll(url); return
+                    }
+                    let sub = subStamp(url)
+                    if let e = cache.entries[url.path], let off = e.off, off > 0, off < size, e.sub == sub, let old = e.sig,
+                       EchoIndex.signature(url, upTo: Int(off)) == old {
+                        buf[i] = try? self.readAll(url, from: UInt64(off), days: e.days, seen: Set(e.r ?? []))
+                    } else {
+                        buf[i] = try? self.readAll(url)
+                    }
+                    if buf[i] != nil { mb[i] = (size, sig, sub) }
+                }
+            }
         }
         var entries = [EchoStatsCache.Entry?](repeating: nil, count: sessions.count)
         for (i, s) in sessions.enumerated() {
             guard let stamp = stamps[i] else { continue }
             if let e = cache.entries[s.url.path], e.stamp == stamp { entries[i] = e }
-            else if let d = read[i] { entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted()) }
+            else if let d = read[i] {
+                entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted(), off: marks[i]?.off, sig: marks[i]?.sig, sub: marks[i]?.sub)
+            }
             else if held.contains(i), let e = cache.entries[s.url.path] { entries[i] = e }   // 等 iCloud 下载的：先算上次的，记录不换，下完再读
             if let e = entries[i] { fresh.entries[s.url.path] = e }
         }
@@ -525,7 +561,7 @@ enum EchoStats {
             fresh.entries[sessions[i].url.path]?.dk = key
             fresh.entries[sessions[i].url.path]?.dd = dd
         }
-        // 会话里做的提交从索引取（EchoIndex.commits），归会话、补本机仓库里没有的提交都用它；索引还没建好时是空的，提交只按时间归
+        // 会话里做的提交从索引取（EchoIndex.commits），提交归会话用它；索引还没建好时是空的，提交只按时间归
         let made = EchoIndex.sessionCommits()
         for (i, s) in sessions.enumerated() {
             guard entries[i] != nil, let days = days[i], !days.isEmpty else { continue }
@@ -549,59 +585,30 @@ enum EchoStats {
             list.append(one)
         }
 
-        // Git：只看本机会话的目录，从最早有会话的那天起，最多半年
+        // Git：本机会话的目录现读，加上各台电脑的提交记录；从最早有会话的那天起，最多半年
         let first = list.flatMap { ($0["days"] as? [String: Any])?.keys.map { $0 } ?? [] }.min() ?? ""
         let half = Calendar.current.date(byAdding: .month, value: -6, to: Date())!
         let since = max(first, String(EchoTime.formatted(half, "yyyy-MM-dd")))
         let cwds = Set(sessions.filter { $0.computer == EchoPrefs.computerName }.map(\.meta.cwd).filter { !$0.isEmpty }
                        + gone.filter { $0.c == EchoPrefs.computerName }.map(\.cwd))
-        let commits = first.isEmpty ? [] : self.commits(cwds: cwds, since: since)
+        var commits: [Commit] = []
+        if !first.isEmpty {
+            let local = self.commits(cwds: cwds, since: since)
+            let recs = EchoGitLog.loadAll(EchoPrefs.backupRoot, skipCloud: skipCloud)
+            waiting += recs.waiting
+            commits = merged(local.list, roots: local.roots, records: recs.records, since: since)
+        }
         let owners = owner(commits, list)
-        var gitList = commits.enumerated().map { i, c -> [String: Any] in
+        let gitList = commits.enumerated().map { i, c -> [String: Any] in
             var x: [String: Any] = ["h": c.h, "p": c.p, "d": c.d, "s": c.s, "a": c.a, "r": c.r, "f": c.f]
             if let o = owners[i] { x["o"] = o }
             return x
         }
-        gitList += sessionOnly(commits, owners, list, made, since: since)
 
         let out: [String: Any] = ["today": EchoTime.formatted(Date(), "yyyy-MM-dd"), "sessions": list, "commits": gitList, "backup": backupSummary(sessions)]
         let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("{}".utf8)
         try? data.write(to: lastURL, options: .atomic)
         return (data, waiting)
-    }
-
-    /// 会话里做了、本机仓库里没有的提交（另一台电脑上提交还没拉到的、本机没有这个仓库的），补进总览数据，总览和 ech 用同一个结果。
-    /// 每条带 x: 1，没有增删行和文件。这几种不补：
-    /// 本机仓库里有的（提交号对得上，或说明一样、时间差半小时以内：输出没留下提交号的、分叉会话带过来的）；
-    /// 后来改写掉的（合并成几条、修改提交）：同一台电脑在这个项目里更晚的提交本机仓库里已经有了，这条却没有；
-    /// 复制、分叉出来的会话带着的：只算给最早开始的那个会话（和算 Token 一样）
-    static func sessionOnly(_ commits: [Commit], _ owners: [String?], _ sessions: [[String: Any]], _ made: [String: [EchoIndex.CommitRow]], since: String) -> [[String: Any]] {
-        guard !made.isEmpty else { return [] }
-        let computerOf = Dictionary(sessions.map { ($0["id"] as? String ?? "", $0["c"] as? String ?? "") }, uniquingKeysWith: { a, _ in a })
-        var have = Set<String>(), ownedAt: [String: [Double]] = [:], latest: [String: Double] = [:]
-        for (i, c) in commits.enumerated() {
-            have.insert(String(c.h.prefix(7)))
-            guard let o = owners[i], let t = epoch(c.d) else { continue }
-            ownedAt[commitKey(c.s), default: []].append(t)
-            let who = (computerOf[o] ?? "") + "\n" + c.p
-            latest[who] = max(latest[who] ?? 0, t)
-        }
-        func began(_ s: [String: Any]) -> Double { (s["days"] as? [String: [String: Any]] ?? [:]).values.compactMap { $0["a"] as? Double }.min() ?? 0 }
-        var seen = Set<String>(), out: [[String: Any]] = [], offsets: [Int: Int] = [:]
-        for s in sessions.sorted(by: { (began($0), $0["id"] as? String ?? "") < (began($1), $1["id"] as? String ?? "") }) {
-            let id = s["id"] as? String ?? "", computer = s["c"] as? String ?? ""
-            for r in made[id] ?? [] {
-                guard let t = epoch(r.ts), localDay(t, &offsets) >= since else { continue }
-                if !r.hash.isEmpty, have.contains(r.hash) { continue }
-                let key = commitKey(r.subject)
-                if ownedAt[key]?.contains(where: { abs($0 - t) <= 1800 }) == true { continue }
-                let repo = repoProject(r.dir)
-                if let l = latest[computer + "\n" + repo], l > t + 1800 { continue }
-                if !seen.insert(r.hash.isEmpty ? "m:\(key)@\(r.ts)" : r.hash).inserted { continue }
-                out.append(["h": r.hash, "p": repo, "d": r.ts, "s": r.subject, "a": 0, "r": 0, "f": [String](), "o": id, "x": 1])
-            }
-        }
-        return out
     }
 
     nonisolated(unsafe) private static var repoProjects: [String: String] = [:]
@@ -630,8 +637,10 @@ enum EchoStats {
     static func owner(_ commits: [Commit], _ sessions: [[String: Any]]) -> [String?] {
         var byKey: [String: String] = [:]
         var byProject: [String: [[String: Any]]] = [:]   // 几千次提交逐个对几百个会话：先按项目分好
-        for s in sessions {
-            for h in s["g"] as? [String] ?? [] { byKey[h.hasPrefix("m:") ? h : String(h.prefix(7))] = s["id"] as? String }
+        // 复制、分叉出来的会话带着原会话的提交：归最早开始的那个（和算 Token 一样）
+        func began(_ s: [String: Any]) -> Double { (s["days"] as? [String: [String: Any]] ?? [:]).values.compactMap { $0["a"] as? Double }.min() ?? 0 }
+        for s in sessions.sorted(by: { (began($0), $0["id"] as? String ?? "") < (began($1), $1["id"] as? String ?? "") }) {
+            for h in s["g"] as? [String] ?? [] where byKey[h.hasPrefix("m:") ? h : String(h.prefix(7))] == nil { byKey[h.hasPrefix("m:") ? h : String(h.prefix(7))] = s["id"] as? String }
             byProject[s["p"] as? String ?? "", default: []].append(s)
         }
         var offsets: [Int: Int] = [:]

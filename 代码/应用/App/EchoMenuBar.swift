@@ -46,15 +46,10 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
 
     /// 只在菜单栏时，开着窗口（含缩到程序坞的）就是普通应用，窗口全关了再从程序坞、⌘Tab 里去掉
     func updatePolicy() {
-        let want: NSApplication.ActivationPolicy = EchoPrefs.iconPlace != "menubar" || Self.hasWindow(NSApp.windows) ? .regular : .accessory
+        let want: NSApplication.ActivationPolicy = EchoPrefs.iconPlace != "menubar" || EchoMenuText.hasWindow(NSApp.windows.map {
+            .init(panel: $0 is NSPanel, titled: $0.styleMask.contains(.titled), normal: $0.level == .normal, shown: $0.isVisible || $0.isMiniaturized)
+        }) ? .regular : .accessory
         if NSApp.activationPolicy() != want { NSApp.setActivationPolicy(want) }
-    }
-
-    /// 算不算开着回响的窗口：浏览、设置、首次设置这类带标题栏的普通窗口，显示着或缩到了程序坞；提示框、菜单不算
-    static func hasWindow(_ windows: [NSWindow]) -> Bool {
-        windows.contains { w in
-            !(w is NSPanel) && w.styleMask.contains(.titled) && w.level == .normal && (w.isVisible || w.isMiniaturized)
-        }
     }
 
     private func install() {
@@ -132,13 +127,13 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
 
     private func updateStatus() {
         let s = EchoState.shared
-        status.title = Self.statusText(running: s.running, done: s.done, total: s.total, error: s.error,
+        status.title = EchoMenuText.statusText(running: s.running, done: s.done, total: s.total, error: s.error,
                                        failures: s.failures.count, staleDays: s.staleDays, cleanupDays: s.cleanupDays, last: s.lastSuccess,
                                        indexing: s.indexing, cloud: s.cloudWaiting.count)
         fix = s.running ? nil : s.error != nil ? .general : s.cleanupDays != nil && s.failures.isEmpty && s.staleDays == nil ? .storage : nil
         status.isEnabled = fix != nil
         status.toolTip = s.error ?? (s.failures.isEmpty ? nil : s.failures.joined(separator: "\n"))
-        let n = Self.todayCount(s.sessions)
+        let n = EchoMenuText.todayCount(s.sessions)
         today.title = "今天新增 \(n) 个会话"
         today.isHidden = n == 0
         backup?.isEnabled = !s.running
@@ -151,8 +146,8 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
         updateStatus()
         let sub = recent.submenu ?? NSMenu()
         sub.removeAllItems()
-        for x in Self.recent(s.sessions) {
-            let i = NSMenuItem(title: Self.title(x), action: #selector(openRecent(_:)), keyEquivalent: "")
+        for x in EchoMenuText.recent(s.sessions) {
+            let i = NSMenuItem(title: EchoMenuText.title(x), action: #selector(openRecent(_:)), keyEquivalent: "")
             i.target = self
             i.representedObject = x.id
             i.toolTip = x.projectPath
@@ -169,38 +164,6 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
         guard let id = sender.representedObject as? String else { return }
         EchoWindows.showBrowser()
         EchoState.shared.openSessionID = id
-    }
-
-    // MARK: 文字、挑会话（测试也用）
-
-    /// 状态行：和浏览窗口左下角说的是同一件事，备份失败时写出原因
-    /// indexing：备份拷完了在更新索引；cloud：在等 iCloud 下载的文件数（见 EchoCloud）
-    nonisolated static func statusText(running: Bool, done: Int, total: Int, error: String?, failures: Int,
-                                       staleDays: Int?, cleanupDays: Int?, last: Date?, indexing: Bool = false, cloud: Int = 0) -> String {
-        if running, indexing { return "正在更新索引…" }
-        if running { return total > 0 ? "正在备份 \(done)/\(total)" : "正在备份…" }
-        if let error { return "备份失败：" + (error.count > 40 ? String(error.prefix(40)) + "…" : error) }
-        if failures > 0 { return "\(failures) 个文件备份失败" }
-        if cloud > 0 { return "正在从 iCloud 下载 \(cloud) 个文件" }
-        if let n = staleDays { return "已 \(n) 天未备份" }
-        if let n = cleanupDays { return "Claude Code 会删除 \(n) 天前的会话" }
-        if let last { return "上次备份：" + EchoTime.short(last) }
-        return "尚未备份"
-    }
-
-    /// 今天开始的会话有几个（各台电脑的都算）
-    nonisolated static func todayCount(_ list: [EchoSession], now: Date = Date()) -> Int {
-        list.filter { EchoTime.parse($0.meta.start).map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false }.count
-    }
-
-    /// 最近用过的 5 个会话
-    nonisolated static func recent(_ list: [EchoSession], limit: Int = 5) -> [EchoSession] {
-        Array(list.filter { $0.endDate != nil }.sorted { $0.endDate! > $1.endDate! }.prefix(limit))
-    }
-
-    nonisolated static func title(_ s: EchoSession) -> String {
-        let t = s.displayTitle
-        return t.count > 36 ? String(t.prefix(36)) + "…" : t
     }
 
     // MARK: 图标
