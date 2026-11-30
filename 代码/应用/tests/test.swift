@@ -14,6 +14,7 @@ enum EchoTests {
     }
 
     static func main() throws {
+        setvbuf(stdout, nil, _IONBF, 0)   // 不攒着输出：中途崩了也看得到崩之前哪些断言没过
         let a = CommandLine.arguments
         // 截图、整理演示数据时把本机当成这台电脑（总览只统计本机会话所在文件夹的提交）
         if let c = ProcessInfo.processInfo.environment["ECHO_SHOT_COMPUTER"] { EchoPrefs.computerName = c }
@@ -22,7 +23,7 @@ enum EchoTests {
             if let r = ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] { EchoPrefs.backupRoot = URL(fileURLWithPath: r) }
             exit(EchoCLI.main(Array(a.dropFirst(2))))
         }
-        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try listTest(); try pendingTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
+        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try listTest(); try pendingTest(); try guardTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
         else if a.count == 4, a[1] == "--overview" {   // 手动排查：按应用的方式整理总览数据，写到文件，看用了多久
             let t0 = Date()
             let list = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: a[2]))
@@ -183,12 +184,12 @@ enum EchoTests {
         let dir = t.appendingPathComponent("本机项目").path
         try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let f = try EchoRestore.restore(s, to: dir, source: source, claudeDir: claudeDir).resolvingSymlinksInPath()
-        check(f.path == source.appendingPathComponent(EchoMove.projectDirName(dir) + "/s1.jsonl").path, "恢复：写到新文件夹对应的项目目录，实际 \(f.path)")
+        check(f.path == source.appendingPathComponent(EchoMove.projectDirName(EchoPath.resolve(dir)) + "/s1.jsonl").path, "恢复：写到新文件夹的真实路径对应的项目目录（临时目录是 /private/var/…，和 Claude Code 起的名一样），实际 \(f.path)")
         check((try? String(contentsOf: f, encoding: .utf8)) == line, "恢复：会话内容原样写回")
         check(fm.fileExists(atPath: f.deletingPathExtension().appendingPathComponent("subagents/agent-a.jsonl").path), "恢复：同名目录（子代理）一起写回")
         let mtime = (try? fm.attributesOfItem(atPath: f.path)[.modificationDate] as? Date) ?? .distantPast
         check(Date().timeIntervalSince(mtime) < 60, "恢复：修改时间改成现在，免得马上被自动清理")
-        check(EchoMoved.load(claudeDir)["s1"] == dir, "恢复：记移动记录，按本机文件夹显示")
+        check(EchoMoved.load(claudeDir)["s1"] == EchoPath.resolve(dir), "恢复：记移动记录，按本机文件夹显示")
         check(EchoRestore.existing("s1", source: source) != nil, "恢复：恢复后本机能找到这个会话")
         do { try EchoRestore.restore(s, to: t.path, source: source, claudeDir: claudeDir); check(false, "恢复：本机已有同一个会话时应拒绝") } catch {}
         // 猜文件夹：原路径在本机就用它；另一台电脑的主目录换成本机的
@@ -202,7 +203,8 @@ enum EchoTests {
             #"{"type":"user","uuid":"\#(id)","sessionId":"s1","timestamp":"2026-10-01T00:00:00Z","cwd":"/Users/other/p","origin":{"kind":"human"},"message":{"role":"user","content":"\#(text)"}}"# + "\n"
         }
         func st() -> EchoRestore.State {
-            switch EchoRestore.state(s, source: source) {   // 临时目录有 /var 和 /private/var 两种写法，比之前统一
+            guard let state = try? EchoRestore.state(s, source: source) else { check(false, "同步：两边的会话应读得出来"); return .missing }
+            switch state {   // 临时目录有 /var 和 /private/var 两种写法，比之前统一
             case .missing: return .missing
             case .upToDate(let u): return .upToDate(local: u.resolvingSymlinksInPath())
             case .newer(let u, let n): return .newer(local: u.resolvingSymlinksInPath(), added: n)
@@ -1011,6 +1013,198 @@ enum EchoTests {
         print("  ech 按时间列会话、找、分段 16 项")
     }
 
+    /// 写操作的保护（需求 待定-写操作保护）：读不了就不判断、先备好再动本机那份、做到一半撤回、软链和不能动的文件夹不改名、
+    /// 工具输出的文本打码和到期、备份记录合并着存、开着的不删
+    static func guardTest() throws {
+        let fm = FileManager.default
+        let t = fm.temporaryDirectory.appendingPathComponent("回响保护-\(UUID().uuidString)").resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: t) }
+        func msg(_ sid: String, _ id: String, _ text: String, cwd: String = "/Users/a/p") -> String {
+            #"{"type":"user","uuid":"\#(id)","sessionId":"\#(sid)","timestamp":"2026-10-01T00:00:00Z","cwd":"\#(cwd)","origin":{"kind":"human"},"message":{"role":"user","content":"\#(text)"}}"# + "\n"
+        }
+        func put(_ u: URL, _ text: String, age: Double = 600) throws {
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: u, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: u.path)
+        }
+        let rm: (URL) throws -> Void = { try fm.removeItem(at: $0) }
+        struct Stop: Error {}
+
+        // 同一把锁在同一个线程里可以套着拿
+        check(EchoBackupLock.hold { EchoBackupLock.hold { 1 } } == 1, "备份的锁：同一个线程里应能套着拿")
+
+        // 读不了的会话不拿空集合去比
+        let root = t.appendingPathComponent("备份"), srcA = t.appendingPathComponent("A/projects"), srcB = t.appendingPathComponent("B/projects")
+        let claudeA = root.appendingPathComponent("A/claude"), claudeB = root.appendingPathComponent("B/claude")
+        check((try? EchoRestore.messageIDs(t.appendingPathComponent("没有这个文件.jsonl"))) == nil, "消息编号：读不了应报错，不该给空集合")
+        // 交接副本自己读不了（这里拿一个同名的文件夹冒充）：别的电脑备份里有这个会话，也不该当成「对方全有了」移走
+        let badCopy = EchoHandoff.dir(claudeA).appendingPathComponent("g1.jsonl")
+        try fm.createDirectory(at: badCopy, withIntermediateDirectories: true)
+        try put(claudeB.appendingPathComponent("projects/-Users-a-p/g1.jsonl"), msg("g1", "u1", "第一句"))
+        check(EchoHandoff.cleanup(root: root, me: "A", source: srcA, trash: rm) == 0 && fm.fileExists(atPath: badCopy.path), "清理交接副本：副本读不了时不该移走")
+        try fm.removeItem(at: badCopy)
+        // 一条对话都没有的副本也不判断
+        try put(badCopy, #"{"type":"summary","summary":"没有对话"}"# + "\n")
+        check(EchoHandoff.cleanup(root: root, me: "A", source: srcA, trash: rm) == 0, "清理交接副本：副本里一条对话都没读到时不该移走")
+        try fm.removeItem(at: badCopy)
+        // 几台电脑都有的会话：有一份读不了时不比，都照常显示
+        let m1 = EchoSession(url: URL(fileURLWithPath: "/x/A/m.jsonl"), sessionId: "m", computer: "A", size: 1, meta: EchoSessionMeta())
+        let m2 = EchoSession(url: URL(fileURLWithPath: "/x/B/m.jsonl"), sessionId: "m", computer: "B", size: 1, meta: EchoSessionMeta())
+        check(EchoMerge.apply([m1, m2], me: "A", ids: { $0.path.contains("/A/") ? nil : ["u1"] }).count == 2, "同一会话归组：有一份读不了时两份都该显示")
+
+        // 同步替换：备份那份复制不下来时，本机这份不动
+        let local = srcB.appendingPathComponent("-Users-b-p/r1.jsonl")
+        try put(local, msg("r1", "u1", "本机这份"))
+        try fm.createDirectory(at: local.deletingPathExtension(), withIntermediateDirectories: true)
+        let rs = EchoSession(url: claudeA.appendingPathComponent("projects/-Users-a-p/r1.jsonl"), sessionId: "r1", computer: "A", size: 1, meta: EchoSessionMeta(title: "r1", cwd: "/Users/a/p", start: "", end: ""))
+        var trashed = 0
+        do { try EchoRestore.replace(rs, from: t.appendingPathComponent("不存在.jsonl"), local: local, open: { _ in false }, trash: { _ in trashed += 1 }); check(false, "同步替换：备份读不到应报错") } catch {}
+        check(trashed == 0 && fm.fileExists(atPath: local.path) && ((try? fm.contentsOfDirectory(atPath: local.deletingLastPathComponent().path)) ?? []).allSatisfy { !$0.hasPrefix(".") },
+              "同步替换：备份复制不下来时本机这份不该动，也不留临时文件")
+        // 新写：复制到一半失败不留下半个同名目录
+        let half = claudeA.appendingPathComponent("projects/-Users-a-p/r2")
+        try fm.createDirectory(at: half.appendingPathComponent("subagents"), withIntermediateDirectories: true)   // 只有同名目录，会话文件不在
+        let rs2 = EchoSession(url: half.appendingPathExtension("jsonl"), sessionId: "r2", computer: "A", size: 1, meta: EchoSessionMeta(title: "r2", cwd: "/Users/a/p", start: "", end: ""))
+        let home2 = t.appendingPathComponent("本机项目").path
+        try fm.createDirectory(atPath: home2, withIntermediateDirectories: true)
+        do { _ = try EchoRestore.restore(rs2, to: home2, source: srcB, claudeDir: claudeB); check(false, "同步新写：会话文件不在应报错") } catch {}
+        let dest2 = srcB.appendingPathComponent(EchoMove.projectDirName(EchoPath.resolve(home2)))
+        check(((try? fm.contentsOfDirectory(atPath: dest2.path)) ?? []).isEmpty, "同步新写：没写成时不该留下同名目录：\((try? fm.contentsOfDirectory(atPath: dest2.path)) ?? [])")
+        // 自动接手：没写成的不记成接过了，下次再接
+        let hand = EchoHandoff.dir(claudeA).appendingPathComponent("r3.jsonl")
+        try put(hand, msg("r3", "u1", "交出的会话"))
+        let longDir = "/" + String(repeating: "长", count: 210)
+        let got = EchoHandoff.receive(root: root, me: "B", source: srcB, claudeDir: claudeB, done: [], open: { _ in false }, trash: rm, guess: { _ in longDir })
+        check(got.got.isEmpty && got.done.isEmpty, "自动接手：没写成时不该记成接过了：\(got.done)")
+        let got2 = EchoHandoff.receive(root: root, me: "B", source: srcB, claudeDir: claudeB, done: [], open: { _ in false }, trash: rm, guess: { _ in nil })
+        check(got2.done.count == 1, "自动接手：找不到本机文件夹的记一次，留给用户手动同步")
+        try fm.removeItem(at: hand)
+        // 交出：本机这份移不走时撤掉刚写的交接副本
+        let orig = srcA.appendingPathComponent("-Users-a-p/h9.jsonl")
+        try put(orig, msg("h9", "u1", "要交出的"))
+        do { try EchoHandoff.handOff(original: orig, sessionId: "h9", claudeDir: claudeA, open: { _ in false }, trash: { _ in throw Stop() }); check(false, "交出：本机这份移不走应报错") } catch {}
+        check(fm.fileExists(atPath: orig.path) && !fm.fileExists(atPath: EchoHandoff.dir(claudeA).appendingPathComponent("h9.jsonl").path), "交出：本机这份没移走时不该留下交接副本")
+
+        // 手动删除：开着的不删；自动清理：轮到时又开着了、又写了的跳过
+        let del = EchoDelete.Paths(original: orig, backup: claudeA.appendingPathComponent("projects/-Users-a-p/h9.jsonl"), record: nil, rel: "-Users-a-p/h9.jsonl")
+        do { try EchoDelete.trash(del, open: { $0 == "h9" }, remove: rm); check(false, "删除：正在 Claude 里开着的不该删") } catch {}
+        check(fm.fileExists(atPath: orig.path), "删除：开着的会话还在")
+        let cand = [EchoAutoDelete.Candidate(original: orig, rel: "-Users-a-p/h9.jsonl", bytes: 1)]
+        check(EchoAutoDelete.run(cand, open: { _ in true }, remove: rm).count == 0 && fm.fileExists(atPath: orig.path), "自动清理：轮到时会话开着应跳过")
+        try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: orig.path)
+        check(EchoAutoDelete.run(cand, open: { _ in false }, remove: rm).count == 0, "自动清理：轮到时 2 分钟内又写过应跳过")
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: orig.path)
+        check(EchoAutoDelete.run(cand, open: { _ in false }, remove: rm).count == 1, "自动清理：没在用的照常移走")
+
+        // 工具输出存成的文本：备份时逐行打码、修改时间照原文件，到期移走；已有的没打码的，规则变了全部重过时补上
+        let src = t.appendingPathComponent("原会话"), comp = t.appendingPathComponent("备份/本机"), cdir = comp.appendingPathComponent("claude")
+        let secret = "token=9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        try put(src.appendingPathComponent("-p/s1.jsonl"), msg("s1", "u1", "读配置"), age: 3 * 86400)
+        try put(src.appendingPathComponent("-p/s1/tool-results/out1.txt"), "第一行\n\(secret)\n第三行\n", age: 3 * 86400)
+        try put(src.appendingPathComponent("-p/s1/tool-results/old.txt"), "很久以前的输出\n", age: 60 * 86400)
+        try fm.createDirectory(at: cdir, withIntermediateDirectories: true)
+        // 备份中途别处改了备份记录（删掉一条）：结束时不该拿开头读的那份盖回去
+        var rec0 = EchoBackupRecord(); rec0.files["-别处/删掉的.jsonl"] = EchoFileStamp(size: 1, mtime: 1)
+        try rec0.save(cdir.appendingPathComponent("备份记录.json"))
+        var edited = false
+        _ = try EchoBackup.run(items: EchoBackup.claudeItems(src), computerDir: cdir) { _, _ in
+            if !edited { edited = true; try? EchoBackupRecord().save(cdir.appendingPathComponent("备份记录.json")) }
+        }
+        let recNow = EchoBackupRecord.load(cdir.appendingPathComponent("备份记录.json"))
+        check(recNow.files["-别处/删掉的.jsonl"] == nil && recNow.files["-p/s1.jsonl"] != nil && recNow.lastSuccess != nil, "备份记录：中途别处删掉的键不该被盖回来，这次备份的要记上：\(recNow.files.keys.sorted())")
+        let out1 = cdir.appendingPathComponent("projects/-p/s1/tool-results/out1.txt")
+        let masked = (try? String(contentsOf: out1, encoding: .utf8)) ?? ""
+        check(!masked.contains("9f8e7d6c5b4a39281706f5e4d3c2b1a0") && masked.contains(EchoSecrets.dots) && masked.hasPrefix("第一行\n") && masked.hasSuffix("第三行\n"), "工具输出的文本：备份时应逐行打码，别的行原样：\(masked)")
+        let age1 = Date().timeIntervalSince((try? fm.attributesOfItem(atPath: out1.path)[.modificationDate] as? Date) ?? Date())
+        check(abs(age1 - 3 * 86400) < 60, "工具输出的文本：备份里的修改时间应照原文件的，清理按它算哪天到期")
+        let raw = cdir.appendingPathComponent("projects/-p/s1/tool-results/以前原样复制的.txt")
+        try put(raw, "\(secret)\n", age: 86400)
+        var gone: [String] = []
+        let bin = t.appendingPathComponent("废纸篓")
+        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
+        let toBin: (URL) throws -> URL? = { u in gone.append(u.lastPathComponent); let d = bin.appendingPathComponent(UUID().uuidString + u.lastPathComponent); try fm.moveItem(at: u, to: d); return d }
+        _ = try EchoClean.run(computerDir: comp, policy: EchoPolicy(), force: true, remove: toBin)
+        check(gone.contains("old.txt") && !fm.fileExists(atPath: cdir.appendingPathComponent("projects/-p/s1/tool-results/old.txt").path), "清理：超过工具结果期限的输出文本应移走：\(gone)")
+        check(!((try? String(contentsOf: raw, encoding: .utf8)) ?? secret).contains("9f8e7d6c5b4a39281706f5e4d3c2b1a0") && fm.fileExists(atPath: out1.path), "清理：规则变了全部重过时，以前原样复制的应补上打码，没到期的留着")
+
+        // 合集：会话移动后新旧键是同一种写法
+        let nb = root.appendingPathComponent("本机/claude/projects/-新/c1.jsonl")
+        check(EchoCollections.key(nb, root: root) == "本机/projects/-新/c1.jsonl", "合集的键：移动后的备份位置应按同一种写法算：\(EchoCollections.key(nb, root: root))")
+
+        // 目录改名：旧路径是软链（不指向新路径）不改；放数据的文件夹和包着它的不改；只改大小写可以
+        let desk = t.appendingPathComponent("桌面").path, realDir = t.appendingPathComponent("真实/客户文档").path
+        try fm.createDirectory(atPath: realDir, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: desk, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: desk + "/客户文档", withDestinationPath: realDir)
+        let projects = t.appendingPathComponent("空的 projects")
+        try fm.createDirectory(at: projects, withIntermediateDirectories: true)
+        let linked = EchoDirMove.plan(from: desk + "/客户文档", to: desk + "/客户资料", sessions: [], moveFolder: true, projects: projects, backupProjects: projects)
+        check(linked.refuse?.contains("软链") == true, "目录改名：旧路径是软链时应拒绝：\(linked.refuse ?? "没有拒绝")")
+        do { _ = try EchoDirMove.run(linked); check(false, "目录改名：软链不该执行") } catch {}
+        check(fm.fileExists(atPath: realDir) && (try? fm.destinationOfSymbolicLink(atPath: desk + "/客户文档")) == realDir, "目录改名：软链和它指向的文件夹都不该动")
+        let h = "/Users/someone"
+        check(EchoDirMove.refusal(from: h + "/.claude", to: h + "/别处", home: h, protected: [h + "/.claude"]) != nil
+              && EchoDirMove.refusal(from: h + "/.claude/projects/x", to: h + "/y", home: h, protected: [h + "/.claude"]) != nil
+              && EchoDirMove.refusal(from: h + "/文稿", to: h + "/文稿2", home: h, protected: [h + "/文稿/回响备份"]) != nil
+              && EchoDirMove.refusal(from: h + "/a", to: h + "/.claude/a", home: h, protected: [h + "/.claude"]) != nil
+              && EchoDirMove.refusal(from: h, to: h + "2", home: h, protected: []) != nil
+              && EchoDirMove.refusal(from: h + "/code/项目", to: h + "/code/项目2", home: h, protected: [h + "/.claude"]) == nil,
+              "目录改名：放数据的文件夹、它里面的、包着它的、主目录都不能动，普通文件夹能动")
+        try fm.createDirectory(atPath: desk + "/abc", withIntermediateDirectories: true)
+        let caseOnly = EchoDirMove.plan(from: desk + "/abc", to: desk + "/ABC", sessions: [], moveFolder: true, projects: projects, backupProjects: projects)
+        _ = try EchoDirMove.run(caseOnly)
+        check(((try? fm.contentsOfDirectory(atPath: desk)) ?? []).contains("ABC"), "目录改名：只改大小写应能改：\((try? fm.contentsOfDirectory(atPath: desk)) ?? [])")
+        // 上次备份之后才开的会话（备份里还没有）：一起挪；正在写的算「有会话在用」，整个不动
+        let oldDir = EchoPath.resolve(desk + "/项目"), newDir = EchoPath.resolve(desk + "/项目新")
+        try fm.createDirectory(atPath: oldDir + "/子", withIntermediateDirectories: true)
+        let proj2 = t.appendingPathComponent("projects2")
+        let fresh = proj2.appendingPathComponent(EchoMove.projectDirName(oldDir + "/子")).appendingPathComponent("n1.jsonl")
+        try put(fresh, msg("n1", "u1", "刚开的会话", cwd: oldDir + "/子"))
+        try put(proj2.appendingPathComponent(EchoMove.projectDirName(oldDir + "别的")).appendingPathComponent("n2.jsonl"), msg("n2", "u1", "名字开头一样的另一个文件夹", cwd: oldDir + "别的"))
+        let me = EchoPrefs.computerName
+        var pl = EchoDirMove.plan(from: oldDir, to: newDir, sessions: [], moveFolder: true, projects: proj2, backupProjects: t.appendingPathComponent("备份/\(me)/claude/projects"))
+        check(pl.groups[newDir + "/子"]?.map(\.sessionId) == ["n1"] && pl.count == 1 && pl.busy == nil, "目录改名：备份里还没有的会话应一起挪，名字开头一样的别的文件夹不算：\(pl.groups.mapValues { $0.map(\.sessionId) })")
+        try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: fresh.path)
+        pl = EchoDirMove.plan(from: oldDir, to: newDir, sessions: [], moveFolder: true, projects: proj2, backupProjects: t.appendingPathComponent("备份/\(me)/claude/projects"))
+        check(pl.busy?.sessionId == "n1", "目录改名：备份里还没有的会话正在写，也算有会话在用")
+        do { _ = try EchoDirMove.run(pl); check(false, "目录改名：有会话在用不该执行") } catch {}
+        check(fm.fileExists(atPath: oldDir), "目录改名：有会话在用时文件夹不动")
+
+        // Codex 的库：一次操作只备份一次，同一秒的两份不互相盖
+        let cdb = t.appendingPathComponent("state_5.sqlite"), baks = t.appendingPathComponent("库备份")
+        do { let c = try EchoDB(cdb); try c.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, cwd TEXT); INSERT INTO threads VALUES('c1','/旧')") }
+        try EchoCodexMove.backupOnce(db: cdb, backups: baks)
+        try EchoCodexMove.backupOnce(db: cdb, backups: baks)
+        check(((try? fm.contentsOfDirectory(atPath: baks.path)) ?? []).count == 2, "Codex 库备份：同一秒的两份应都留着：\((try? fm.contentsOfDirectory(atPath: baks.path)) ?? [])")
+        check((try? EchoDB(t.appendingPathComponent("不存在的库.sqlite"), create: false)) == nil && !fm.fileExists(atPath: t.appendingPathComponent("不存在的库.sqlite").path), "打开别的应用的库：不在时不该新建一个")
+
+        // 文件夹后来换成了软链：改名、移动时现查，不用缓存里的旧结果
+        let swap = t.appendingPathComponent("后来换成软链").path
+        try fm.createDirectory(atPath: swap, withIntermediateDirectories: true)
+        _ = EchoPath.real(swap)
+        try fm.removeItem(atPath: swap)
+        try fm.createSymbolicLink(atPath: swap, withDestinationPath: realDir)
+        check(EchoPath.resolve(swap) == EchoPath.resolve(realDir), "路径解析：写操作应现查，认得后来换成的软链")
+
+        // ech 的日期不写年份：还没到的那天指去年的
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let jan3 = cal.date(from: DateComponents(year: 2027, month: 1, day: 3, hour: 10))!
+        func ymd(_ d: Date?) -> String { d.map { let c = cal.dateComponents([.year, .month, .day], from: $0); return "\(c.year!)-\(c.month!)-\(c.day!)" } ?? "nil" }
+        check(ymd(EchoCLI.parseDay("12-28", cal, now: jan3)) == "2026-12-28" && ymd(EchoCLI.parseDay("01-02", cal, now: jan3)) == "2027-1-2" && ymd(EchoCLI.parseDay("2027-12-28", cal, now: jan3)) == "2027-12-28",
+              "ech 的日期：1 月里写 12-28 应是刚过去的那个，写了年份的照写的")
+
+        // 索引：文件没变、标题或文件夹变了只改这两项；再更新一遍不报错
+        let ib = t.appendingPathComponent("索引用的备份/本机/claude/projects/-p/i1.jsonl")
+        try put(ib, msg("i1", "u1", "索引里的会话"))
+        func sess(_ title: String, _ cwd: String) -> EchoSession { EchoSession(url: ib, sessionId: "i1", computer: "本机", size: 1, meta: EchoSessionMeta(title: title, cwd: cwd, start: "", end: "")) }
+        try EchoIndex.update(backupRoot: t, sessions: [sess("旧标题", "/旧文件夹")])
+        let again = try EchoIndex.update(backupRoot: t, sessions: [sess("新标题", "/新文件夹")])
+        var row: [String] = []
+        try EchoIndex.open(readonly: true).rows("SELECT title, cwd FROM files WHERE sid='i1'") { row = [$0.text(0), $0.text(1)] }
+        check(again.changed == 0 && row == ["新标题", "/新文件夹"], "索引：文件没变时标题和文件夹也要跟上，不用重新整理：\(row) 重做了 \(again.changed) 个")
+        print("  写操作的保护 30 项")
+    }
+
     /// 上次备份之后又有新内容的会话：大小或修改时间和备份记录对不上的算，新开的算，空会话、子代理记录不算
     static func pendingTest() throws {
         let fm = FileManager.default
@@ -1190,7 +1384,7 @@ enum EchoTests {
         check(c.map(\.original.lastPathComponent) == ["rollout-2026-10-02T10-00-00-bbb.jsonl.zst"], "Codex 自动清理：只挑备份完整、到期的，实际 \(c.map(\.rel))")
         try line.write(to: z.deletingPathExtension(), atomically: true, encoding: .utf8)   // 同名的 x.jsonl 文件
         var moved: [String] = []
-        let res = EchoAutoDelete.run(c) { u in moved.append(u.lastPathComponent); try fm.moveItem(at: u, to: bin.appendingPathComponent(u.lastPathComponent)) }
+        let res = EchoAutoDelete.run(c, remove: { u in moved.append(u.lastPathComponent); try fm.moveItem(at: u, to: bin.appendingPathComponent(u.lastPathComponent)) })
         check(res.count == 1 && moved == [z.lastPathComponent] && fm.fileExists(atPath: z.deletingPathExtension().path)
               && fm.fileExists(atPath: src.appendingPathComponent("session_index.jsonl").path),
               "Codex 自动清理：只挪会话文件，不动同名的 .jsonl 和 session_index，实际挪了 \(moved)")
@@ -1384,7 +1578,7 @@ enum EchoTests {
             ("-Users-me-x/a1/subagents/agent-1.jsonl", .slim),
             ("-Users-me-x/a1/subagents/agent-1.meta.json", .copy),
             ("-Users-me-x/memory/MEMORY.md", .copy),
-            ("-Users-me-x/a1/tool-results/b85a7fvd9.txt", .copy),
+            ("-Users-me-x/a1/tool-results/b85a7fvd9.txt", .mask),   // 工具输出存成的文本：逐行打码
             ("-Users-me-x/a1/custom-title.json", .copy),
             ("-Users-me-x/a1/tool-results/pdf-1c1a/page-01.jpg", .skip),
             ("-Users-me-x/a1/tool-results/pdf-1c1a/page-01.PNG", .skip),
