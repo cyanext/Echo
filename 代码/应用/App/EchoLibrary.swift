@@ -73,11 +73,19 @@ enum EchoPath {
     private static let lock = NSLock()
 
     /// 一级一级往下查，遇到替身换成它指向的位置；查到不存在的那一级为止，后面原样接上（会话的文件夹可能已经删了、改名了）。
-    /// 同一个路径只查一次
+    /// 同一个路径只查一次（左栏每行都要用）。要改名、移动文件夹时用 resolve，现查不用缓存：回响常驻，文件夹后来换成了软链时缓存里还是旧的
     static func real(_ path: String) -> String {
         guard path.hasPrefix("/") else { return path }
         lock.lock(); let hit = cache[path]; lock.unlock()
         if let hit { return hit }
+        let out = resolve(path)
+        lock.lock(); cache[path] = out; lock.unlock()
+        return out
+    }
+
+    /// 同 real，每次现查
+    static func resolve(_ path: String) -> String {
+        guard path.hasPrefix("/") else { return path }
         let fm = FileManager.default
         var done: [String] = [], hops = 0                      // 已经查过、确实存在的各级
         var rest = path.split(separator: "/").map(String.init)
@@ -96,9 +104,7 @@ enum EchoPath {
             if exists, !fm.fileExists(atPath: next) { exists = false }   // 查不到的那一级起原样接上，不再查替身
             done.append(c)
         }
-        let out = "/" + done.joined(separator: "/")
-        lock.lock(); cache[path] = out; lock.unlock()
-        return out
+        return "/" + done.joined(separator: "/")
     }
 
 }

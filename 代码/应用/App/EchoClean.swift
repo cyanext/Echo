@@ -38,8 +38,9 @@ enum EchoCleanRecord {
         if let d = encode(all) { try? d.write(to: url, options: .atomic) }
     }
 
+    /// 每次现查：URL 会记住上次读到的大小和时间，同一个 URL 过一阵再问拿到的还是旧的（换文件前的复查、换完记新文件都靠它）
     static func stamp(_ u: URL) -> EchoFileStamp? {
-        guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
+        guard let v = try? URL(fileURLWithPath: u.path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
         return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
     }
 
@@ -85,6 +86,12 @@ enum EchoClean {
     /// computerDir 是 备份/<电脑名>/，各应用的会话都清（EchoLayout.sessionRoots）。dryRun 只算能释放多少；force 不看门槛、不看清理记录，有改动就重写（升级后第一次）
     static func run(computerDir: URL, policy: EchoPolicy, dryRun: Bool = false, force: Bool = false,
                     remove: @escaping (URL) throws -> URL? = trash) throws -> Result {
+        // 只估算（dryRun）不改文件，不用等备份；真清理和备份排队，免得把刚写好的新备份换回按旧内容清出来的
+        if dryRun { return try unlocked(computerDir: computerDir, policy: policy, dryRun: true, force: force, remove: remove) }
+        return try EchoBackupLock.hold { try unlocked(computerDir: computerDir, policy: policy, dryRun: false, force: force, remove: remove) }
+    }
+
+    private static func unlocked(computerDir: URL, policy: EchoPolicy, dryRun: Bool, force: Bool, remove: @escaping (URL) throws -> URL?) throws -> Result {
         let fm = FileManager.default
         let root = computerDir
         // 大文件先排，几个线程的活儿分得匀
@@ -121,6 +128,11 @@ enum EchoClean {
                     o.entry = .init(stamp: stamp, policy: policy.key, next: next)
                     return o
                 }
+                // 瘦身这段时间里文件又变了（别的进程写了新备份）：这次不换，下次再看
+                guard EchoCleanRecord.stamp(url) == stamp else {
+                    try? fm.removeItem(at: tmp)
+                    return o
+                }
                 removeLock.lock()
                 let old = Swift.Result { try remove(url) }
                 removeLock.unlock()
@@ -152,6 +164,38 @@ enum EchoClean {
             if dryRun { continue }
             do { _ = try remove(u); result.rewritten += 1 }
             catch { result.bytesAfter += size; result.failures.append((String(u.path.dropFirst(root.path.count + 1)), error.localizedDescription)) }
+        }
+        // 工具输出存成的文本文件：按文件修改时间和「工具结果」的期限到期，到期移到废纸篓；
+        // 规则变了全部重过一遍（force）时，没到期的补一次密钥打码（以前是原样复制的）
+        let texts = EchoLayout.sessionRoots(computerDir).flatMap { r -> [URL] in
+            (fm.enumerator(at: r.root, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles])?.allObjects ?? [])
+                .compactMap { $0 as? URL }.filter { EchoBackupRule.isToolText(String($0.path.dropFirst(r.root.path.count + 1))) }
+        }
+        for u in texts {
+            guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]), v.isRegularFile == true else { continue }
+            let size = Int64(v.fileSize ?? 0), rel = String(u.path.dropFirst(root.path.count + 1))
+            if policy.expired(policy.toolResult, v.contentModificationDate) {
+                result.files += 1
+                result.bytesBefore += size
+                if dryRun { continue }
+                do { _ = try remove(u); result.rewritten += 1 }
+                catch { result.bytesAfter += size; result.failures.append((rel, error.localizedDescription)) }
+            } else if force, !dryRun, let staging {
+                do {
+                    let tmp = staging.appendingPathComponent(UUID().uuidString + ".echo-tmp")
+                    guard try EchoSecrets.maskFile(u, to: tmp) else { try? fm.removeItem(at: tmp); continue }
+                    if let d = v.contentModificationDate { try? fm.setAttributes([.modificationDate: d], ofItemAtPath: tmp.path) }
+                    let old = try remove(u)
+                    do { try EchoBackup.place(tmp, at: u) } catch {
+                        if let old, !fm.fileExists(atPath: u.path) { try? fm.moveItem(at: old, to: u) }
+                        throw error
+                    }
+                    result.files += 1
+                    result.rewritten += 1
+                    result.bytesBefore += size
+                    result.bytesAfter += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(size))
+                } catch { result.failures.append((rel, error.localizedDescription)) }
+            }
         }
         for (url, o) in zip(files, parts) {
             result.files += 1

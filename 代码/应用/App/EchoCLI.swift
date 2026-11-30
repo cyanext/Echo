@@ -209,13 +209,16 @@ enum EchoCLI {
         cwd.contains(word) || EchoStats.projectPath(cwd).contains(word)
     }
 
-    /// 2026-11-16、2026/11/16、20261116、11-16（今年）
-    static func parseDay(_ s: String, _ cal: Calendar) -> Date? {
+    /// 2026-11-16、2026/11/16、20261116、11-16（不写年份：今年的这一天；这一天还没到就是去年的，1 月里写 12-28 指的是刚过去的那个）
+    static func parseDay(_ s: String, _ cal: Calendar, now: Date = Date()) -> Date? {
         var p = s.split(whereSeparator: { $0 == "-" || $0 == "/" || $0 == "." }).compactMap { Int($0) }
         if p.count == 1, s.count == 8, let n = Int(s) { p = [n / 10000, n / 100 % 100, n % 100] }
-        if p.count == 2 { p.insert(cal.component(.year, from: Date()), at: 0) }
+        let noYear = p.count == 2
+        if noYear { p.insert(cal.component(.year, from: now), at: 0) }
         guard p.count == 3, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
-        return cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))
+        guard let d = cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return nil }
+        if noYear, d > now { return cal.date(from: DateComponents(year: p[0] - 1, month: p[1], day: p[2])) }
+        return d
     }
 
     // MARK: find
@@ -686,7 +689,9 @@ enum EchoCLI {
         if t.gone { throw Fail(text: "\(from) 和 \(to) 都不存在") }
         let root = EchoPrefs.backupRoot
         let p = EchoDirMove.plan(from: from, to: to, sessions: EchoLibrary.scan(backupRoot: root), moveFolder: fromExists)
-        let what = fromExists ? "把 \(from) 改成 \(to)" : t.link ? "\(from) 是指向 \(to) 的软链，只把会话移到 \(to)" : "\(from) 已不存在，只把会话移到 \(to)"
+        if let r = p.refuse { throw Fail(text: r) }
+        // 写解析软链之后的真实路径，实际挪的就是它们
+        let what = fromExists ? "把 \(p.from) 改成 \(p.to)" : t.link ? "\(from) 是指向 \(p.to) 的软链，只把会话移到 \(p.to)" : "\(from) 已不存在，只把会话移到 \(p.to)"
         if a.flags.contains("json") && a.flags.contains("dry-run") {
             return json(["from": from, "to": to, "moveFolder": fromExists, "sessions": p.count, "skipped": p.skipped.count, "missing": p.missing.count, "busy": p.busy?.meta.title ?? "",
                          "memories": p.memories.map { ["from": $0.from.path, "to": $0.to.path, "whole": $0.whole, "conflicts": $0.conflicts] }, "memoryUnsure": p.memoryUnsure])
@@ -702,7 +707,7 @@ enum EchoCLI {
         }
         let r = try EchoDirMove.run(p)
         _ = try? EchoIndex.update(backupRoot: root)
-        var out = (fromExists ? "已把 \(from) 改成 \(to)" : "已把会话移到 \(to)") + "；移动了 \(r.done) 个会话。"
+        var out = (fromExists ? "已把 \(p.from) 改成 \(p.to)" : "已把会话移到 \(p.to)") + "；移动了 \(r.done) 个会话。"
         if p.count > r.done, let e = r.error { out += "\n其余未移动：" + e.localizedDescription }
         if r.memory.moved > 0 { out += "\n移动了 \(r.memory.moved) 份 Claude 记忆。" }
         if !r.memory.conflicts.isEmpty { out += "\n这些记忆文件在新位置有同名的，没有移动，请自己处理：\n" + r.memory.conflicts.map { "  " + $0 }.joined(separator: "\n") }
