@@ -266,6 +266,13 @@ struct EchoPickMenu: View {
 }
 
 /// 应用的官方 logo：圆角方块，不画线框；WorkBuddy 整块绿底，缩到 86% 和另两家视觉一样大（设计规范「应用图标」）
+/// 主题：设置里的 EchoPrefs.theme 套到整个应用（左栏、设置和网页一起变：网页的深色跟着窗口的外观走）
+enum EchoTheme {
+    static func apply() {
+        NSApp.appearance = EchoPrefs.theme == "light" ? NSAppearance(named: .aqua) : EchoPrefs.theme == "dark" ? NSAppearance(named: .darkAqua) : nil
+    }
+}
+
 struct EchoAppLogo: View {
     let app: EchoSource
     let image: NSImage

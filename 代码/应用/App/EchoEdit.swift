@@ -3,7 +3,7 @@
 // 会话目录里有 custom-title.json 时一并改。只能改本机的会话。
 // 删除、移动见文件末尾 EchoDelete、EchoMove。
 // 合集：几个会话按时间连起来看，存在备份目录的 合集.json（iCloud 同步，两台电脑都能看到），原文件不动。
-import AppKit
+import Foundation
 
 enum EchoRename {
     /// 本机会话的原文件（~/.claude 或 ~/.codex 里）；另一台电脑的会话、原文件已被删的返回 nil。
@@ -86,8 +86,8 @@ enum EchoCollections {
         try enc.encode(list).write(to: url(root), options: .atomic)
     }
 
-    /// 合集成员的键：相对备份目录的路径。Claude 的会话 0.8 起挪进了 <电脑名>/claude/，键照旧写成 <电脑名>/projects/…，
-    /// 以前建的合集不用改，另一台电脑升级前后也对得上
+    /// 合集成员的键：备份文件相对备份目录的路径，Claude 的会话不写 claude/ 这一级（<电脑名>/projects/…）。
+    /// 已有的合集.json 都是这种写法，改写法就得把各台电脑的合集转换一遍，所以不改
     static func key(_ s: EchoSession, root: URL) -> String { key(s.url, root: root) }
 
     /// 同上，按备份文件的位置算（会话移动后算新的键）
@@ -287,11 +287,6 @@ enum EchoMove {
 enum EchoResume {
     static func command(_ app: EchoSource, cwd: String, id: String) -> String {
         "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && " + (app == .codex ? "codex resume " : "claude --resume ") + id
-    }
-
-    static func copy(_ s: EchoSession) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command(s.app, cwd: s.meta.cwd, id: s.sessionId), forType: .string)
     }
 }
 

@@ -210,7 +210,7 @@ struct EchoGeneralSettings: View {
             EchoSettingRow(title: "主题", note: nil) {
                 Picker("", selection: $theme) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }
                     .labelsHidden().frame(width: 112)
-                    .onChange(of: theme) { _, t in EchoPrefs.theme = t }
+                    .onChange(of: theme) { _, t in EchoPrefs.theme = t; EchoTheme.apply() }
             }
             if onboarding {
                 EchoSettingRow(title: "开机自动启动", note: "完成设置时打开，在后台备份，不弹窗口", tag: "推荐") {

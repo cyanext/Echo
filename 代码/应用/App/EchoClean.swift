@@ -44,15 +44,6 @@ enum EchoCleanRecord {
         return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
     }
 
-    /// 备份文件挪了位置（0.8 起 Claude 的备份挪进 claude/）：记录里这一段路径开头的都换成新的
-    static func rename(prefix: String, to new: String) {
-        lock.lock(); defer { lock.unlock() }
-        guard let all = (try? Data(contentsOf: url)).flatMap(decode) else { return }
-        var out: [String: Entry] = [:]
-        for (k, v) in all { out[k.hasPrefix(prefix) ? new + k.dropFirst(prefix.count) : k] = v }
-        if let d = encode(out) { try? d.write(to: url, options: .atomic) }
-    }
-
     /// 写好一个备份文件后记一笔：stats 是写它时瘦身的结果
     static func entry(for u: URL, policy: EchoPolicy, stats: EchoSlim.Stats) -> Entry? {
         stamp(u).map { Entry(stamp: $0, policy: policy.key, next: stats.nextExpiry) }
