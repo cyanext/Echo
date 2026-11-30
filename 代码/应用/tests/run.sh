@@ -13,7 +13,9 @@ typeset -F SECONDS
 typeset -a bad notes
 step() { printf "%s %.1f 秒\n" "$1" $(( SECONDS - $2 )); }
 s=$SECONDS
-swiftc "${SWIFT_FLAGS[@]}" -D TEST -parse-as-library -target arm64-apple-macos14.0 "$D"/App/*.swift "$D/tests/test.swift" -o "$T/test" || { echo "编译失败"; exit 1; }
+# 只编不带界面的文件（不引入 SwiftUI、AppKit 的），比整个应用快一倍多；界面截图另用 tests/shot.sh
+core=(${(f)"$(grep -L -E '^import (SwiftUI|AppKit|WebKit|Cocoa)' "$D"/App/*.swift)"})
+swiftc "${SWIFT_FLAGS[@]}" -D TEST -parse-as-library -target arm64-apple-macos14.0 $core "$D/tests/test.swift" -o "$T/test" || { echo "编译失败"; exit 1; }
 step "编译" $s
 s=$SECONDS
 "$T/test" --rules "$D/tests/fixtures/各类记录.jsonl" ${=ECHO_ONLY} || bad+=("规则")

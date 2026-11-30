@@ -2,8 +2,6 @@
 // 由 tests/run.sh 编译运行
 // 手动验收全量备份：test --backup <临时目录>（把本机会话备份到临时目录，跑两遍看耗时）
 import Foundation
-import AppKit
-import SwiftUI
 
 @main
 enum EchoTests {
@@ -109,8 +107,8 @@ enum EchoTests {
             for f in r.failures.prefix(5) { print("    失败 \(f.path)：\(f.message)") }
         }
         else if a.count == 5, a[1] == "--update-pick" {   // 发版前验收：拿真实的发版列表（gh api repos/cyanext/Echo/releases）看从某一版升级会先停在哪：test --update-pick <列表.json> <当前版本> <转换做到第几步>
-            let list = EchoUpdate.releases(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: a[2])))) ?? []
-            let p = EchoUpdate.pick(list, current: a[3], done: Int(a[4]) ?? 0)
+            let list = EchoRelease.releases(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: a[2])))) ?? []
+            let p = EchoRelease.pick(list, current: a[3], done: Int(a[4]) ?? 0)
             print("  \(list.count) 个发版；从 \(a[3])（转换做到第 \(a[4]) 步）：" + (p.map { "先到 \($0.next?.ver ?? "先不升")，最新 \($0.latest.ver)" } ?? "已是最新"))
         }
         else if a.count == 4, a[1] == "--autodelete-preview" {   // 手动排查：按期限列出会被自动删除的会话（只列不删）：test --autodelete-preview <电脑备份目录> <天数>
@@ -119,7 +117,11 @@ enum EchoTests {
             print(String(format: "  共 %d 个，%.0fMB", list.count, Double(list.reduce(0) { $0 + $1.bytes }) / 1e6))
         }
         else if a.count >= 4, a[1] == "--shot" {   // 离屏截图界面，不弹窗口：test --shot <settings-general|settings-storage|onboarding-N> <输出.png> [dark] [等几秒]
+            #if SHOT
             try MainActor.assumeIsolated { try shot(a[2], to: URL(fileURLWithPath: a[3]), dark: a.contains("dark"), wait: Double(a.last!) ?? 3) }
+            #else
+            print("截图要带界面编译：zsh 代码/应用/tests/shot.sh " + a.dropFirst(2).joined(separator: " "))
+            #endif
         }
         else if a.count == 4, a[1] == "--slim" {   // 手动排查：按默认保留期限瘦身一个文件，看用时和改了多少
             let t0 = Date()
@@ -520,22 +522,15 @@ enum EchoTests {
     static func menuBarTest() {
         func st(running: Bool = false, done: Int = 0, total: Int = 0, error: String? = nil, failures: Int = 0, stale: Int? = nil, cleanup: Int? = nil, last: Date? = nil,
                 indexing: Bool = false, cloud: Int = 0) -> String {
-            EchoMenuBar.statusText(running: running, done: done, total: total, error: error, failures: failures, staleDays: stale, cleanupDays: cleanup, last: last,
+            EchoMenuText.statusText(running: running, done: done, total: total, error: error, failures: failures, staleDays: stale, cleanupDays: cleanup, last: last,
                                    indexing: indexing, cloud: cloud)
         }
         check(st(running: true, done: 48, total: 48, indexing: true) == "正在更新索引…", "备份拷完在更新索引时说更新索引")
         // 只在菜单栏时开着窗口才算普通应用：显示着的、缩到程序坞的普通窗口算，没显示的、提示框不算
-        MainActor.assumeIsolated {
-            _ = NSApplication.shared
-            func win(_ panel: Bool = false) -> NSWindow {
-                let r = NSRect(x: -4000, y: -4000, width: 100, height: 100)
-                return panel ? NSPanel(contentRect: r, styleMask: [.titled], backing: .buffered, defer: false) : NSWindow(contentRect: r, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            }
-            let shown = win(), hidden = win(), panel = win(true)
-            shown.orderFront(nil); panel.orderFront(nil)
-            check(EchoMenuBar.hasWindow([shown, hidden]) && !EchoMenuBar.hasWindow([hidden, panel]), "开着窗口的判断不对：显示着的应算，没显示的、提示框不算")
-            shown.orderOut(nil); panel.orderOut(nil)
-        }
+        let shown = EchoMenuText.Window(panel: false, titled: true, normal: true, shown: true)
+        var hidden = shown; hidden.shown = false
+        var panel = shown; panel.panel = true
+        check(EchoMenuText.hasWindow([shown, hidden]) && !EchoMenuText.hasWindow([hidden, panel]), "开着窗口的判断不对：显示着的应算，没显示的、提示框不算")
         check(st(stale: 5, cloud: 12) == "正在从 iCloud 下载 12 个文件", "等 iCloud 下载时说下载几个文件")
         check(st(failures: 3, cloud: 12) == "3 个文件备份失败", "备份失败排在等 iCloud 下载前面")
         check(st(running: true, done: 12, total: 48, error: "x") == "正在备份 12/48", "正在备份时先说进度")
@@ -553,33 +548,33 @@ enum EchoTests {
         let list = [s("a", start: "2026-11-22T12:00:00.000Z", end: "2026-11-23T12:30:00.000Z"),
                     s("b", start: "2026-11-23T11:00:00.000Z", end: "2026-11-23T11:10:00.000Z"),
                     s("c", start: "2026-11-23T12:00:00.000Z", end: "2026-11-23T13:00:00.000Z")]
-        check(EchoMenuBar.todayCount(list, now: EchoTime.parse("2026-11-23T12:00:00.000Z")!) == 2, "今天新增按开始时间算")
-        check(EchoMenuBar.recent(list, limit: 2).map(\.sessionId) == ["c", "a"], "最近会话按最后使用时间排")
-        check(EchoMenuBar.title(list[2]) == "未命名会话", "没有标题的写未命名会话")
+        check(EchoMenuText.todayCount(list, now: EchoTime.parse("2026-11-23T12:00:00.000Z")!) == 2, "今天新增按开始时间算")
+        check(EchoMenuText.recent(list, limit: 2).map(\.sessionId) == ["c", "a"], "最近会话按最后使用时间排")
+        check(EchoMenuText.title(list[2]) == "未命名会话", "没有标题的写未命名会话")
     }
 
     /// 检查更新的版本号比较，默认备份位置
     static func updateTest() throws {
-        check(EchoUpdate.version(fromTag: "app-v0.13.0") == "0.13.0", "发版标签去掉 app-v")
-        check(EchoUpdate.isNewer("0.13.0", than: "0.9.1"), "0.13.0 应比 0.9.1 新")
-        check(!EchoUpdate.isNewer("0.12.0", than: "0.12.0"), "同一版本不算新")
-        check(EchoUpdate.isNewer("1.0", than: "0.99.9") && !EchoUpdate.isNewer("0.12", than: "0.12.1"), "段数不同时补 0 比")
+        check(EchoRelease.version(fromTag: "app-v0.13.0") == "0.13.0", "发版标签去掉 app-v")
+        check(EchoRelease.isNewer("0.13.0", than: "0.9.1"), "0.13.0 应比 0.9.1 新")
+        check(!EchoRelease.isNewer("0.12.0", than: "0.12.0"), "同一版本不算新")
+        check(EchoRelease.isNewer("1.0", than: "0.99.9") && !EchoRelease.isNewer("0.12", than: "0.12.1"), "段数不同时补 0 比")
         // 不能跳过的版本：本机转换做到第几步，挑删到的不超过它的最新那一版；转换没做完、新版又都删过头时先不升
-        check(EchoUpdate.migrateFloor("更新了什么\n\n<!-- echo-migrate-floor: 3 -->\n") == 3 && EchoUpdate.migrateFloor("老的发版没写") == 0, "发版说明里删到第几步没认出")
+        check(EchoRelease.migrateFloor("更新了什么\n\n<!-- echo-migrate-floor: 3 -->\n") == 3 && EchoRelease.migrateFloor("老的发版没写") == 0, "发版说明里删到第几步没认出")
         func rel(_ v: String, _ floor: Int, draft: Bool = false, zip: Bool = true) -> [String: Any] {
             ["tag_name": "app-v" + v, "draft": draft, "prerelease": false, "body": "v\(v) 的说明\n<!-- echo-migrate-floor: \(floor) -->",
              "assets": zip ? [["name": "Echo-\(v).zip", "browser_download_url": "https://example.com/Echo-\(v).zip"]] : []]
         }
         // 0.17 加了第 1 步，0.18 加了第 2 步，0.19 删掉第 1 步（floor 1），0.20 删掉第 2 步（floor 2）
-        let list = EchoUpdate.releases([rel("0.20.0", 2), rel("0.19.0", 1), rel("0.18.1", 0), rel("0.18.0", 0), rel("0.17.0", 0), rel("0.16.6", 0), rel("0.21.0", 9, draft: true), rel("0.20.1", 2, zip: false)]) ?? []
+        let list = EchoRelease.releases([rel("0.20.0", 2), rel("0.19.0", 1), rel("0.18.1", 0), rel("0.18.0", 0), rel("0.17.0", 0), rel("0.16.6", 0), rel("0.21.0", 9, draft: true), rel("0.20.1", 2, zip: false)]) ?? []
         check(list.map(\.ver) == ["0.20.0", "0.19.0", "0.18.1", "0.18.0", "0.17.0", "0.16.6"] && list.first?.notes == "v0.20.0 的说明", "发版列表：草稿、没有安装包的不算，说明里去掉删到第几步那一行：\(list.map(\.ver))")
-        func hop(_ cur: String, _ done: Int) -> String { EchoUpdate.pick(list, current: cur, done: done).map { "\($0.next?.ver ?? "先不升")→\($0.latest.ver)" } ?? "无" }
+        func hop(_ cur: String, _ done: Int) -> String { EchoRelease.pick(list, current: cur, done: done).map { "\($0.next?.ver ?? "先不升")→\($0.latest.ver)" } ?? "无" }
         check(hop("0.16.6", 0) == "0.18.1→0.20.0", "不能跳过的版本：一步转换都没做的，停在还带着第 1 步的最新一版 0.18.1：\(hop("0.16.6", 0))")
         check(hop("0.18.1", 1) == "0.19.0→0.20.0", "不能跳过的版本：做完第 1 步的，停在还带着第 2 步的 0.19.0：\(hop("0.18.1", 1))")
         check(hop("0.19.0", 2) == "0.20.0→0.20.0", "不能跳过的版本：转换都做完了直接到最新：\(hop("0.19.0", 2))")
         check(hop("0.18.1", 0) == "先不升→0.20.0", "不能跳过的版本：转换没做完、新版都删过头了，先不升：\(hop("0.18.1", 0))")
         check(hop("0.20.0", 2) == "无", "不能跳过的版本：已是最新时没有要升的")
-        check(EchoUpdate.releases(["不是列表"]) == nil && EchoUpdate.releases(nil) == nil, "发版列表：读不出来时是 nil")
+        check(EchoRelease.releases(["不是列表"]) == nil && EchoRelease.releases(nil) == nil, "发版列表：读不出来时是 nil")
         let fm = FileManager.default, home = fm.temporaryDirectory.appendingPathComponent("回响默认位置-" + UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
@@ -938,6 +933,8 @@ enum EchoTests {
         check(names("文件管理：同名处理注释改指 v0.16.3 需求") == ["文件管理 0.16.3"] && names("应用页：下载和更新说明换成 0.18.0") == ["应用 0.18.0"], "冒号后的说明以动作结尾：\(names("文件管理：同名处理注释改指 v0.16.3 需求")) \(names("应用页：下载和更新说明换成 0.18.0"))")
         check(names("伙伴画布 v0.3.1、v0.4.0 已上线") == ["伙伴画布 0.3.1", "伙伴画布 0.4.0"], "只写号码的并列项应沿用前一个模块：\(names("伙伴画布 v0.3.1、v0.4.0 已上线"))")
         check(names("文件管理：视频页下线挪到 v0.4.1，v0.5.0 只下线预览页") == ["文件管理 0.4.1", "文件管理 0.5.0"], "并列项沿用冒号前的模块：\(names("文件管理：视频页下线挪到 v0.4.1，v0.5.0 只下线预览页"))")
+        check(names("主页版本改号：搜索框光圈两条 v0.10.8、v0.10.9 和应用会话撞号") == ["主页 0.10.8", "主页 0.10.9"], "冒号后的名字归不到模块时算冒号前的：\(names("主页版本改号：搜索框光圈两条 v0.10.8、v0.10.9 和应用会话撞号"))")
+        check(names("需求：v0.2.2 右键") == ["甲项目 0.2.2"] && names("方案：论文知识库 v0.1 架构") == ["论文知识库 0.1"], "冒号前不是模块的照旧")
         check(names("公共层 v0.4.1、v0.4.2，文件管理 v0.7.2") == ["公共层 0.4.1", "公共层 0.4.2", "文件管理 0.7.2"], "逗号后的短模块名照旧算：\(names("公共层 v0.4.1、v0.4.2，文件管理 v0.7.2"))")
         for (subject, want) in [("test: 增加2.5.0全量规格书回归基线", "甲项目 2.5.0"), ("记录2.5.0第一块发布与数据验收阻塞", "甲项目 2.5.0"), ("补 2.5.2 线上验收报告与截图", "甲项目 2.5.2"),
                                 ("docs: record 2.3.0 release and acceptance", "甲项目 2.3.0"), ("应用版本升为 2.5.4", "应用 2.5.4"), ("主页版本号改成 0.12.2", "主页 0.12.2"),
@@ -993,12 +990,12 @@ enum EchoTests {
         // 左栏搜索：拆词、摘句围着长词、整句出现时标整句，单个字不单独标
         check(EchoIndex.terms("主色定　B  靛蓝") == ["主色定", "B", "靛蓝"], "拆词不对：\(EchoIndex.terms("主色定　B  靛蓝"))")
         check(EchoIndex.anchor("B 主色定") == "主色定" && EchoIndex.anchor("靛蓝") == "靛蓝", "摘句应围着 3 个字以上的词")
-        let cut = EchoSearchModel.cut(String(repeating: "前", count: 40) + "\n关键词" + String(repeating: "后", count: 200), around: "关键词")
+        let cut = EchoSearchText.cut(String(repeating: "前", count: 40) + "\n关键词" + String(repeating: "后", count: 200), around: "关键词")
         check(cut.hasPrefix("…" + String(repeating: "前", count: 11) + " 关键词") && cut.hasSuffix("…"), "摘句应在关键词前留 12 个字：\(cut.prefix(20))")
-        func lit(_ a: AttributedString) -> [String] { a.runs.filter { $0.foregroundColor != nil }.map { String(a[$0.range].characters) } }
-        check(lit(EchoSearchModel.marked("by 主色定 B（#00898A）", "主色定 B")) == ["主色定 B"], "整句出现时应只标整句")
-        check(lit(EchoSearchModel.marked("Bash 里主色定了", "主色定 B")) == ["主色定"], "单个字不该单独标")
-        check(EchoSearchModel.matches("回响 日期筛选", "筛选 回响") && !EchoSearchModel.matches("回响 日期筛选", "回响 搜索"), "会话名应几个词都有才算")
+        func lit(_ text: String, _ q: String) -> [String] { EchoSearchText.marks(text, q).map { String(text[$0]) } }
+        check(lit("by 主色定 B（#00898A）", "主色定 B") == ["主色定 B"], "整句出现时应只标整句")
+        check(lit("Bash 里主色定了", "主色定 B") == ["主色定"], "单个字不该单独标")
+        check(EchoSearchText.matches("回响 日期筛选", "筛选 回响") && !EchoSearchText.matches("回响 日期筛选", "回响 搜索"), "会话名应几个词都有才算")
     }
 
     /// ech list：另一台电脑上提交的（本机没有这个仓库）从那台的提交记录里来，带项目名和版本；本机仓库里有的不重复算，会话里提交、哪台的仓库里都没有的（后来改写掉的）不算；
@@ -1559,7 +1556,7 @@ enum EchoTests {
         check(logged?["step"] as? Int == EchoPrefs.migrated && logged?["ver"] != nil, "备份日志：每行应带版本和转换做到第几步：\(String(describing: logged))")
         // 到期提醒：当前版本（build.sh 的 VERSION，开发期间是上一个发出去的版本）到了 removeAfter，提醒去看两台电脑的备份日志
         if let v = ProcessInfo.processInfo.environment["ECHO_APP_VERSION"] {
-            for s in EchoMigrate.steps where !EchoUpdate.isNewer(s.removeAfter, than: v) {
+            for s in EchoMigrate.steps where !EchoRelease.isNewer(s.removeAfter, than: v) {
                 print("  注意：升级转换第 \(s.id) 步到期了（\(s.removeAfter) 已发），各台电脑的备份日志 step 都到 \(s.id) 以上就删，见开发说明「升级时的转换」")
             }
         }
@@ -1697,52 +1694,6 @@ enum EchoTests {
     }
 
     /// 用不显示的窗口画界面再存图：不切屏幕、不装应用就能看设置页、首次设置
-    @MainActor static func shot(_ what: String, to out: URL, dark: Bool, wait: Double) throws {
-        _ = NSApplication.shared
-        NSApp.setActivationPolicy(.prohibited)
-        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let view: AnyView
-        switch what {
-        case "settings-general": view = AnyView(EchoSettingsView(start: .general))
-        case "browser":   // 浏览窗口：读 ECHO_SHOT_ROOT 这个备份目录；ECHO_SHOT_MENU=computer、app 时展开那个筛选菜单
-            UserDefaults.standard.set(ProcessInfo.processInfo.environment["ECHO_SHOT_APP"] ?? "", forKey: "filterApp")   // 先选好的应用筛选
-            EchoState.shared.sessions = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
-            EchoState.shared.collections = EchoCollections.load(URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
-            EchoState.shared.lastSuccess = Date(timeIntervalSinceNow: -600)   // 底部写「10 分钟前备份」
-            if let id = ProcessInfo.processInfo.environment["ECHO_SHOT_OPEN"] {   // 打开这个会话（左栏显示选中）
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { EchoState.shared.openSessionID = id }
-            }
-            let env = ProcessInfo.processInfo.environment   // 窗口大小，默认 1100×720
-            view = AnyView(EchoBrowserView().environmentObject(EchoState.shared).frame(width: Double(env["ECHO_SHOT_W"] ?? "") ?? 1100, height: Double(env["ECHO_SHOT_H"] ?? "") ?? 720))
-        case "menubar-icon":   // 菜单栏图标的三种样子：平常、正在备份、出了问题，放大 4 倍，浅色菜单栏上一排、深色一排
-            view = AnyView(VStack(spacing: 0) {
-                ForEach([false, true], id: \.self) { dark in
-                    HStack(spacing: 24) {
-                        ForEach(0..<3) { i in
-                            Image(nsImage: EchoMenuBar.icon(phase: i == 1 ? 1 : nil, dot: i == 2)).renderingMode(.template)
-                                .resizable().interpolation(.high).frame(width: 72, height: 72).foregroundStyle(dark ? .white : .black)
-                        }
-                    }
-                    .padding(24).background(dark ? Color(white: 0.16) : Color(white: 0.93))
-                }
-            })
-        case let x where x.hasPrefix("onboarding-"): view = AnyView(EchoOnboardingView(start: Int(x.dropFirst(11)) ?? 0) {})
-        default: view = AnyView(EchoSettingsView(start: .storage))
-        }
-        let host = NSHostingView(rootView: view)
-        let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 680, height: 760), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-        w.titlebarAppearsTransparent = true
-        w.appearance = NSApp.appearance
-        w.contentView = host
-        let end = Date(timeIntervalSinceNow: wait)
-        while Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
-        host.setFrameSize(host.fittingSize)
-        host.layoutSubtreeIfNeeded()
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-        host.cacheDisplay(in: host.bounds, to: rep)
-        try rep.representation(using: .png, properties: [:])?.write(to: out)
-        print("  截图 \(out.lastPathComponent)")
-    }
 
     /// 瘦身和消息显示对照预期文件（tests/expected/）：每个样例瘦身的结果逐字节一样，整理出的对话（原会话和瘦身后的各一份）一样。
     /// 规则只在 Swift 里写，改了规则用 --update 重新生成，预期文件的改动就是规则的变化，提交前看一遍

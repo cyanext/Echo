@@ -494,3 +494,94 @@ enum EchoOrder {
         return rest
     }
 }
+
+/// 左栏日期筛选的值：一个字符串，空是全部时间（键见 range）；都按会话最后用过的时间算。面板在 EchoDateFilter.swift
+enum EchoDateFilter {
+    /// 快捷选项，一项一行
+    static let recent = ["", "d1", "y1", "d7", "d30", "d90"]
+
+    /// 「今天」从今天 0 点起，「昨天」是昨天 0 点到今天 0 点，「最近 7 天」含今天共 7 天；月份是那个月 1 号 0 点到下个月 1 号
+    static func range(_ key: String, now: Date = Date()) -> Range<Date>? {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        if key == "y1", let from = cal.date(byAdding: .day, value: -1, to: today) { return from..<today }
+        if key.hasPrefix("d"), let n = Int(key.dropFirst()), let from = cal.date(byAdding: .day, value: 1 - n, to: today) {
+            return from..<Date.distantFuture
+        }
+        if let (y, m) = month(key), let from = cal.date(from: DateComponents(year: y, month: m, day: 1)),
+           let to = cal.date(byAdding: .month, value: 1, to: from) {
+            return from..<to
+        }
+        return nil
+    }
+
+    static func monthKey(_ d: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: d)
+        return monthKey(c.year ?? 0, c.month ?? 0)
+    }
+    static func monthKey(_ y: Int, _ m: Int) -> String { String(format: "m%04d-%02d", y, m) }
+
+    static func month(_ key: String) -> (Int, Int)? {
+        guard key.hasPrefix("m") else { return nil }
+        let p = key.dropFirst().split(separator: "-").compactMap { Int($0) }
+        return p.count == 2 ? (p[0], p[1]) : nil
+    }
+
+    static func title(_ key: String) -> String {
+        if key.isEmpty { return "全部时间" }
+        if key == "d1" { return "今天" }
+        if key == "y1" { return "昨天" }
+        if key.hasPrefix("d") { return "最近 \(key.dropFirst()) 天" }
+        if let (y, m) = month(key) { return "\(y)年\(m)月" }
+        return key
+    }
+
+    /// 筛选按钮上写的：近 30 天、今天、全部时间、2026年10月（把近 30 天的文字显示出来）
+    static func short(_ key: String) -> String {
+        key.hasPrefix("d") && key != "d1" ? "近 \(key.dropFirst()) 天" : title(key)
+    }
+
+    /// 打开窗口时默认的：近 30 天
+    static let initial = "d30"
+}
+
+/// 菜单栏上的文字和挑哪几个会话（界面在 EchoMenuBar.swift）
+enum EchoMenuText {
+    /// 一个窗口：是不是提示框、带不带标题栏、是不是普通层、显示着或缩到了程序坞
+    struct Window { var panel: Bool; var titled: Bool; var normal: Bool; var shown: Bool }
+
+    /// 算不算开着回响的窗口：浏览、设置、首次设置这类带标题栏的普通窗口，显示着或缩到了程序坞；提示框、菜单不算
+    static func hasWindow(_ windows: [Window]) -> Bool {
+        windows.contains { !$0.panel && $0.titled && $0.normal && $0.shown }
+    }
+
+    /// 状态行：和浏览窗口左下角说的是同一件事，备份失败时写出原因
+    /// indexing：备份拷完了在更新索引；cloud：在等 iCloud 下载的文件数（见 EchoCloud）
+    static func statusText(running: Bool, done: Int, total: Int, error: String?, failures: Int,
+                    staleDays: Int?, cleanupDays: Int?, last: Date?, indexing: Bool = false, cloud: Int = 0) -> String {
+        if running, indexing { return "正在更新索引…" }
+        if running { return total > 0 ? "正在备份 \(done)/\(total)" : "正在备份…" }
+        if let error { return "备份失败：" + (error.count > 40 ? String(error.prefix(40)) + "…" : error) }
+        if failures > 0 { return "\(failures) 个文件备份失败" }
+        if cloud > 0 { return "正在从 iCloud 下载 \(cloud) 个文件" }
+        if let n = staleDays { return "已 \(n) 天未备份" }
+        if let n = cleanupDays { return "Claude Code 会删除 \(n) 天前的会话" }
+        if let last { return "上次备份：" + EchoTime.short(last) }
+        return "尚未备份"
+    }
+
+    /// 今天开始的会话有几个（各台电脑的都算）
+    static func todayCount(_ list: [EchoSession], now: Date = Date()) -> Int {
+        list.filter { EchoTime.parse($0.meta.start).map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false }.count
+    }
+
+    /// 最近用过的 5 个会话
+    static func recent(_ list: [EchoSession], limit: Int = 5) -> [EchoSession] {
+        Array(list.filter { $0.endDate != nil }.sorted { $0.endDate! > $1.endDate! }.prefix(limit))
+    }
+
+    static func title(_ s: EchoSession) -> String {
+        let t = s.displayTitle
+        return t.count > 36 ? String(t.prefix(36)) + "…" : t
+    }
+}
