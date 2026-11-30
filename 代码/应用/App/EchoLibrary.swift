@@ -210,7 +210,7 @@ enum EchoSessionScan {
     private static let needleCodexUser = Array("\"role\":\"user\"".utf8), needleCodexAsst = Array("\"role\":\"assistant\"".utf8)
     private static let needleMeta = Array("\"type\":\"session_meta\"".utf8)
 
-    /// Codex 的会话：项目路径、会话 ID 取 session_meta；起止时间、第一句话和 EchoExport.exportCodex 一致。标题在扫列表时另按 session_index.jsonl 换
+    /// Codex 的会话：项目路径、会话 ID 取 session_meta；起止时间、第一句话和 EchoExport.codexConversation 一致。标题在扫列表时另按 session_index.jsonl 换
     static func readCodex(_ url: URL) throws -> EchoSessionMeta {
         var m = EchoSessionMeta(), firstUser = "", hasAI = false
         try EchoLines.each(url) { line in

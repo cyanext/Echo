@@ -425,44 +425,44 @@ enum EchoCLI {
 
     /// 把会话文件里 lo 到 hi 行的对话写成文字：我的消息、回复、阶段总结，工具调用一行概述（--tools 带输出）
     static func render(_ f: (fid: Int, path: String, title: String, sid: String, computer: String), _ lo: Int, _ hi: Int, _ label: String, _ a: Args, again: [String]) throws -> String {
-        let d = try EchoExport.export(URL(fileURLWithPath: f.path), computer: f.computer, withLines: true)
+        let c = try EchoExport.conversation(URL(fileURLWithPath: f.path), computer: f.computer)
         let tools = a.flags.contains("tools")
         var out = ["\(f.title) · \(f.computer) · \(short(f.sid)) · \(label)" + (lo > 0 ? "（第 \(lo) 行起）" : "")]
         var items: [[String: Any]] = []
         func inRange(_ l: Int) -> Bool { l >= lo && l <= hi }
-        for t in d["turns"] as? [[String: Any]] ?? [] {
-            let role = t["role"] as? String ?? "", ts = t["ts"] as? String ?? "", line = t["line"] as? Int ?? 0
-            if role == "assistant" {
-                for b in t["blocks"] as? [[String: Any]] ?? [] {
-                    let bl = b["line"] as? Int ?? line
+        for t in c.turns {
+            let ts = t.ts, line = t.line
+            if t.role == .assistant {
+                for b in t.blocks {
+                    let bl = b.line
                     guard inRange(bl) else { continue }
-                    switch b["kind"] as? String {
-                    case "text":
-                        out.append("\n[\(hm(ts))] AI：" + (b["text"] as? String ?? "").trimmed)
-                        items.append(["line": bl, "ts": ts, "role": "AI", "text": b["text"] ?? ""])
-                    case "tool":
-                        let one = EchoIndex.toolLine(b["name"] as? String ?? "", b["input"])
+                    switch b.kind {
+                    case .text:
+                        out.append("\n[\(hm(ts))] AI：" + b.text.trimmed)
+                        items.append(["line": bl, "ts": ts, "role": "AI", "text": b.text])
+                    case .tool:
+                        let one = EchoIndex.toolLine(b.name, b.input)
                         out.append("  · 工具 " + String(one.replacingOccurrences(of: "\n", with: " ").prefix(300)))
                         var it: [String: Any] = ["line": bl, "ts": ts, "role": "工具", "text": one]
-                        if tools, let r = b["result"] as? String, !r.isEmpty {
+                        if tools, let r = b.result, !r.isEmpty {
                             let cut = String(r.prefix(2000))
                             out.append(cut.split(separator: "\n", omittingEmptySubsequences: false).map { "    │ " + $0 }.joined(separator: "\n") + (r.count > 2000 ? "\n    │ …（共 \(r.count) 字）" : ""))
                             it["result"] = cut
                         }
                         items.append(it)
-                    default: break
+                    case .thinking: break
                     }
                 }
                 continue
             }
             guard inRange(line) else { continue }
-            let text = (t["text"] as? String ?? "").trimmed
-            switch role {
-            case "user": out.append("\n[\(hm(ts))] 我：" + text); items.append(["line": line, "ts": ts, "role": "我", "text": text])
-            case "summary": out.append("\n[\(hm(ts))] 阶段总结：" + text); items.append(["line": line, "ts": ts, "role": "总结", "text": text])
-            case "recap": out.append("\n[\(hm(ts))] 回顾：" + text); items.append(["line": line, "ts": ts, "role": "回顾", "text": text])
-            case "command": out.append("\n[\(hm(ts))] 命令：" + text)
-            default: break
+            let text = t.text.trimmed
+            switch t.role {
+            case .user: out.append("\n[\(hm(ts))] 我：" + text); items.append(["line": line, "ts": ts, "role": "我", "text": text])
+            case .summary: out.append("\n[\(hm(ts))] 阶段总结：" + text); items.append(["line": line, "ts": ts, "role": "总结", "text": text])
+            case .recap: out.append("\n[\(hm(ts))] 回顾：" + text); items.append(["line": line, "ts": ts, "role": "回顾", "text": text])
+            case .command: out.append("\n[\(hm(ts))] 命令：" + text)
+            case .system, .assistant: break
             }
         }
         if a.flags.contains("json") {

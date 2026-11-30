@@ -104,9 +104,9 @@ enum EchoIndex {
 
     // MARK: 从整理好的会话取行
 
-    /// 整理结果（EchoExport.export withLines）里要进索引的行：我的消息、阶段总结、斜杠命令、回复文字、工具调用一行概述。
+    /// 整理好的会话（EchoExport.conversation）里要进索引的行：我的消息、阶段总结、斜杠命令、回复文字、工具调用一行概述。
     /// 系统注入的消息、思考过程、工具输出不进
-    static func rows(_ turns: [[String: Any]]) -> [Row] {
+    static func rows(_ turns: [EchoTurn]) -> [Row] {
         var out: [Row] = []
         func add(_ line: Int, _ role: String, _ ts: String, _ text: String) {
             let t = text.trimmed
@@ -114,22 +114,20 @@ enum EchoIndex {
             out.append(Row(line: line, role: role, ts: ts, text: String(t.prefix(maxText))))
         }
         for t in turns {
-            let role = t["role"] as? String ?? "", ts = t["ts"] as? String ?? "", line = t["line"] as? Int ?? 0
-            switch role {
-            case "user": add(line, "我", ts, t["text"] as? String ?? "")
-            case "summary": add(line, "总结", ts, t["text"] as? String ?? "")
-            case "recap": add(line, "回顾", ts, t["text"] as? String ?? "")
-            case "command": add(line, "命令", ts, t["text"] as? String ?? "")
-            case "assistant":
-                for b in t["blocks"] as? [[String: Any]] ?? [] {
-                    let bl = b["line"] as? Int ?? line
-                    switch b["kind"] as? String {
-                    case "text": add(bl, "AI", ts, b["text"] as? String ?? "")
-                    case "tool": add(bl, "工具", ts, toolLine(b["name"] as? String ?? "", b["input"]))
-                    default: break
+            switch t.role {
+            case .user: add(t.line, "我", t.ts, t.text)
+            case .summary: add(t.line, "总结", t.ts, t.text)
+            case .recap: add(t.line, "回顾", t.ts, t.text)
+            case .command: add(t.line, "命令", t.ts, t.text)
+            case .assistant:
+                for b in t.blocks {
+                    switch b.kind {
+                    case .text: add(b.line, "AI", t.ts, b.text)
+                    case .tool: add(b.line, "工具", t.ts, toolLine(b.name, b.input))
+                    case .thinking: break
                     }
                 }
-            default: break
+            case .system: break
             }
         }
         return out.sorted { $0.line < $1.line }
@@ -204,7 +202,7 @@ enum EchoIndex {
     /// 分段：阶段总结开始新的一段（压缩点）；一个版本最后一次提交结束这一段，下一行开始新的一段（和要点栏一样，提交是这一版的终点）；
     /// 北京时间跨天后我的第一句话开始新的一段。每段记起止行、起止时间、这一段里提交的版本、第一句话：
     /// 有回顾时取最后一条回顾，没有时取我说的第一句（Codex 的阶段总结也算），这一句不到 6 个字时取这一段最后一句回复
-    static func segments(_ turns: [[String: Any]]) -> [Seg] {
+    static func segments(_ turns: [EchoTurn]) -> [Seg] {
         let rs = rows(turns)
         // 每个版本最后一次提交在哪一行
         var lastOf: [String: Int] = [:]
@@ -266,12 +264,12 @@ enum EchoIndex {
     /// 输出里有「[分支 提交号] 说明」时按输出记（一条命令提交几次的都有）；提交时不出输出（-q）、输出被清理了的按命令里的说明记，
     /// 输出里有 git log 打出的同一条说明时带上提交号；输出写明没提交成（没有改动、出错）的不记。
     /// 文件夹：cd 到哪就是哪，后面的命令接着算；括号里的 cd 只管这条命令里它后面的提交；git -C 只管紧跟的那一次；都没有时是会话的文件夹
-    static func commits(_ turns: [[String: Any]], cwd: String) -> [CommitRow] {
+    static func commits(_ turns: [EchoTurn], cwd: String) -> [CommitRow] {
         var out: [CommitRow] = [], dir = cwd
-        for t in turns where t["role"] as? String == "assistant" {
-            let ts = t["ts"] as? String ?? ""
-            for b in t["blocks"] as? [[String: Any]] ?? [] where b["kind"] as? String == "tool" {
-                let cmd = command(b["input"])
+        for t in turns where t.role == .assistant {
+            let ts = t.ts
+            for b in t.blocks where b.kind == .tool {
+                let cmd = command(b.input)
                 guard !cmd.isEmpty else { continue }
                 let ns = cmd as NSString
                 let made = EchoStats.commitMatches(in: cmd)
@@ -300,15 +298,15 @@ enum EchoIndex {
                     }
                 }
                 guard !made.isEmpty else { continue }
-                let line = b["line"] as? Int ?? t["line"] as? Int ?? 0
-                let result = b["result"] as? String ?? ""
+                let line = b.line
+                let result = b.result ?? ""
                 let rs = result as NSString, all = NSRange(location: 0, length: rs.length)
                 let hits = commitLine.matches(in: result, range: all)
                 if !hits.isEmpty {
                     for (i, h) in hits.enumerated() {
                         out.append(CommitRow(line: line, ts: ts, hash: String(rs.substring(with: h.range(at: 1)).prefix(7)), subject: rs.substring(with: h.range(at: 2)).trimmed, dir: dirs[min(i, dirs.count - 1)]))
                     }
-                } else if !(b["isError"] as? Bool ?? false), !["nothing to commit", "nothing added to commit", "no changes added to commit", "fatal:", "error:"].contains(where: result.contains) {
+                } else if !b.isError, !["nothing to commit", "nothing added to commit", "no changes added to commit", "fatal:", "error:"].contains(where: result.contains) {
                     var logged: [String: String] = [:]   // 说明 → git log 打出的提交号
                     for m in logLine.matches(in: result, range: all) { logged[EchoStats.commitKey(rs.substring(with: m.range(at: 2)))] = String(rs.substring(with: m.range(at: 1)).prefix(7)) }
                     for (i, x) in made.enumerated() {
@@ -426,8 +424,7 @@ enum EchoIndex {
         }
         struct Built { var s: EchoSession; var size: Int; var mtime: Double; var from: Int; var rows: [Row]; var segs: [Seg]; var commits: [CommitRow]; var lines: Int; var sig: String }
         let built: [Built?] = EchoParallel.map(todo) { x in
-            guard let d = try? EchoExport.export(x.s.url, computer: x.s.computer, withLines: true),
-                  let turns = d["turns"] as? [[String: Any]] else { return nil }
+            guard let turns = try? EchoExport.conversation(x.s.url, computer: x.s.computer).turns else { return nil }
             var n = 0
             try? EchoLines.each(x.s.url) { _ in n += 1 }
             return Built(s: x.s, size: x.size, mtime: x.mtime, from: x.from, rows: rows(turns), segs: segments(turns), commits: commits(turns, cwd: x.s.meta.cwd),

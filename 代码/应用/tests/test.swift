@@ -725,7 +725,7 @@ enum EchoTests {
             + bash("echo git commit 不算")
             + bash("git commit -m \"改了点东西\"", result: "[main 9affe6e] 改了点东西\n 2 files changed, 3 insertions(+)")
         try text.write(to: f, atomically: true, encoding: .utf8)
-        let turns = try EchoExport.export(f, computer: "x", withLines: true)["turns"] as! [[String: Any]]
+        let turns = try EchoExport.conversation(f, computer: "x").turns
         let g = Set(EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: "/x")))
         let want: Set<String> = ["m:总览：合计行不铺底，「合计」两个字用主色", "m:v0.7.1 整体提速", "m:修复 \\\"引号\\\" 的说明", "m:改了点东西", "9affe6e"]
         check(g == want, "提交挂会话：应取出 \(want.sorted())，实际 \(g.sorted())")
@@ -881,7 +881,7 @@ enum EchoTests {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("回响分段测试.jsonl")
         try rows.joined(separator: "\n").write(to: u, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: u) }
-        let turns = try EchoExport.export(u, computer: "x", withLines: true)["turns"] as! [[String: Any]]
+        let turns = try EchoExport.conversation(u, computer: "x").turns
         let segs = EchoIndex.segments(turns)
         check(segs.map(\.kind) == ["开头", "版本后", "跨天", "压缩"], "分段不对：\(segs.map(\.kind))")
         check(segs.first?.vers == ["0.1.0"] && segs.first?.l1 == 2, "第 1 段应在第 2 行的版本提交结束：\(segs.first.map { "\($0.vers) \($0.l1)" } ?? "")")
@@ -902,8 +902,8 @@ enum EchoTests {
         check(EchoCLI.canonical("公共层 0.13.5", mods) == "公共层 0.13.5" && EchoCLI.canonical("0.8.1", mods) == "0.8.1", "本来就是模块名的、没有模块名的不动")
         check(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]) == "文件管理 0.17.2 至 0.18.0（4 个）、公共层 0.13.5、0.8.1", "版本应按模块合起来写：\(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]))")
         // 会话里做的提交：按输出记提交号和说明，cd、git -C 到哪算哪，没提交成的不记，输出没了的按命令里的说明记
-        func tool(_ cmd: String, _ result: String, error: Bool = false) -> [String: Any] {
-            ["role": "assistant", "ts": "2026-11-20T02:01:00Z", "line": 2, "blocks": [["kind": "tool", "name": "Bash", "input": ["command": cmd], "result": result, "isError": error, "line": 2] as [String: Any]]]
+        func tool(_ cmd: String, _ result: String, error: Bool = false) -> EchoTurn {
+            EchoTurn(role: .assistant, ts: "2026-11-20T02:01:00Z", blocks: [EchoBlock(kind: .tool, name: "Bash", input: ["command": cmd], result: result, isError: error, line: 2)], line: 2)
         }
         let cs = EchoIndex.commits([
             tool("cd /Users/other/code/甲/.worktrees/分支 && git add -A && git commit -m \"v0.2.0 第二版\"", "[分支 abc1234def] v0.2.0 第二版\n 2 files changed, 3 insertions(+)"),

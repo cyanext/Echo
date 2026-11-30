@@ -67,7 +67,7 @@ enum EchoDeleted {
     static func make(_ s: EchoSession, at date: Date = Date()) throws -> EchoDeletedSession {
         let days = try EchoStats.readAll(s.url).days
         // 删掉以后索引里就没有这个会话了：它做过哪些提交在这里记下
-        let turns = (try? EchoExport.export(s.url, computer: s.computer, withLines: true))?["turns"] as? [[String: Any]] ?? []
+        let turns = (try? EchoExport.conversation(s.url, computer: s.computer))?.turns ?? []
         let g = EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: s.meta.cwd))
         return EchoDeletedSession(sid: s.sessionId, t: s.displayTitle, cwd: s.projectPath,
                                   c: s.computer, deleted: ISO8601DateFormatter().string(from: date), days: days, g: g.isEmpty ? nil : g)
