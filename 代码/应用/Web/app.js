@@ -1,4 +1,4 @@
-// 对话正文。数据格式见 EchoExport.swift（规则以 代码/原型/export.py 为准）。
+// 对话正文。数据格式见 EchoExport.swift（EchoTranscript.webJSON）。
 // 应用里数据来自 echo://app/session.json（EchoWeb.swift 的 EchoScheme），复制恢复命令交给 Swift 写剪贴板；
 // 设计稿 设计/浏览窗口/ 先放好 window.SESSION 再引用本文件。
 (function () {

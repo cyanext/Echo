@@ -1,5 +1,5 @@
 // 把一个会话 jsonl 整理成浏览页面用的数据（meta + turns）。
-// 规则见立项方案（需求文档/归档/方案.md）第七节「消息显示规则」，行为以 代码/原型/export.py 为准，tests/run.sh 拿原型现场生成的结果比对。
+// 规则见立项方案（需求文档/归档/方案.md）第七节「消息显示规则」，tests/run.sh 拿 tests/expected/ 里的预期结果比对。
 import Foundation
 
 enum EchoExport {
@@ -82,7 +82,7 @@ enum EchoExport {
         var meta = EchoTranscript.Meta(id: String(url.lastPathComponent.dropLast(6)), computer: computer)
         var turns: [EchoTurn] = [], msgIds: [String?] = []   // msgIds 和 turns 一一对应：回复的 message.id，拆成几行写入的按它合并
         var tools: [String: (turn: Int, block: Int)] = [:]
-        var seen = Set<String>(), seenNil = false   // 已处理的 uuid，去重（和原型一样，没有 uuid 的只留第一条）
+        var seen = Set<String>(), seenNil = false   // 已处理的 uuid，去重（没有 uuid 的只留第一条）
         var trigger = ""                            // 上一条压缩记录的触发方式（auto、manual），记到紧跟着的阶段总结上
         func add(_ t: EchoTurn, _ msgId: String? = nil) { turns.append(t); msgIds.append(msgId) }
         /// 没见过的才处理
@@ -100,13 +100,13 @@ enum EchoExport {
                 return
             }
             if let q = queuedPrompt(d) {
-                // 你在 AI 干活时插进来的消息：显示成你的消息（和原型一样）
+                // 你在 AI 干活时插进来的消息：显示成你的消息
                 guard first(d) else { return }
                 add(EchoTurn(role: .user, ts: d["timestamp"] as? String ?? "", text: q, line: ln))
                 return
             }
             if t == "system", d["subtype"] as? String == "away_summary" {
-                // 回顾（recap）：离开一阵回来时 Claude 写的阶段小结，去掉末尾的「(disable recaps in /config)」（和原型一样）
+                // 回顾（recap）：离开一阵回来时 Claude 写的阶段小结，去掉末尾的「(disable recaps in /config)」
                 let text = (d["content"] as? String ?? "").replacingOccurrences(of: #"\s*\(disable recaps in /config\)\s*$"#, with: "", options: .regularExpression).trimmed
                 guard !text.isEmpty, first(d) else { return }
                 add(EchoTurn(role: .recap, ts: d["timestamp"] as? String ?? "", text: text, line: ln))
@@ -179,7 +179,7 @@ enum EchoExport {
     }
 }
 
-// MARK: - Codex（规则以原型 export.py 的 export_codex 为准）
+// MARK: - Codex
 
 extension EchoExport {
     private struct Stop: Error {}
@@ -229,7 +229,7 @@ extension EchoExport {
     private static func lstrip(_ s: String) -> Substring { s.drop(while: { $0.isWhitespace }) }
 
     /// 一条 user 消息拆成（人打的字，系统注入的段落）
-    /// 你在 AI 干活时插进来的消息（attachment 里 origin 是 human 的 queued_command），返回原话；不是返回 nil（规则见原型 export.py 的 queued_prompt）。
+    /// 你在 AI 干活时插进来的消息（attachment 里 origin 是 human 的 queued_command），返回原话；不是返回 nil。
     /// 备份清理过的（0.10 以前按系统记录清了，只剩 type）从 rendered 里那句固定开头后面取回
     static func queuedPrompt(_ d: [String: Any]) -> String? {
         guard d["type"] as? String == "attachment", let a = d["attachment"] as? [String: Any], a["type"] as? String == "queued_command" else { return nil }
@@ -379,7 +379,7 @@ extension EchoExport {
 struct EchoTranscript {
     struct Meta {
         var id = "", title = "", aiTitle = "", cwd = "", gitBranch = "", start = "", end = "", computer = ""
-        var app: String?   // Codex 的写 "codex"，Claude 的没有这一项（和原型一样）
+        var app: String?   // Codex 的写 "codex"，Claude 的没有这一项
     }
     var meta: Meta
     var turns: [EchoTurn]
@@ -407,7 +407,7 @@ struct EchoTranscript {
         return d
     }
 
-    /// 和原型 export.py 一样的 JSON（回归测试拿它和原型的结果逐项比对）
+    /// 整理结果原样转成 JSON（回归测试拿它对照预期文件）
     func json() -> [String: Any] {
         var m: [String: Any] = ["id": meta.id, "title": meta.title, "aiTitle": meta.aiTitle, "cwd": meta.cwd, "gitBranch": meta.gitBranch,
                                 "start": meta.start, "end": meta.end, "computer": meta.computer]
