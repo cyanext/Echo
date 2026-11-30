@@ -567,25 +567,26 @@ enum EchoCLI {
         return String(key[..<i])
     }
 
-    /// 出现过的全部模块名：索引里各个会话做的提交，说明开头的版本前面那个名字
+    /// 出现过的模块名：索引里各个会话做的提交，说明开头的版本前面那个名字，在两条以上的说明里出现过的才算（只出现一次的多是顺手写的一段话）
     static func modules(_ db: EchoDB?) -> Set<String> {
-        var out = Set<String>()
-        try? db?.rows("SELECT DISTINCT subject FROM commits") { for v in EchoIndex.versions($0.text(0)) where !v.junk { out.insert(v.mod) } }
-        return out
+        var n: [String: Int] = [:]
+        try? db?.rows("SELECT DISTINCT subject FROM commits") { for v in Set(EchoIndex.versions($0.text(0)).filter { !$0.junk }.map(\.mod)) { n[v, default: 0] += 1 } }
+        return Set(n.filter { $0.value >= 2 }.keys)
     }
 
     /// 一组提交的版本，ech list、segs、find 都用这一套：说明开头并列的几个都算；模块名里带着别的模块名的归过去（canonical）；
-    /// 号码前面写的是一段说明（「验收记录改为 2.5.4」「增加2.5.0全量」）、又归不到模块的，当只写了号码；冒号前是（或带着）出现过的模块的算冒号前的（「公共层：宽网页改记 v0.14.7」）；
+    /// 号码前面写的是一段说明（「验收记录改为 2.5.4」「增加2.5.0全量」）、又归不到模块的，当只写了号码；
+    /// 冒号后的名字归不到模块、冒号前是（或带着）出现过的模块的，算冒号前的（「公共层：宽网页改记 v0.14.7」「主页版本改号：搜索框光圈两条 v0.10.8」）；
     /// 只写了号码的（v0.8.1 左栏日期筛选）是这个项目的版本，前面写上项目名，免得几个项目的号码混在一起；不重复
     static func versionNames(_ cs: [(subject: String, repo: String)], _ mods: Set<String>) -> [String] {
         var out: [String] = []
         for c in cs {
             for v in EchoIndex.versions(c.subject) {
                 var k = v.key
-                if v.junk, v.mod.isEmpty || canonical(k, mods) == k {
-                    k = v.num
+                let lost = v.mod.isEmpty || (!mods.contains(v.mod) && canonical(k, mods) == k)   // 名字归不到模块
+                if lost, v.junk || !v.prefix.isEmpty {
                     let p = canonical(v.prefix + " " + v.num, mods)
-                    if !v.prefix.isEmpty, mods.contains(module(p)) { k = p }
+                    if !v.prefix.isEmpty, mods.contains(module(p)) { k = p } else if v.junk { k = v.num }
                 }
                 let x = module(k).isEmpty && !c.repo.isEmpty ? c.repo + " " + k : canonical(k, mods)
                 if !out.contains(x) { out.append(x) }
