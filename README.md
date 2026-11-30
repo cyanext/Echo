@@ -127,6 +127,8 @@ curl -fsSL https://raw.githubusercontent.com/cyanext/Echo/main/install.sh | zsh
 | `ech mv <旧路径> <新路径>` | 给文件夹改名或移动，本机的会话和 Claude 记忆跟着过去。加 `--dry-run` 先预览 |
 | `ech backup` / `ech index` | 立即备份并更新索引 / 只更新索引和总览数据 |
 | `ech schema [命令]` | 列出各命令的参数（JSON），给 AI 看 |
+| `ech install-skill` | 重新安装配套的 skill |
+| `ech help` | 列出全部命令和用法，只输入 `ech` 也一样 |
 
 一页最多 8000 字，用 `--page` 翻页，加 `--json` 给脚本用。配套的 skill 装在 `~/.claude/skills/ech`，本机装了 Codex 时也会装到 `~/.codex/skills/ech`。
 
