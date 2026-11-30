@@ -41,11 +41,12 @@ final class EchoZstd {
 
 enum EchoLines {
     /// 逐行回调，行内容含末尾的换行符（最后一行可能没有）。会话文件大到几百 MB，分块读，不整个读进内存。
-    /// .zst（Codex 压过的旧会话）边读边解压，调用方不用管
-    static func each(_ url: URL, _ body: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
+    /// .zst（Codex 压过的旧会话）边读边解压，调用方不用管。offset：从第几个字节读起（要落在行首；.zst 不支持）
+    static func each(_ url: URL, from offset: UInt64 = 0, _ body: (UnsafeBufferPointer<UInt8>) throws -> Void) throws {
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
         let zst = url.pathExtension == "zst" ? try EchoZstd() : nil
+        if offset > 0 { try fh.seek(toOffset: offset) }
         var buf = [UInt8]()
         // 新读到的一段接在上次没处理完的半行后面，切出完整的行回调，剩下的半行留着
         func feed(_ chunk: UnsafeBufferPointer<UInt8>) throws {
@@ -235,9 +236,12 @@ struct EchoPolicy {
     var key: String { "\(toolUse),\(toolResult),\(thinking),\(system),\(media)" }
 }
 
-/// 一个文件从头处理到尾时要记住的：git 提交、合并命令的调用编号（它的结果也一直留着）
+/// 一个文件从头处理到尾时要记住的：git 提交、合并命令的调用编号（它的结果也一直留着）。
+/// 只处理新增的行时，从上次记下的接着来（EchoAppend）：还没等到结果的提交、是不是自动审批的子会话
 final class EchoSlimState {
     var gitIds = Set<[UInt8]>()
+    var gitDone = Set<[UInt8]>()   // 已经等到结果的
+    var gitPending: [[UInt8]] { gitIds.subtracting(gitDone).sorted { $0.lexicographicallyPrecedes($1) } }
     /// Codex 自动审批的子会话（session_meta 的 source.subagent.other == "guardian"）：用户消息也算系统记录
     var guardian = false
 }
@@ -387,7 +391,9 @@ enum EchoSlim {
                             changed = true
                         } else { next = min(next, policy.expiry(policy.toolUse, ts)) }
                     }
-                } else if t == vUser, bt == vToolResult, !(b[kToolUseId]?.stringRaw.map { state.gitIds.contains($0) } ?? false) {
+                } else if t == vUser, bt == vToolResult, let id = b[kToolUseId]?.stringRaw, state.gitIds.contains(id) {
+                    state.gitDone.insert(id)
+                } else if t == vUser, bt == vToolResult {
                     guard resultExpired else {
                         if let c = b[kContent], !isCleaned(c) { next = min(next, policy.expiry(policy.toolResult, ts)) }
                         continue
@@ -544,8 +550,9 @@ enum EchoSlim {
                     } else { next = min(next, policy.expiry(policy.toolUse, ts)) }
                 }
             case "function_call_output", "custom_tool_call_output":
-                let k = RawJSON.quoted("output")
-                if !state.gitIds.contains(cur[kCallId]?.stringRaw ?? Array("null".utf8)), let v = cur[k], !isNull(v), !isCleaned(v) {
+                let k = RawJSON.quoted("output"), id = cur[kCallId]?.stringRaw ?? Array("null".utf8)
+                if state.gitIds.contains(id) { state.gitDone.insert(id) }
+                else if let v = cur[k], !isNull(v), !isCleaned(v) {
                     if policy.expired(policy.toolResult, ts) {
                         set(&p, k, .string(jsonString(placeholder("工具结果", rawLen(v)))))
                         changed = true
@@ -616,22 +623,23 @@ enum EchoSlim {
         stats.bytesOut += out.count - before
     }
 
-    /// 瘦身整个文件，写到 dst（调用方负责先写临时文件再改名）；dst 为 nil 时只算不写（估算能释放多少）
+    /// 瘦身整个文件，写到 dst（调用方负责先写临时文件再改名）；dst 为 nil 时只算不写（估算能释放多少）。
+    /// 只处理新增的行时（EchoAppend）：从 src 的第 offset 个字节起，接着 state 处理，接在 dst 已有的内容后面
     @discardableResult
-    static func slimFile(_ src: URL, to dst: URL?, policy: EchoPolicy = EchoPolicy()) throws -> Stats {
+    static func slimFile(_ src: URL, to dst: URL?, policy: EchoPolicy = EchoPolicy(), from offset: UInt64 = 0, state: EchoSlimState = EchoSlimState()) throws -> Stats {
         var fout: FileHandle?
         if let dst {
-            guard FileManager.default.createFile(atPath: dst.path, contents: nil) else {
+            guard offset > 0 || FileManager.default.createFile(atPath: dst.path, contents: nil) else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: dst.path])
             }
             fout = try FileHandle(forWritingTo: dst)
+            if offset > 0 { try fout?.seekToEnd() }
         }
         defer { try? fout?.close() }
         var stats = Stats()
-        let state = EchoSlimState()
         var out = [UInt8]()
         out.reserveCapacity(9 << 20)
-        try EchoLines.each(src) { line in
+        try EchoLines.each(src, from: offset) { line in
             slimLine(line, into: &out, stats: &stats, policy: policy, state: state)
             if out.count >= 8 << 20 {
                 try fout?.write(contentsOf: out)
