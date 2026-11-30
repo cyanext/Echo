@@ -54,35 +54,52 @@ enum EchoStorage {
         return (.system, false)
     }
 
-    /// 一台电脑的备份（各应用的会话目录，见 EchoLayout.sessionRoots）各类占多少。多个文件同时读
+    /// 每个备份文件上次读出的各类占用：路径 → 大小、修改时间、各类字节数、消息条数。文件没变就用它，不再读
+    /// （总览每次整理都要算，几百个文件全读一遍要 0.3 秒、占满几个核）。结构变了就换文件名
+    private struct Cache: Codable {
+        struct Entry: Codable { var stamp: EchoFileStamp; var bytes: [String: Int64]; var messages: Int }
+        var entries: [String: Entry] = [:]
+    }
+    private static var cacheURL: URL { EchoLibrary.supportDir.appendingPathComponent("存储缓存.json") }
+
+    /// 一台电脑的备份（各应用的会话目录，见 EchoLayout.sessionRoots）各类占多少。变了的文件多个同时读
     static func backup(_ computerDir: URL) -> Backup {
         let fm = FileManager.default
-        let files = EchoLayout.sessionRoots(computerDir).flatMap { r -> [(EchoSource, URL)] in
-            (fm.enumerator(at: r.root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)?.allObjects ?? []).compactMap { $0 as? URL }
-                .filter { $0.pathExtension == "jsonl" || EchoBackupRule.isMedia($0.lastPathComponent) }.map { (r.source, $0) }
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = EchoLayout.sessionRoots(computerDir).flatMap { r -> [(src: EchoSource, url: URL, stamp: EchoFileStamp)] in
+            (fm.enumerator(at: r.root, includingPropertiesForKeys: keys, options: .skipsHiddenFiles)?.allObjects ?? []).compactMap { $0 as? URL }
+                .filter { $0.pathExtension == "jsonl" || EchoBackupRule.isMedia($0.lastPathComponent) }
+                .compactMap { u in
+                    guard let v = try? u.resourceValues(forKeys: Set(keys)) else { return nil }
+                    return (r.source, u, EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0))
+                }
         }
-        let parts = EchoParallel.map(files) { (src, u) -> Backup in
-            var r = Backup()
-            if u.pathExtension != "jsonl" {   // 备份下来的图片、PDF 文件
-                r.bytes[.media] = Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(Cache.self, from: $0) } ?? Cache()
+        let parts = EchoParallel.map(files) { f -> Cache.Entry in
+            if let e = cache.entries[f.url.path], e.stamp == f.stamp { return e }
+            var r = Cache.Entry(stamp: f.stamp, bytes: [:], messages: 0)
+            if f.url.pathExtension != "jsonl" {   // 备份下来的图片、PDF 文件
+                r.bytes[Kind.media.rawValue] = f.stamp.size
                 return r
             }
-            try? EchoLines.each(u) { line in
+            try? EchoLines.each(f.url) { line in
                 let b = EchoLines.trim(line)
                 // 留着图片（base64）的行算「图片和文件」：不备份图片时这类内容已换成占位，不会有
-                let (k0, m) = src == .codex ? codexKind(b) : kind(b)
+                let (k0, m) = f.src == .codex ? codexKind(b) : kind(b)
                 let k = (EchoLines.has(b, nBase64) || EchoLines.has(b, nBase64Key)) && !m ? Kind.media : k0
-                r.bytes[k, default: 0] += Int64(line.count)
-                if m { r.messages += 1; r.messagesBy[src, default: 0] += 1 }
+                r.bytes[k.rawValue, default: 0] += Int64(line.count)
+                if m { r.messages += 1 }
             }
             return r
         }
-        var r = Backup()
-        for x in parts {
-            for (k, v) in x.bytes { r.bytes[k, default: 0] += v }
+        var r = Backup(), fresh = Cache()
+        for (f, x) in zip(files, parts) {
+            fresh.entries[f.url.path] = x
+            for (k, v) in x.bytes { if let kind = Kind(rawValue: k) { r.bytes[kind, default: 0] += v } }
             r.messages += x.messages
-            for (k, v) in x.messagesBy { r.messagesBy[k, default: 0] += v }
+            r.messagesBy[f.src, default: 0] += x.messages
         }
+        if let d = try? JSONEncoder().encode(fresh) { try? d.write(to: cacheURL, options: .atomic) }
         return r
     }
 

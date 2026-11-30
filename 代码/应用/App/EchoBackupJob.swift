@@ -29,7 +29,7 @@ enum EchoBackupJob {
                 let one = try EchoBackup.run(items: items, computerDir: d, policy: EchoPrefs.policy) { n, _ in progress(before + n, total) }
                 before += items.count
                 logs.append(EchoBackupLog.entry(started, src, one))
-                all.copied += one.copied; all.skipped += one.skipped; all.total += one.total
+                all.copied += one.copied; all.appended += one.appended; all.skipped += one.skipped; all.total += one.total
                 all.bytesIn += one.bytesIn; all.bytesOut += one.bytesOut; all.failures += one.failures; all.seconds += one.seconds
             }
             return all

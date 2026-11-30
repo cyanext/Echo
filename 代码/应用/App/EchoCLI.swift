@@ -647,7 +647,7 @@ enum EchoCLI {
         var out: [String] = []
         switch r.result {
         case .success(let res):
-            out.append(String(format: "备份完成：%d 个文件，写入 %d，失败 %d，%.1f 秒", res.total, res.copied, res.failures.count, res.seconds))
+            out.append(String(format: "备份完成：%d 个文件，写入 %d（%d 个只接了新增的行），失败 %d，%.1f 秒", res.total, res.copied, res.appended, res.failures.count, res.seconds))
             for f in res.failures.prefix(5) { out.append("  备份失败：\(f.path)：\(f.message)") }
         case .failure(let e):
             throw Fail(text: "备份失败：" + e.localizedDescription)

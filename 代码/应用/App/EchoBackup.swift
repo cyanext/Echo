@@ -76,8 +76,57 @@ struct EchoBackupRecord: Codable {
     }
 }
 
+/// 只处理新增的行：会话文件基本只在末尾变长，备份时接着上次处理到的位置，新增的行瘦身后接在备份文件后面（先克隆一份接好，再一步换进去，
+/// 和整份重写一样不会让 iCloud 看到写了一半的文件；11-30 实测 iCloud 只传新增的那一块）。
+/// 每个备份文件记下：原会话处理到第几个字节（off）、这之前的开头和末尾校验（sig，见 EchoIndex.signature）、当时备份文件多大（out）、
+/// 还没等到结果的 git 提交和是不是自动审批的子会话（接着瘦身要用）。记在本机（支持目录/追加记录.json），不进 iCloud；
+/// 记录丢了、和备份文件对不上（备份文件大小变了：清理换过占位、别的地方改过）、原会话前面变了的，照旧整份重写
+enum EchoAppend {
+    struct State: Codable, Equatable { var off: Int64; var sig: String; var out: Int64; var git: [String]?; var guardian: Bool? }
+    static var url: URL { EchoLibrary.supportDir.appendingPathComponent("追加记录.json") }
+
+    /// 键是备份文件的路径
+    static func load() -> [String: State] {
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: State].self, from: $0) } ?? [:]
+    }
+
+    /// 合进磁盘上的记录（nil 是去掉这一个）
+    static func merge(_ changes: [String: State?]) {
+        guard !changes.isEmpty else { return }
+        var all = load()
+        for (k, v) in changes { all[k] = v }
+        if let d = try? JSONEncoder().encode(all) { try? d.write(to: url, options: .atomic) }
+    }
+
+    /// 去掉备份文件已经不在了的（会话删了、移到别的文件夹、备份位置改了）
+    static func prune() {
+        let all = load(), kept = all.filter { FileManager.default.fileExists(atPath: $0.key) }
+        if kept.count != all.count, let d = try? JSONEncoder().encode(kept) { try? d.write(to: url, options: .atomic) }
+    }
+
+    /// 能接着上次的处理吗：能的话返回从第几个字节接、接着用的瘦身状态
+    static func resume(_ st: State?, source: URL, size: Int64, backup: URL) -> (offset: UInt64, state: EchoSlimState)? {
+        guard let st, source.pathExtension == "jsonl", size > st.off,
+              let cur = EchoCleanRecord.stamp(backup)?.size, cur == st.out,
+              EchoIndex.signature(source, upTo: Int(st.off)) == st.sig else { return nil }
+        let state = EchoSlimState()
+        state.gitIds = Set((st.git ?? []).map { Array($0.utf8) })
+        state.guardian = st.guardian ?? false
+        return (UInt64(st.off), state)
+    }
+
+    /// 写完以后记什么：原会话处理到的位置停在半行时不记，下次整份重写
+    static func after(source: URL, off: Int64, backup: URL, state: EchoSlimState) -> State? {
+        guard let sig = EchoIndex.signature(source, upTo: Int(off)),
+              let out = EchoCleanRecord.stamp(backup)?.size else { return nil }
+        let git = state.gitPending.map { String(decoding: $0, as: UTF8.self) }
+        return State(off: off, sig: sig, out: out, git: git.isEmpty ? nil : git, guardian: state.guardian ? true : nil)
+    }
+}
+
 struct EchoBackupResult {
     var copied = 0, skipped = 0, total = 0
+    var appended = 0   // 写了的里面只处理新增的行的
     var bytesIn: Int64 = 0, bytesOut: Int64 = 0
     var failures: [(path: String, message: String)] = []
     var seconds: Double = 0
@@ -119,7 +168,7 @@ enum EchoBackupLog {
 
     /// 一个应用这次备份的记录
     static func entry(_ t: String, _ app: EchoSource, _ r: EchoBackupResult) -> [String: Any] {
-        ["t": t, "app": app.rawValue, "files": r.total, "written": r.copied, "failed": r.failures.count,
+        ["t": t, "app": app.rawValue, "files": r.total, "written": r.copied, "appended": r.appended, "failed": r.failures.count,
          "in": r.bytesIn, "out": r.bytesOut, "sec": (r.seconds * 10).rounded() / 10]
     }
 }
@@ -216,11 +265,16 @@ enum EchoBackup {
         let recordURL = computerDir.appendingPathComponent("备份记录.json")
         let record = EchoBackupRecord.load(recordURL)
         var written: [String: EchoFileStamp] = [:]   // 这次备份了哪些文件：存的时候合进磁盘上最新的备份记录，不拿开头读的那份整个盖回去（期间删除、移动会改它）
+        let tails = EchoAppend.load(), cleanBefore = EchoCleanRecord.load()
+        var tailChanges: [String: EchoAppend.State?] = [:]
         func save(success: Bool) throws {
             var now = EchoBackupRecord.load(recordURL)
             for (k, v) in written { now.files[k] = v }
             if success { now.lastSuccess = Date() }
             try now.save(recordURL)
+            // 备份记录存好再存追加记录：中途退出时追加记录只会旧，旧的和备份文件大小对不上，下次整份重写
+            EchoAppend.merge(tailChanges)
+            tailChanges = [:]
         }
         var result = EchoBackupResult()
         result.total = todo.count
@@ -259,10 +313,17 @@ enum EchoBackup {
                 // 先写到本机暂存目录，写完再一步挪进备份目录（place）
                 let tmp = staging.appendingPathComponent(UUID().uuidString + ".echo-tmp")
                 var bytesIn = f.stamp.size, bytesOut = f.stamp.size
-                var stats: EchoSlim.Stats?
+                var stats: EchoSlim.Stats?, tail: EchoAppend.State?, appended = false, oldClean: EchoCleanRecord.Entry?
                 if f.action == .slim {
-                    let s = try EchoSlim.slimFile(f.url, to: tmp, policy: policy)
-                    bytesIn = Int64(s.bytesIn); bytesOut = Int64(s.bytesOut); stats = s
+                    // 接得上就先克隆备份文件（同一块盘上不占空间、一瞬间），把新增的行接在后面；克隆不了（备份在别的盘上）就整份重写
+                    let r = EchoAppend.resume(tails[out.path], source: f.url, size: f.stamp.size, backup: out)
+                    let resumed = r != nil && clonefile(out.path, tmp.path, 0) == 0
+                    if !resumed { try? fm.removeItem(at: tmp) }
+                    if resumed, let o = cleanBefore[out.path], o.stamp == EchoCleanRecord.stamp(out) { oldClean = o }
+                    let state = resumed ? r!.state : EchoSlimState(), off = resumed ? r!.offset : 0
+                    let s = try EchoSlim.slimFile(f.url, to: tmp, policy: policy, from: off, state: state)
+                    bytesIn = Int64(s.bytesIn); bytesOut = Int64(s.bytesOut); stats = s; appended = resumed
+                    tail = EchoAppend.after(source: f.url, off: Int64(off) + Int64(s.bytesIn), backup: tmp, state: state)
                 } else if f.action == .mask {
                     try EchoSecrets.maskFile(f.url, to: tmp)
                     // 修改时间照原文件的：清理按它算这份工具输出哪天到期
@@ -272,12 +333,16 @@ enum EchoBackup {
                     try fm.copyItem(at: f.url, to: tmp)
                 }
                 try place(tmp, at: out)
-                let entry = stats.flatMap { EchoCleanRecord.entry(for: out, policy: policy, stats: $0) }
+                // 接着写的：清理记录接着上次的（期限没改、上次记的就是接之前的这份），最早到期取两者早的；接不上的不记，下次清理时整个看一遍
+                var entry = stats.flatMap { EchoCleanRecord.entry(for: out, policy: policy, stats: $0) }
+                if appended, var e = entry { if let o = oldClean, o.policy == e.policy { e.next = min(e.next, o.next); entry = e } else { entry = nil } }
                 lock.lock()
                 result.bytesIn += bytesIn
                 result.bytesOut += bytesOut
                 written[f.rel] = f.stamp
                 if let entry { cleanEntries[out.path] = entry }
+                if f.action == .slim { tailChanges[out.path] = .some(tail) }
+                if appended { result.appended += 1 }
                 result.copied += 1
                 sinceSave += 1
                 if sinceSave >= 50 {   // 中途退出也不用全部重来
@@ -292,6 +357,7 @@ enum EchoBackup {
         EchoCleanRecord.merge(cleanEntries)
         progress(todo.count, todo.count)
         try save(success: result.failures.isEmpty)
+        EchoAppend.prune()
         result.seconds = Date().timeIntervalSince(t0)
         return result
     }
