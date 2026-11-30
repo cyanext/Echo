@@ -158,7 +158,7 @@ enum EchoHandoff {
                 if done.contains(key) { continue }
                 let meta = (try? EchoSessionScan.read(f)) ?? EchoSessionMeta()
                 let s = EchoSession(url: f, sessionId: sid, computer: c.lastPathComponent, size: 0, meta: meta)
-                let title = meta.title.isEmpty || meta.title == sid ? "未命名会话" : meta.title
+                let title = EchoSession.displayTitle(meta.title, id: sid)
                 do {
                     switch EchoRestore.state(s, from: f, source: source) {
                     case .upToDate, .diverged:

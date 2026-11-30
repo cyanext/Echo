@@ -199,7 +199,7 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
     }
 
     nonisolated static func title(_ s: EchoSession) -> String {
-        let t = s.meta.title == s.sessionId ? "未命名会话" : s.meta.title
+        let t = s.displayTitle
         return t.count > 36 ? String(t.prefix(36)) + "…" : t
     }
 

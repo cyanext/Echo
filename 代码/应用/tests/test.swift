@@ -22,7 +22,7 @@ enum EchoTests {
             if let r = ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] { EchoPrefs.backupRoot = URL(fileURLWithPath: r) }
             exit(EchoCLI.main(Array(a.dropFirst(2))))
         }
-        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
+        if a.count == 3, a[1] == "--rules" { rules(); try renameTest(fixture: URL(fileURLWithPath: a[2])); try statsTest(); try commitMatchTest(); timeTest(); try cleanTest(); try layoutTest(); try backupRootTest(); try pathTest(); try mvLinkTest(); try echTest(); try listTest(); try codexMoveTest(); try codexBackupTest(); try autoDeleteTest(); try claudeSettingsTest(); try updateTest(); try emptySessionTest(); menuBarTest(); resumeTest(); try restoreTest(); try handoffTest(); mergeTest(); try mediaTest(); try cloudTest(); try openTest(); try memoryMoveTest() }
         else if a.count == 4, a[1] == "--overview" {   // 手动排查：按应用的方式整理总览数据，写到文件，看用了多久
             let t0 = Date()
             let list = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: a[2]))
@@ -655,19 +655,26 @@ enum EchoTests {
         let fm = FileManager.default
         let f = fm.temporaryDirectory.appendingPathComponent("echo-commit-\(getpid()).jsonl")
         defer { try? fm.removeItem(at: f) }
-        func bash(_ cmd: String) -> String {
-            let o: [String: Any] = ["type": "assistant", "timestamp": "2026-11-20T00:00:00Z", "message": ["id": "m", "content": [["type": "tool_use", "id": "t", "name": "Bash", "input": ["command": cmd]]]]]
-            return String(data: try! JSONSerialization.data(withJSONObject: o), encoding: .utf8)! + "\n"
+        var n = 0
+        func bash(_ cmd: String, result: String? = nil) -> String {
+            n += 1
+            let o: [String: Any] = ["type": "assistant", "timestamp": "2026-11-20T00:00:00Z", "uuid": "a\(n)", "message": ["id": "m\(n)", "role": "assistant", "content": [["type": "tool_use", "id": "t\(n)", "name": "Bash", "input": ["command": cmd]]]]]
+            var out = String(data: try! JSONSerialization.data(withJSONObject: o), encoding: .utf8)! + "\n"
+            if let result {
+                let r: [String: Any] = ["type": "user", "timestamp": "2026-11-20T00:00:01Z", "uuid": "r\(n)", "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t\(n)", "content": result]]]]
+                out += String(data: try! JSONSerialization.data(withJSONObject: r), encoding: .utf8)! + "\n"
+            }
+            return out
         }
-        let result: [String: Any] = ["type": "user", "timestamp": "2026-11-20T00:00:00Z", "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t", "content": "[main 9affe6e] 改了点东西\n 2 files changed, 3 insertions(+)"]]]]
         let text = bash("cd /x && git add -A && git commit -qm \"总览：合计行不铺底，「合计」两个字用主色\n\nCo-Authored-By: x\"")
             + bash("git -C /y commit -m 'v0.7.1 整体提速'")
             + bash("git commit -m \"$(cat <<'EOF'\n修复 \\\"引号\\\" 的说明\n\n正文\nEOF\n)\"")
             + bash("echo git commit 不算")
-            + String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)! + "\n"
+            + bash("git commit -m \"改了点东西\"", result: "[main 9affe6e] 改了点东西\n 2 files changed, 3 insertions(+)")
         try text.write(to: f, atomically: true, encoding: .utf8)
-        let g = try EchoStats.readAll(f).g
-        let want: Set<String> = ["m:总览：合计行不铺底，「合计」两个字用主色", "m:v0.7.1 整体提速", "m:修复 \\\"引号\\\" 的说明", "9affe6e"]
+        let turns = try EchoExport.export(f, computer: "x", withLines: true)["turns"] as! [[String: Any]]
+        let g = Set(EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: "/x")))
+        let want: Set<String> = ["m:总览：合计行不铺底，「合计」两个字用主色", "m:v0.7.1 整体提速", "m:修复 \\\"引号\\\" 的说明", "m:改了点东西", "9affe6e"]
         check(g == want, "提交挂会话：应取出 \(want.sorted())，实际 \(g.sorted())")
         check(EchoStats.commitKey("  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十多出来\n正文") == "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "提交说明取第一行前 30 字")
         print("  提交挂会话 2 项")
@@ -836,6 +843,44 @@ enum EchoTests {
         check(EchoIndex.versionKey("v0.8.1 左栏日期筛选") == "0.8.1", "开头的版本号没认出")
         check(EchoIndex.versionKey("合并「目录筛选」分支：v0.8.2") == nil, "合并提交不算版本")
         check(EchoIndex.versionKey("总览：提交按会话挂") == nil, "没有版本号的说明不该认出版本")
+        check(segs[1].head == "提交好了。", "没有回顾、我也没说话的段应取最后一句回复：\(segs[1].head)")
+        check(segs[2].head == "第二天接着做", "我说的第一句够 6 个字时照旧用它：\(segs[2].head)")
+        check(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表") == ["公共层 0.13.5", "文件管理 0.17.6", "会议 0.40.3"], "开头并列的几个版本应都认出：\(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表"))")
+        check(EchoIndex.versionKeys("v0.8.1 左栏日期筛选，顺带提到 v0.8.0") == ["0.8.1"] && EchoIndex.versionKeys("总览：提交按会话挂").isEmpty, "说明中间提到的版本不算")
+        // 按时间列会话时的版本：带着别的模块名的归到那个模块，按模块合起来写
+        let mods: Set<String> = ["文件管理", "记录文件管理", "记录", "应用", "下载页换成应用", "主页", "公共层", ""]
+        check(EchoCLI.canonical("记录文件管理 0.17.2", mods) == "文件管理 0.17.2" && EchoCLI.canonical("下载页换成应用 0.13.1", mods) == "应用 0.13.1" && EchoCLI.canonical("主页版本号改成 0.12.2", mods) == "主页 0.12.2", "带着别的模块名的应归到那个模块，先看结尾")
+        check(EchoCLI.canonical("大应用改 0.14.0", mods.union(["大应用"])) == "应用 0.14.0", "归过去的名字里还带着模块名的接着归")
+        check(EchoCLI.canonical("公共层 0.13.5", mods) == "公共层 0.13.5" && EchoCLI.canonical("0.8.1", mods) == "0.8.1", "本来就是模块名的、没有模块名的不动")
+        check(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]) == "文件管理 0.17.2 至 0.18.0（4 个）、公共层 0.13.5、0.8.1", "版本应按模块合起来写：\(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]))")
+        // 会话里做的提交：按输出记提交号和说明，cd、git -C 到哪算哪，没提交成的不记，输出没了的按命令里的说明记
+        func tool(_ cmd: String, _ result: String, error: Bool = false) -> [String: Any] {
+            ["role": "assistant", "ts": "2026-11-20T02:01:00Z", "line": 2, "blocks": [["kind": "tool", "name": "Bash", "input": ["command": cmd], "result": result, "isError": error, "line": 2] as [String: Any]]]
+        }
+        let cs = EchoIndex.commits([
+            tool("cd /Users/other/code/甲/.worktrees/分支 && git add -A && git commit -m \"v0.2.0 第二版\"", "[分支 abc1234def] v0.2.0 第二版\n 2 files changed, 3 insertions(+)"),
+            tool("git commit -qm '接着改'", ""),
+            tool("git -C ../乙 commit -m \"乙 v1.0.0：发版\" && git commit -m \"再提交一次\"", "[main 1111111] 乙 v1.0.0：发版\n 1 file changed\n[分支 2222222] 再提交一次\n 1 file changed"),
+            tool("git commit -m \"没东西可提交\"", "On branch main\nnothing to commit, working tree clean"),
+            tool("git commit -m \"钩子拦下了\"", "error: 检查没过", error: true),
+            tool("git log --oneline | head", "abc1234 v0.2.0 第二版"),
+            tool("cd ~/skills; (cd 丙 && git commit -qm \"丙 v0.1.0：第一版\" && git log --oneline -1); (cd 丁 && git commit -qm \"丁（括号）也行\")", "3333333 丙 v0.1.0：第一版"),
+            tool("git commit -qm \"回到 cd 过去的地方\"", ""),
+        ], cwd: "/Users/other/code")
+        check(cs.map(\.hash) == ["abc1234", "", "1111111", "2222222", "3333333", "", ""], "会话里的提交认得不对：\(cs.map(\.hash))")
+        check(cs.map(\.subject) == ["v0.2.0 第二版", "接着改", "乙 v1.0.0：发版", "再提交一次", "丙 v0.1.0：第一版", "丁（括号）也行", "回到 cd 过去的地方"], "提交说明不对：\(cs.map(\.subject))")
+        check(cs.map(\.dir) == ["/Users/other/code/甲/.worktrees/分支", "/Users/other/code/甲/.worktrees/分支", "/Users/other/code/甲/.worktrees/乙", "/Users/other/code/甲/.worktrees/分支",
+                                "/Users/other/skills/丙", "/Users/other/skills/丁", "/Users/other/skills"], "提交所在的文件夹不对：\(cs.map(\.dir))")
+        check(EchoStats.localized("/Users/other/code/甲") == NSHomeDirectory() + "/code/甲" && EchoStats.localized(NSHomeDirectory() + "/code/甲") == NSHomeDirectory() + "/code/甲" && EchoStats.localized("/tmp/x") == "/tmp/x", "另一台电脑的家目录应换成本机的")
+        check(EchoStats.project("/Users/other/Desktop/回响测试用的大目录/项目甲/子目录") == "项目甲" && EchoStats.projectPath("/Users/other/Desktop/回响测试用的大目录/项目甲/子目录") == "回响测试用的大目录/项目甲", "另一台电脑上的路径应和本机的一样取项目")
+        check(EchoCLI.iso("2026-11-20T02:00:00Z") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("2026-11-19T18:00:00-08:00") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("乱写") == "乱写", "JSON 里的时间应统一成北京时间")
+        let help = EchoCLI.help
+        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app claude|codex] [--detail]") && help.contains("ech find <关键词>"), "用法说明应从 commands 生成，每条命令都有：\(help)")
+        check(EchoCLI.flagNames == ["help", "json", "tools", "dry-run", "detail"], "不带值的参数应从 commands 取：\(EchoCLI.flagNames.sorted())")
+        let parsed = EchoCLI.Args(["list", "--detail", "--since", "7d", "--json"])
+        check(parsed.flags == ["detail", "json"] && parsed.opt == ["since": "7d"], "参数解析：不带值的不该吃掉后面的词")
+        check(EchoCLI.utcBound("2026-11-16", nextDay: false) == "2026-11-15T16:00:00" && EchoCLI.utcBound("2026-11-16", nextDay: true) == "2026-11-16T16:00:00", "北京时间的一天换成 UTC 的起止不对")
+        check(EchoIndex.snippet("前面一些字 关键词 后面一些字", around: "关键词", before: 3, after: 3) == "…些字 关键词 后面…" && EchoIndex.snippet("没有这个词的一句话", around: "", before: 2, after: 2) == "没有这个", "摘句不对")
         check(EchoCLI.short("019d52b6-7616-72e1-9780-037355606bcd") == "019d52b6-7616" && EchoCLI.short("ce57ce36-7e31-45fd-b076-5262412dae73") == "ce57ce36", "引用的短写法不对")
         check(EchoCLI.splitRef("ce57ce36#L10-20") == ("ce57ce36", "L10-20") && EchoCLI.splitRef("ce57ce36").1 == nil, "引用拆不开")
         // 猜新位置：去掉序号后比共同的字，取最像的
@@ -861,7 +906,109 @@ enum EchoTests {
         check(lit(EchoSearchModel.marked("by 主色定 B（#00898A）", "主色定 B")) == ["主色定 B"], "整句出现时应只标整句")
         check(lit(EchoSearchModel.marked("Bash 里主色定了", "主色定 B")) == ["主色定"], "单个字不该单独标")
         check(EchoSearchModel.matches("回响 日期筛选", "筛选 回响") && !EchoSearchModel.matches("回响 日期筛选", "回响 搜索"), "会话名应几个词都有才算")
-        print("  ech 分段、引用、猜新位置、搜索 24 项")
+        print("  ech 分段、版本、会话里的提交、用法说明、引用、猜新位置、搜索 42 项")
+    }
+
+    /// ech list：另一台电脑上提交的（本机没有这个仓库）按会话里的记录补上，带项目名和版本；本机仓库里有的、后来改写掉的不重复算；
+    /// --detail 带上各段；JSON 里的时间是北京时间。时间都从昨天算起（总览只看最近半年的提交）
+    static func listTest() throws {
+        let fm = FileManager.default
+        let r = fm.temporaryDirectory.appendingPathComponent("回响列会话-\(UUID().uuidString)").standardizedFileURL
+        defer { try? fm.removeItem(at: r) }
+        let base = (Date().timeIntervalSince1970 - 86400 * 1.5).rounded(.down)
+        let f = ISO8601DateFormatter()
+        func ts(_ sec: Double) -> String { f.string(from: Date(timeIntervalSince1970: base + sec)) }
+        func user(_ id: String, _ cwd: String, _ sec: Double, _ text: String) -> String {
+            #"{"type":"user","timestamp":"\#(ts(sec))","uuid":"u\#(id)\#(Int(sec))","sessionId":"\#(id)","cwd":"\#(cwd)","message":{"role":"user","content":"\#(text)"},"origin":{"kind":"human"}}"#
+        }
+        func commit(_ id: String, _ sec: Double, _ cmd: String, _ out: String) -> [String] {
+            let n = "\(id)\(Int(sec))"
+            return [#"{"type":"assistant","timestamp":"\#(ts(sec))","uuid":"a\#(n)","requestId":"q\#(n)","message":{"id":"m\#(n)","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":20},"content":[{"type":"tool_use","id":"t\#(n)","name":"Bash","input":{"command":"\#(cmd)"}}]}}"#,
+                    #"{"type":"user","timestamp":"\#(ts(sec + 1))","uuid":"r\#(n)","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t\#(n)","content":"\#(out)"}]}}"#]
+        }
+        func reply(_ id: String, _ sec: Double, _ text: String) -> String {
+            #"{"type":"assistant","timestamp":"\#(ts(sec))","uuid":"x\#(id)\#(Int(sec))","requestId":"p\#(id)\#(Int(sec))","message":{"id":"n\#(id)\#(Int(sec))","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":20},"content":[{"type":"text","text":"\#(text)"}]}}"#
+        }
+        func put(_ computer: String, _ id: String, _ rows: [String]) throws {
+            let dir = r.appendingPathComponent("\(computer)/claude/projects/-p-\(id)")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try (rows.joined(separator: "\n") + "\n").write(to: dir.appendingPathComponent("\(id).jsonl"), atomically: true, encoding: .utf8)
+        }
+        // 另一台电脑上的会话：本机没有这个仓库
+        let far = "/Users/other/回响测试用的大目录/子目录/演示项目"
+        try put("另一台", "s9", [user("s9", far, 0, "把演示项目改版做完并提交")]
+            + commit("s9", 60, "cd \(far)/.worktrees/改版 && git commit -m \\\"演示 v0.2.0：改版\\\"", "[改版 abc1234] 演示 v0.2.0：改版\\n 1 file changed, 2 insertions(+)")
+            + [reply("s9", 120, "改版提交好了。")])
+        // 本机的会话：仓库在本机。「本机 v1.0.0：发版」仓库里有（会话里的输出没留下提交号）；「零碎改动」后来合掉了，仓库里没有；「还没拉到的」比仓库里最后一次提交晚
+        let repo = r.appendingPathComponent("本机的仓库").path
+        try fm.createDirectory(atPath: repo, withIntermediateDirectories: true)
+        func git(_ args: [String], at sec: Double? = nil) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", repo, "-c", "user.name=测试", "-c", "user.email=test@example.com"] + args
+            var env = ProcessInfo.processInfo.environment
+            if let sec { env["GIT_AUTHOR_DATE"] = ts(sec); env["GIT_COMMITTER_DATE"] = ts(sec) }
+            p.environment = env
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try p.run(); p.waitUntilExit()
+        }
+        try git(["init", "-q"])
+        try "1".write(toFile: repo + "/a.txt", atomically: true, encoding: .utf8)
+        try git(["add", "-A"])
+        try git(["commit", "-qm", "本机 v1.0.0：发版"], at: 4000)
+        try put("本机", "s8", [user("s8", repo, 0, "把零碎的提交合成一条再发版")]
+            + commit("s8", 200, "git commit -m \\\"零碎改动\\\"", "[main deadbee] 零碎改动\\n 1 file changed")
+            + commit("s8", 3990, "git commit -qm \\\"本机 v1.0.0：发版\\\"", "")
+            + commit("s8", 9000, "git commit -m \\\"还没拉到的\\\"", "[main 1234567] 还没拉到的\\n 1 file changed"))
+        // 复制出来的会话带着原会话的记录：同一次提交不再算一遍
+        try put("另一台", "sa", [user("sa", far, 0, "把演示项目改版做完并提交")]
+            + commit("sa", 60, "cd \(far)/.worktrees/改版 && git commit -m \\\"演示 v0.2.0：改版\\\"", "[改版 abc1234] 演示 v0.2.0：改版\\n 1 file changed, 2 insertions(+)")
+            + [user("sa", far, 7200, "接着在复制出来的会话里聊"), reply("sa", 7260, "好的。")])
+        let d = UserDefaults.standard, savedRoot = d.string(forKey: "backupRoot"), savedName = d.string(forKey: "computerName")
+        defer {
+            if let savedRoot { d.set(savedRoot, forKey: "backupRoot") } else { d.removeObject(forKey: "backupRoot") }
+            if let savedName { d.set(savedName, forKey: "computerName") } else { d.removeObject(forKey: "computerName") }
+        }
+        EchoPrefs.backupRoot = r
+        EchoPrefs.computerName = "本机"
+        let sessions = EchoLibrary.scan(backupRoot: r)
+        try EchoIndex.update(backupRoot: r, sessions: sessions)
+        _ = EchoStats.build(sessions)
+        let range = ["list", "--since", "4d"]
+        let plain = try EchoCLI.list(EchoCLI.Args(range))
+        func row(_ id: String, in text: String) -> String { text.split(separator: "\n").first { $0.hasSuffix(" · " + id) }.map(String.init) ?? "" }
+        check(row("s9", in: plain).contains(" 子目录/演示项目 · "), "ech list：另一台电脑上的会话项目应按本机的规则取：\(plain)")
+        check(row("s9", in: plain).contains("提交 1（演示项目） · 版本 演示 0.2.0"), "ech list：本机没有的仓库里的提交应按会话里的记录补上，带项目和版本：\(plain)")
+        let here = EchoStats.project(repo)
+        check(row("s8", in: plain).contains("提交 2（\(here)） · 版本 本机 1.0.0"), "ech list：仓库里有的不重复算，后来合掉的不算，比仓库里最后一次提交晚的照算：\(plain)")
+        check(!row("sa", in: plain).contains("· 提交 "), "ech list：复制出来的会话带着的提交不该再算一遍：\(plain)")
+        check(plain.contains("提交 3 次（其中 2 次本机仓库里没有"), "ech list：合计应写明几次是按会话里的记录算的：\(plain)")
+        check(!plain.contains("s9#1"), "ech list：不加 --detail 不列各段")
+        let detail = try EchoCLI.list(EchoCLI.Args(range + ["--detail"]))
+        check(detail.contains("s9#1") && detail.contains("版本 演示 0.2.0") && detail.contains("把演示项目改版做完并提交") && detail.contains("s9#2") && detail.contains("改版提交好了。"), "ech list --detail：应带上各段的引用、版本和做了什么：\(detail)")
+        let j = try JSONSerialization.jsonObject(with: Data(try EchoCLI.list(EchoCLI.Args(range + ["--detail", "--json"])).utf8)) as? [String: Any]
+        let one = (j?["sessions"] as? [[String: Any]])?.first { $0["session"] as? String == "s9" }, c = (one?["commits"] as? [[String: Any]])?.first
+        check(c?["repo"] as? String == "演示项目" && c?["hash"] as? String == "abc1234" && c?["time"] as? String == EchoCLI.iso(ts(60)) && (c?["time"] as? String ?? "").hasSuffix("+08:00"), "ech list --json：提交应带项目，时间是北京时间：\(String(describing: c))")
+        let seg1 = (one?["segs"] as? [[String: Any]])?.first
+        check(one?["versions"] as? [String] == ["演示 0.2.0"] && one?["repos"] == nil && (one?["segs"] as? [[String: Any]])?.count == 2, "ech list --json --detail：应有版本和各段，项目只写在每次提交上：\(String(describing: one))")
+        check(seg1?["ref"] as? String == "s9#1" && seg1?["versions"] as? [String] == ["演示 0.2.0"] && (seg1?["t0"] as? String ?? "").hasSuffix("+08:00"), "ech list --json --detail：每段带引用、版本（和会话那行同一套写法）、北京时间：\(String(describing: seg1))")
+        // 总览数据和 ech 用同一份：补上的提交在总览数据里，带 x
+        let ov = (try? JSONSerialization.jsonObject(with: EchoStats.loadLast() ?? Data())) as? [String: Any]
+        let extra = (ov?["commits"] as? [[String: Any]] ?? []).filter { $0["x"] != nil }
+        check(Set(extra.map { $0["s"] as? String ?? "" }) == ["演示 v0.2.0：改版", "还没拉到的"], "总览数据：本机仓库里没有的提交应补进去，ech 和总览用同一份：\(extra.map { $0["s"] as? String ?? "" })")
+        check(plain.contains("总览数据更新于 ") && detail.contains("索引更新于 "), "ech list：第一行应写数据是什么时候的")
+        // --project：会话文件夹的路径和项目的写法都能比上，find 和 list 同一个比法
+        func listed(_ word: String) throws -> Bool { !row("s9", in: try EchoCLI.list(EchoCLI.Args(range + ["--project", word]))).isEmpty }
+        let byPath = try listed("回响测试用的大目录"), byProject = try listed("子目录/演示项目"), byNone = try listed("没有这个词")
+        check(byPath && byProject && !byNone, "ech list --project：路径里的词、项目的写法都应比上：\(byPath) \(byProject) \(byNone)")
+        func found(_ more: [String]) throws -> String { try EchoCLI.find(EchoCLI.Args(["find", "改版提交好了"] + more)) }
+        let f1 = try found(["--project", "回响测试用的大目录"]), f2 = try found(["--project", "没有这个词"])
+        check(f1.contains("s9#2") && f2.contains("没有找到"), "ech find --project：和 list 同一个比法：\(f1)")
+        let f3 = try found(["--until", "30d"]), f4 = try found(["--since", "4d", "--until", "1d"])
+        check(f3.contains("没有找到") && f4.contains("s9#2"), "ech find --until：只找这天以前的：\(f4)")
+        let segsText = try EchoCLI.segs(EchoCLI.Args(["segs", "s9"]))
+        check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segs 和 ech list --detail 的分段应是同一种写法：\(segsText)")
+        print("  ech 按时间列会话、找、分段 16 项")
     }
 
     /// 备份位置选进了某台电脑的备份文件夹（0.14.1 及以前能选）：选的时候改用上一级；已经设错的，启动时改回来，多套那层的备份挪回来
