@@ -87,9 +87,10 @@ final class EchoStmt {
 enum EchoIndex {
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("索引.sqlite") }
     /// 表结构改了就加一，旧索引整个重建
-    static let schemaVersion = "7"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
+    static let schemaVersion = "8"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
                                      // 6：files 记行数和开头、末尾的校验（lines、sig），备份文件只在末尾变长时只换新增的行；
-                                     // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘
+                                     // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘；
+                                     // 8：会话列表、总览、存储页按文件读出的结果也存进来（cache 表），不再各写一个 JSON 文件
     /// 一行进索引的字最多多长：贴进来的长文按前面这些字搜
     static let maxText = 8000
 
@@ -357,7 +358,7 @@ enum EchoIndex {
         try db.rows("SELECT v FROM meta WHERE k='schema'") { ver = $0.text(0) }
         if ver != schemaVersion {
             try db.exec("""
-            DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS segs; DROP TABLE IF EXISTS lines; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS commits;
+            DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS segs; DROP TABLE IF EXISTS cache; DROP TABLE IF EXISTS lines; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS commits;
             DROP TRIGGER IF EXISTS lines_ai; DROP TRIGGER IF EXISTS lines_ad;
             CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime REAL, sid TEXT, app TEXT, computer TEXT,
                                title TEXT, cwd TEXT, start TEXT, end TEXT, lines INTEGER, sig TEXT);
@@ -368,6 +369,7 @@ enum EchoIndex {
             CREATE TABLE lines(id INTEGER PRIMARY KEY, fid INTEGER, line INTEGER, role TEXT, ts TEXT, text TEXT);
             CREATE INDEX lines_fid ON lines(fid, line);
             CREATE INDEX lines_role ON lines(role, ts);
+            CREATE TABLE cache(kind TEXT, path TEXT, data TEXT, PRIMARY KEY(kind, path));
             CREATE VIRTUAL TABLE fts USING fts5(text, content='lines', content_rowid='id', tokenize='trigram');
             CREATE TRIGGER lines_ai AFTER INSERT ON lines WHEN new.role <> '工具' BEGIN INSERT INTO fts(rowid, text) VALUES (new.id, new.text); END;
             CREATE TRIGGER lines_ad AFTER DELETE ON lines WHEN old.role <> '工具' BEGIN INSERT INTO fts(fts, rowid, text) VALUES('delete', old.id, old.text); END;
@@ -375,6 +377,8 @@ enum EchoIndex {
             """)
             // 删行、换行空出来的页不留在文件里（旧索引有三成是空页）：结构换了的这次整理一遍，之后每次更新完还回去
             try db.exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
+            // 以前各写一个 JSON 文件的缓存，现在在 cache 表里
+            for name in ["会话列表缓存2.json", "总览缓存7.json", "存储缓存.json"] { try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent(name)) }
         }
         return db
     }
@@ -495,6 +499,37 @@ enum EchoIndex {
         var v: Double?
         try? db.rows("SELECT v FROM meta WHERE k='updated'") { v = Double($0.text(0)) }
         return v.map { Date(timeIntervalSince1970: $0) }
+    }
+}
+
+// MARK: 按文件的缓存
+
+/// 会话列表、总览、存储页各自从备份文件读出的结果（kind 分开），按文件路径存在索引库的 cache 表里；值里自己带着文件的大小和修改时间，
+/// 用的地方比对，没变就不再读。索引结构换了整个重建时一起清空
+enum EchoCache {
+    static func load<T: Decodable>(_ kind: String, as: T.Type) -> [String: T] {
+        guard let db = try? EchoIndex.open() else { return [:] }
+        try? db.exec("PRAGMA busy_timeout=60000")
+        let dec = JSONDecoder()
+        var out: [String: T] = [:]
+        try? db.rows("SELECT path, data FROM cache WHERE kind=?", [kind]) { r in
+            if let v = try? dec.decode(T.self, from: Data(r.text(1).utf8)) { out[r.text(0)] = v }
+        }
+        return out
+    }
+
+    /// 这一类整个换成 all（不在里面的去掉）
+    static func save<T: Encodable>(_ kind: String, _ all: [String: T]) {
+        guard let db = try? EchoIndex.open() else { return }
+        try? db.exec("PRAGMA busy_timeout=60000")
+        let enc = JSONEncoder()
+        do {
+            try db.exec("BEGIN IMMEDIATE")
+            try db.prepare("DELETE FROM cache WHERE kind=?").run([kind])
+            let ins = try db.prepare("INSERT INTO cache(kind, path, data) VALUES(?,?,?)")
+            for (path, v) in all { if let d = try? enc.encode(v) { try ins.run([kind, path, String(decoding: d, as: UTF8.self)]) } }
+            try db.exec("COMMIT")
+        } catch { try? db.exec("ROLLBACK") }
     }
 }
 
