@@ -14,7 +14,7 @@ enum EchoHandoff {
 
     /// 这个会话所在电脑的交接副本，没有时 nil
     static func copy(for s: EchoSession, root: URL = EchoPrefs.backupRoot) -> URL? {
-        guard s.app == .claude else { return nil }
+        guard s.app.writesSessionFile else { return nil }
         let u = dir(EchoLayout.dir(root.appendingPathComponent(s.computer), .claude)).appendingPathComponent(s.sessionId + ".jsonl")
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
@@ -22,7 +22,7 @@ enum EchoHandoff {
     /// 另一台电脑上的会话要先在那台交出才能同步到本机，不然两台都能接着聊、聊出分叉。
     /// 那台交出了（有交接副本），或那台 30 天没备份过（当作已经停用）时放行；本机自己的（原会话被清理了）不拦
     static func mustHandOff(_ s: EchoSession, root: URL = EchoPrefs.backupRoot, me: String = EchoPrefs.computerName, now: Date = Date()) -> Bool {
-        guard s.app == .claude, s.computer != me, copy(for: s, root: root) == nil else { return false }
+        guard s.app.writesSessionFile, s.computer != me, copy(for: s, root: root) == nil else { return false }
         let rec = EchoLayout.dir(root.appendingPathComponent(s.computer), .claude).appendingPathComponent("备份记录.json")
         guard let last = EchoBackupRecord.load(rec).lastSuccess else { return false }
         return now.timeIntervalSince(last) < Double(keepDays) * 86400
@@ -213,7 +213,7 @@ enum EchoHandoff {
             var done = age > Double(keepDays) * 86400
             // 交接副本自己读不了（被 iCloud 收回成占位、读出错）、或一条对话都没读到时不判断：空集合会被当成「对方全有了」
             if !done, !EchoCloud.isPlaceholder(f.path), let ids = try? EchoRestore.messageIDs(f), !ids.isEmpty {
-                var holders = others.flatMap { c in EchoLayout.sessionRoots(c).filter { $0.source == .claude }.compactMap { find(sid, in: $0.root) } }
+                var holders = others.flatMap { c in EchoLayout.sessionRoots(c).filter { $0.source.writesSessionFile }.compactMap { find(sid, in: $0.root) } }
                 if let mine = EchoRestore.existing(sid, source: source) { holders.append(mine) }
                 done = holders.contains { h in
                     guard !EchoCloud.isPlaceholder(h.path), let theirs = try? EchoRestore.messageIDs(h) else { return false }

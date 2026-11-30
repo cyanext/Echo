@@ -59,7 +59,7 @@ enum EchoRestore {
     /// 正在 Claude 里开着、2 分钟内还在写的不换
     static func replace(_ s: EchoSession, from: URL? = nil, local: URL, open: (String) -> Bool = { EchoMove.isOpen($0) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }, now: Date = Date()) throws {
-        guard s.app == .claude else { throw Fail(errorDescription: "目前只能同步 Claude Code 的会话") }
+        guard s.app.writesSessionFile else { throw Fail(errorDescription: "目前只能同步 Claude Code 的会话") }
         if open(s.sessionId) { throw Fail(errorDescription: "此会话正在 Claude 中打开，请先关闭再同步") }
         if EchoRename.isActive(local) { throw Fail(errorDescription: "此会话 2 分钟内还有写入，请稍后再同步") }
         let fm = FileManager.default
@@ -115,7 +115,7 @@ enum EchoRestore {
     /// 记一条移动记录（claudeDir 是这台电脑 Claude 的备份），回响显示本机的文件夹。返回写好的会话文件
     @discardableResult
     static func restore(_ s: EchoSession, from: URL? = nil, to dir: String, source: URL = EchoBackup.source, claudeDir: URL = EchoPrefs.claudeDir, now: Date = Date()) throws -> URL {
-        guard s.app == .claude else { throw Fail(errorDescription: "目前只能同步 Claude Code 的会话") }
+        guard s.app.writesSessionFile else { throw Fail(errorDescription: "目前只能同步 Claude Code 的会话") }
         if let u = existing(s.sessionId, source: source) {
             throw Fail(errorDescription: "本机已有此会话（\(u.deletingLastPathComponent().lastPathComponent)），不再新写一份")
         }

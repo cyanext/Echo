@@ -602,7 +602,7 @@ struct EchoBrowserView: View {
         let local = s.computer == EchoPrefs.computerName
         let targets = group.count > 1 ? group : [s]
         // Claude 的会话在另一台电脑上、或本机原会话已被清理：「同步到本机」（EchoRestore），本机有同一个会话时比较新旧再决定
-        let restorable = group.count < 2 && s.app == .claude && (!local || EchoRename.originalURL(for: s) == nil)
+        let restorable = group.count < 2 && s.app.writesSessionFile && (!local || EchoRename.originalURL(for: s) == nil)
         if group.count < 2 {
             // 到会话所在的文件夹接着聊：Claude 用 claude --resume，Codex 用 codex resume
             if restorable {
@@ -615,14 +615,14 @@ struct EchoBrowserView: View {
                     .disabled(!local || s.meta.cwd.isEmpty)
             }
             // 换电脑接着聊：本机还在的 Claude 会话
-            if local, s.app == .claude, !restorable {
+            if local, s.app.writesSessionFile, !restorable {
                 Button("交给另一台电脑…") { startHandoff(s) }
             }
         }
         // Codex 的会话在 Codex 里改名；能移动（只改 Codex 记录里的文件夹，EchoCodexMove）
-        if s.app != .codex || group.count > 1 {
+        if s.app.writesSessionFile || group.count > 1 {
             Button(local ? "改名…" : "改名…（在 \(s.computer) 上）") { startRename(.session(s)) }
-                .disabled(!local || targets.contains { $0.app != .claude })
+                .disabled(!local || targets.contains { !$0.app.writesSessionFile })
         }
         let movable = targets.allSatisfy { $0.computer == EchoPrefs.computerName }
         Menu(!movable ? "移动到（在 \(s.computer) 上）" : group.count > 1 ? "将 \(group.count) 个会话移动到" : "移动到") {
@@ -773,7 +773,7 @@ struct EchoBrowserView: View {
                 if multiApp {
                     EchoPickButton(on: false, help: EchoSource(rawValue: appFilter)?.title ?? "全部应用") {
                         if let a = EchoSource(rawValue: appFilter), let i = EchoSettingsStyle.appIcon(a) {
-                            EchoAppLogo(app: a, image: i, size: 16)
+                            EchoAppLogo(image: i, size: 16)
                         } else {
                             Image(systemName: "square.grid.2x2").font(.system(size: 12.5))
                         }
@@ -1165,7 +1165,7 @@ struct EchoBrowserView: View {
                          selected: computer) { computer = $0; pickMenu = nil }
         } else if pickMenu == "app" {
             EchoPickMenu(width: 176, items: [("", AnyView(Image(systemName: "square.grid.2x2")), "全部")]
-                         + apps.map { a in (a.rawValue, AnyView(Group { if let i = EchoSettingsStyle.appIcon(a) { EchoAppLogo(app: a, image: i, size: 16) } }), a.title) },
+                         + apps.map { a in (a.rawValue, AnyView(Group { if let i = EchoSettingsStyle.appIcon(a) { EchoAppLogo(image: i, size: 16) } }), a.title) },
                          selected: appFilter) { appFilter = $0; pickMenu = nil }
         } else if pickMenu == "date" {
             EchoDateMenu(selected: dateFilter, months: months) { dateFilter = $0; pickMenu = nil }

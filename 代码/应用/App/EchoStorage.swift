@@ -85,7 +85,11 @@ enum EchoStorage {
             try? EchoLines.each(f.url) { line in
                 let b = EchoLines.trim(line)
                 // 留着图片（base64）的行算「图片和文件」：不备份图片时这类内容已换成占位，不会有
-                let (k0, m) = f.src == .codex ? codexKind(b) : kind(b)
+                let (k0, m): (Kind, isMessage: Bool)
+                switch f.src {
+                case .claude: (k0, m) = kind(b)
+                case .codex: (k0, m) = codexKind(b)
+                }
                 let k = (EchoLines.has(b, nBase64) || EchoLines.has(b, nBase64Key)) && !m ? Kind.media : k0
                 r.bytes[k.rawValue, default: 0] += Int64(line.count)
                 if m { r.messages += 1 }
