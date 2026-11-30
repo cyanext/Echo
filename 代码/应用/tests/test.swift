@@ -730,6 +730,39 @@ enum EchoTests {
         let want: Set<String> = ["m:总览：合计行不铺底，「合计」两个字用主色", "m:v0.7.1 整体提速", "m:修复 \\\"引号\\\" 的说明", "m:改了点东西", "9affe6e"]
         check(g == want, "提交挂会话：应取出 \(want.sorted())，实际 \(g.sorted())")
         check(EchoStats.commitKey("  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十多出来\n正文") == "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "提交说明取第一行前 30 字")
+        // 给网页的提交（要点栏用）：和 ech 同一套规则，说明取第一行；没提交成的、只是提到 git commit 的、合并提交不给
+        func web(_ cmd: String, _ result: String = "", error: Bool = false) -> (String?, String?) {
+            let t = EchoTranscript(meta: .init(cwd: "/x"), turns: [EchoTurn(role: .assistant, ts: "2026-11-20T01:00:00Z", blocks: [EchoBlock(kind: .tool, name: "Bash", input: ["command": cmd], result: result, isError: error, line: 1)], line: 1)])
+            let b = (((t.webJSON()["turns"] as! [[String: Any]])[0]["blocks"]) as! [[String: Any]])[0]
+            return (b["commit"] as? String, b["ver"] as? String)
+        }
+        let cases: [(String, String, Bool, String?, String?, String)] = [
+            ("git -c core.quotepath=off commit -q -m \"立项：方案\n\n正文\" && git log", "", false, "立项：方案", nil, "-m 双引号取第一行"),
+            ("git commit -qam '单引号说明'", "", false, "单引号说明", nil, "-am 单引号"),
+            ("cd x && git add -A && git commit -q -m \"$(cat <<'EOF'\n0.4.0：heredoc\n\n正文\nEOF\n)\"", "", false, "0.4.0：heredoc", "0.4.0", "-m 里套 heredoc"),
+            ("git commit -m \"x\"", "nothing to commit, working tree clean", false, nil, nil, "没东西可提交不算"),
+            ("git commit -m \"x\"", "error", true, nil, nil, "出错的不算"),
+            ("grep -c 'git commit' a.log", "", false, nil, nil, "参数里提到的 git commit 不算"),
+            ("python3 - <<'EOF'\ns = '''\ngit commit -m \"假的\"\n'''\nEOF", "", false, nil, nil, "heredoc 脚本里写到的 git commit 不算"),
+            ("git commit -F - <<EOF\n0.5.0：标准输入\nEOF", "", false, "0.5.0：标准输入", "0.5.0", "-F - heredoc"),
+            ("git log --grep commit", "", false, nil, nil, "git log 不算"),
+            ("for n in a b; do git commit -m \"$n：放进仓库\"; done", "", false, nil, nil, "说明是变量的不算"),
+            ("git commit -m \"Merge origin/main into lib-v0.8.0\"", "", false, nil, nil, "合并提交不给"),
+            ("git commit -m \"后台接口 v0.14.2：认人\"", "", false, "后台接口 v0.14.2：认人", "后台接口 0.14.2", "模块加版本号"),
+            ("git commit -m \"统一文件查看页拆到文件管理 v0.4.0\"", "", false, "统一文件查看页拆到文件管理 v0.4.0", nil, "说明中间的版本号不算（和 ech 分段一样）"),
+        ]
+        for (cmd, result, error, msg, ver, what) in cases {
+            let (m, v) = web(cmd, result, error: error)
+            check(m == msg && v == ver, "给网页的提交 \(what)：\(String(describing: m)) \(String(describing: v))")
+        }
+        for (label, want) in [("0.1.0：备份和浏览会话", "0.1.0"), ("需求：v0.2.2 右键给同事授权", "0.2.2"), ("v0.3.1 回收站改为最近删除", "0.3.1"), ("NAS 网站 v0.3.1：回收站", "NAS 网站 0.3.1"),
+                              ("site-v0.3.0 合并", "site 0.3.0"), ("方案：论文知识库 v0.1 架构方案", "论文知识库 0.1"), ("v0.2：初版跑通", "0.2"),
+                              ("0.3.0：版本号兼容 v0.1，版本之后的无版本提交并进这个版本", "0.3.0")] {
+            check(EchoIndex.versionKey(label) == want, "版本号「\(label)」应为 \(want)：\(String(describing: EchoIndex.versionKey(label)))")
+        }
+        for label in ["改注释", "模型从 3.5 升到 4.0", "方案：架构图箭头改为数据流向，v0.1 架构设计、v0.2 初版跑通"] {
+            check(EchoIndex.versionKey(label) == nil, "「\(label)」不该认出版本号")
+        }
     }
 
     static func cleanTest() throws {
@@ -1669,7 +1702,7 @@ enum EchoTests {
         js = String(js.dropFirst("window.SESSION = ".count))
         js = String(js.dropLast(2))
         let expect = try JSONSerialization.jsonObject(with: Data(js.utf8)) as! NSDictionary
-        let got = try EchoExport.export(src, computer: "测试机") as NSDictionary
+        let got = try EchoExport.conversation(src, computer: "测试机").json() as NSDictionary
         if got != expect {
             let gt = (got["turns"] as! [NSDictionary]), et = (expect["turns"] as! [NSDictionary])
             check(false, "\(name) 整理结果和原型不一致：meta 一致 \(got["meta"] as! NSDictionary == expect["meta"] as! NSDictionary)，消息 \(gt.count) / \(et.count)")

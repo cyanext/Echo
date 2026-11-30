@@ -152,7 +152,14 @@ enum EchoStats {
     }
 
     /// git commit -m "说明"、-qm '说明'、-m "$(cat <<'EOF' 说明 …"：取说明
-    private static let commitMsg = try! NSRegularExpression(pattern: #"git\b[^\n]*?\scommit\b[^\n]*?\s-[a-zA-Z]*m\s*(?:"\$\(cat <<'?(\w+)'?\n([^\n]*)|"((?:[^"\\]|\\.)*)"|'([^']*)')"#)
+    /// heredoc（<<EOF … EOF）：命令里先把它的内容换成等长的空格再找 git commit，脚本里写到的 git commit 不算；说明写在 heredoc 里的从这里取
+    private static let heredoc = try! NSRegularExpression(pattern: #"<<-?\s*['"]?(\w+)['"]?[^\n]*\n([\s\S]*?)\n\s*\1(?=\s|\)|"|$)"#)
+    /// 真的 git commit 命令：在开头，或跟在 && || ; | 换行后面，Codex 写在脚本字符串里的还可以跟在引号、括号、字面的 \n 后面
+    /// （git 和 commit 之间可以有 -c 设置、-C 文件夹）
+    private static let commitCmd = try! NSRegularExpression(pattern: #"(?:^|&&|\|\||;|\||\n|\\n|["'`(])\s*git\b(?:\s+-[cC]\s+(?:"[^"\n]*"|'[^'\n]*'|\S+))*\s+commit\b"#)
+    /// 这条命令到哪结束：下一个 && || ; 换行
+    private static let cmdEnd = try! NSRegularExpression(pattern: #"&&|\|\||;|\n"#)
+    private static let msgArg = try! NSRegularExpression(pattern: #"\s-[a-zA-Z]*m\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')"#)
 
     /// 提交说明的第一行、去掉首尾空白后的前 30 个字：会话里的 git commit 命令和 git log 的说明都按这个对
     static func commitKey(_ msg: String) -> String {
@@ -162,15 +169,30 @@ enum EchoStats {
     /// 一条命令里 git commit 的说明原文（-m "…"、-m '…'、heredoc 的第一行）
     static func commitTexts(in cmd: String) -> [String] { commitMatches(in: cmd).map(\.text) }
 
-    /// 同上，带上每次提交在命令里的位置（说明结束的地方：前面可能连着别的 git 命令，开头不准），按提交时所在的文件夹分时用
+    /// 同上，带上每次提交在命令里的位置（说明结束的地方：前面可能连着别的 git 命令，开头不准），按提交时所在的文件夹分时用。
+    /// 说明取 -m "…"、-m '…'；-m 里套 heredoc（"$(cat <<'EOF' …）、-F - 跟 heredoc 的取 heredoc 的内容
     static func commitMatches(in cmd: String) -> [(at: Int, text: String)] {
         guard cmd.contains("commit") else { return [] }
-        let ns = cmd as NSString
-        return commitMsg.matches(in: cmd, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-            guard let r = (2...4).map({ m.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { return nil }
-            var msg = ns.substring(with: r)
-            if m.range(at: 3).location != NSNotFound { msg = msg.replacingOccurrences(of: "\\\"", with: "\"") }
-            return (m.range.upperBound, msg)
+        let ns = cmd as NSString, all = NSRange(location: 0, length: ns.length)
+        let docs = heredoc.matches(in: cmd, range: all).map { (body: $0.range(at: 2), text: ns.substring(with: $0.range(at: 2))) }
+        let bare = NSMutableString(string: cmd)
+        for d in docs.reversed() { bare.replaceCharacters(in: d.body, with: String(repeating: " ", count: d.body.length)) }
+        let b = bare as String, bns = bare as NSString
+        return commitCmd.matches(in: b, range: NSRange(location: 0, length: bns.length)).compactMap { c -> (at: Int, text: String)? in
+            let from = c.range.upperBound
+            let end = cmdEnd.firstMatch(in: b, range: NSRange(location: from, length: bns.length - from))?.range.location ?? bns.length
+            let seg = NSRange(location: from, length: end - from)
+            let doc = docs.first { $0.body.location >= from }   // 这条命令后面最近的 heredoc
+            // -m 要在这条命令里开头，说明本身可以跨行
+            if let m = msgArg.firstMatch(in: b, range: NSRange(location: from, length: bns.length - from)), m.range.location < end {
+                let r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
+                let raw = ns.substring(with: r)
+                if raw.hasPrefix("$(cat"), let doc { return (doc.body.upperBound, doc.text) }
+                if raw.hasPrefix("$") { return nil }   // 说明是变量、$(printf …) 算出来的，原文里看不出写了什么
+                return (m.range.upperBound, m.range(at: 1).location != NSNotFound ? raw.replacingOccurrences(of: "\\\"", with: "\"") : raw)
+            }
+            if bns.substring(with: seg).contains("<<"), let doc { return (doc.body.upperBound, doc.text) }   // -F - <<EOF
+            return nil
         }
     }
 
