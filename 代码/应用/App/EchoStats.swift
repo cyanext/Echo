@@ -79,8 +79,12 @@ struct GitLogCache: Codable { var key: String; var log: String; var root: String
 
 private struct EchoStatsCache: Codable {
     /// r：会话里每次请求的 ID（Claude 的 requestId、Codex 的 response_id），总览按它去掉几个会话里重复的请求；
-    /// dk、dd：去掉重复以后的按天统计和当时去掉的是哪些（dk 是它们的校验），文件和要去掉的都没变就不再重读
-    struct Entry: Codable { var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]? }
+    /// dk、dd：去掉重复以后的按天统计和当时去掉的是哪些（dk 是它们的校验），文件和要去掉的都没变就不再重读；
+    /// off、sig、sub：Claude 会话读到了第几个字节、那一段的校验、子代理记录的状态。备份只在末尾接了新行、子代理没变时，只读新接的行（EchoAppend 那样）
+    struct Entry: Codable {
+        var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]?
+        var off: Int64?; var sig: String?; var sub: EchoFileStamp?
+    }
     var entries: [String: Entry] = [:]
 }
 
@@ -137,14 +141,23 @@ enum EchoStats {
 
     /// 总览缓存认的文件状态：会话文件加上子代理记录（子代理写完时主会话不一定变）
     static func stamp(_ url: URL) -> EchoFileStamp? {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        func one(_ u: URL) -> EchoFileStamp? {
-            guard let v = try? u.resourceValues(forKeys: keys) else { return nil }
-            return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        }
-        guard var s = one(url) else { return nil }
+        guard var s = fileStamp(url) else { return nil }
+        let x = subStamp(url)
+        s.size += x.size
+        s.mtime = max(s.mtime, x.mtime)
+        return s
+    }
+
+    static func fileStamp(_ u: URL) -> EchoFileStamp? {
+        guard let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) else { return nil }
+        return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
+    }
+
+    /// 子代理记录合起来的状态（没有时是 0）
+    static func subStamp(_ url: URL) -> EchoFileStamp {
+        var s = EchoFileStamp(size: 0, mtime: 0)
         for f in subagentFiles(url) {
-            guard let x = one(f) else { continue }
+            guard let x = fileStamp(f) else { continue }
             s.size += x.size
             s.mtime = max(s.mtime, x.mtime)
         }
@@ -201,9 +214,10 @@ enum EchoStats {
     /// skip：这几次请求、这几条消息已经算在别的会话里了（复制、分叉出来的会话带着原会话的记录），Token、我的消息、AI 干活时长、起止时间都不再算。
     /// ids 是读到的全部请求 ID，加上我的消息、插话、AI 干活时长那几行的 uuid。
     /// 只取要用的几个字段：用保留原文的解析器（RawJSON，不建字典），只有不带工具结果的用户消息才完整解析，判断是不是人打的字
-    static func readAll(_ url: URL, skip: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
+    /// from、days、seen：接着上次读到的地方往下读（只读末尾新接的行），上次的按天统计和读到的 ID 接着累加；这时子代理记录不读（没变）
+    static func readAll(_ url: URL, skip: Set<String> = [], from: UInt64 = 0, days start: [String: EchoDayStat] = [:], seen ids: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
         if try EchoExport.isCodexFile(url) { return try readCodex(url, skip: skip) }
-        var days: [String: EchoDayStat] = [:], seen = Set<String>(), uids = Set<String>(), offsets: [Int: Int] = [:]
+        var days = start, seen = ids, uids = Set<String>(), offsets: [Int: Int] = [:]
         var skipping = false   // 上一条记下的行算在别的会话里：紧跟着的工具输出也不算起止时间
         func str(_ v: RawJSON?) -> String? { v?.stringRaw.flatMap { EchoSlim.decode($0) } }
         func num(_ v: RawJSON?) -> Double {
@@ -228,7 +242,7 @@ enum EchoStats {
             s.k[model] = zip(s.k[model] ?? [0, 0, 0, 0, 0], add).map { $0 + $1 }
             days[day] = s
         }
-        try EchoLines.each(url) { line in
+        try EchoLines.each(url, from: from) { line in
             let b = EchoLines.trim(line)
             let isUser = EchoLines.has(b, needleUser)
             let isUsage = !isUser && EchoLines.has(b, needleAsst) && EchoLines.has(b, needleUsage)
@@ -273,7 +287,7 @@ enum EchoStats {
                 days[day] = s
             }
         }
-        for f in subagentFiles(url) {
+        for f in from > 0 ? [] : subagentFiles(url) {
             try EchoLines.each(f) { line in
                 let b = EchoLines.trim(line)
                 guard !EchoLines.has(b, needleUser), EchoLines.has(b, needleAsst), EchoLines.has(b, needleUsage), let j = RawJSON.parse(b),
@@ -499,14 +513,33 @@ enum EchoStats {
             }
             EchoCloud.download(waiting)
         }
+        var marks = [(off: Int64, sig: String, sub: EchoFileStamp)?](repeating: nil, count: sessions.count)
         read.withUnsafeMutableBufferPointer { buf in
-            DispatchQueue.concurrentPerform(iterations: todo.count) { n in buf[todo[n]] = try? self.readAll(sessions[todo[n]].url) }
+            marks.withUnsafeMutableBufferPointer { mb in
+                DispatchQueue.concurrentPerform(iterations: todo.count) { n in
+                    let i = todo[n], url = sessions[i].url
+                    // Claude 的会话：记下读到哪、那一段的校验；备份只在末尾接了新行（开头一段和那时一样）、子代理没变，就只读新接的行
+                    guard !((try? EchoExport.isCodexFile(url)) ?? true), let size = fileStamp(url)?.size, let sig = EchoIndex.signature(url, upTo: Int(size)) else {
+                        buf[i] = try? self.readAll(url); return
+                    }
+                    let sub = subStamp(url)
+                    if let e = cache.entries[url.path], let off = e.off, off > 0, off < size, e.sub == sub, let old = e.sig,
+                       EchoIndex.signature(url, upTo: Int(off)) == old {
+                        buf[i] = try? self.readAll(url, from: UInt64(off), days: e.days, seen: Set(e.r ?? []))
+                    } else {
+                        buf[i] = try? self.readAll(url)
+                    }
+                    if buf[i] != nil { mb[i] = (size, sig, sub) }
+                }
+            }
         }
         var entries = [EchoStatsCache.Entry?](repeating: nil, count: sessions.count)
         for (i, s) in sessions.enumerated() {
             guard let stamp = stamps[i] else { continue }
             if let e = cache.entries[s.url.path], e.stamp == stamp { entries[i] = e }
-            else if let d = read[i] { entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted()) }
+            else if let d = read[i] {
+                entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted(), off: marks[i]?.off, sig: marks[i]?.sig, sub: marks[i]?.sub)
+            }
             else if held.contains(i), let e = cache.entries[s.url.path] { entries[i] = e }   // 等 iCloud 下载的：先算上次的，记录不换，下完再读
             if let e = entries[i] { fresh.entries[s.url.path] = e }
         }
