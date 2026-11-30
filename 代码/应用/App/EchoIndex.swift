@@ -156,32 +156,65 @@ enum EchoIndex {
         return ""
     }
 
-    /// 版本号：和要点栏（Web/app.js versionKey 的第一种）同一套，只认说明开头的「模块 v1.2.3」「v1.2.3」；说明中间顺带提到的版本号不算
-    private static let headVer = try! NSRegularExpression(pattern: #"^\s*(?:(?!v?\d)[^\s:：]{1,6}[:：]\s*)?([\p{L}\p{N}_ -]{0,12}?)\s*(?:v?(\d+\.\d+\.\d+)|v(\d+\.\d+))(?![\d.])"#, options: [.caseInsensitive])
+    /// 版本号：只认说明开头的「模块 v1.2.3」「v1.2.3」，说明中间顺带提到的版本号不算。分段、要点栏（webJSON 的 ver）、ech 都用这一套
+    private static let headVer = try! NSRegularExpression(pattern: #"^\s*(?:(?!v?\d)([^\s:：]{1,6})[:：]\s*)?([\p{L}\p{N}_ -]{0,12}?)\s*(?:(v?)(\d+\.\d+\.\d+)|v(\d+\.\d+))(?![\d.])"#, options: [.caseInsensitive])
+    /// 号码前面说的是动作：名字结尾是这些词的去掉（「主页版本号改成」留「主页版本号」，「补」去完是空的）
+    private static let verbs = ["改记", "改指", "改为", "改成", "改叫", "改号", "换成", "挪到", "升为", "升到", "增加", "新增", "记录", "补记", "撤回", "更新", "发布", "上线", "补", "改",
+                                "record", "update", "release", "bump", "add"]
 
-    static func versionKey(_ label: String) -> String? {
-        if label.hasPrefix("Merge") || label.hasPrefix("合并") { return nil }
-        let ns = label as NSString, r = NSRange(location: 0, length: ns.length)
-        guard let m = headVer.firstMatch(in: label, range: r) else { return nil }
-        func g(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
-        var mod = g(1) ?? ""
-        while let last = mod.last, " _-".contains(last) { mod.removeLast() }
-        if mod.lowercased().hasSuffix("v") { mod.removeLast() }
-        return (mod.trimmed + " " + (g(2) ?? g(3) ?? "")).trimmed
+    /// 说明开头的一个版本。prefix：「公共层：…」冒号前的名字；mod：号码前面的名字，认不出是模块时空着；
+    /// bare：号码前面本来就没写名字；junk：号码前面写的是一段说明（去掉了动作，或号码和字连着），剩下的名字要归得到模块才算（EchoCLI.versionNames）；
+    /// said：号码前面原来写了几个字；end：在说明里到哪结束（UTF-16）
+    struct Ver: Equatable {
+        var prefix: String, mod: String, num: String, bare: Bool, junk: Bool, said: Int, end: Int
+        var key: String { (mod + " " + num).trimmed }
     }
 
-    /// 说明开头并列写的几个版本都取出来：「公共层 v0.13.5、文件管理 v0.17.6：图标一张表」是两个。分段仍只按第一个（versionKey），按时间列会话时用这个
-    static func versionKeys(_ label: String) -> [String] {
-        guard let first = versionKey(label) else { return [] }
-        var out = [first]
+    static func headVersion(_ label: String) -> Ver? {
         let ns = label as NSString
-        guard let m = headVer.firstMatch(in: label, range: NSRange(location: 0, length: ns.length)) else { return out }
-        var rest = ns.substring(from: m.range.upperBound)
+        guard let m = headVer.firstMatch(in: label, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        func g(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
+        let said = (g(2) ?? "").trimmed
+        var mod = said
+        while let last = mod.last, " _-".contains(last) { mod.removeLast() }
+        if mod.lowercased().hasSuffix("v") { mod.removeLast() }
+        mod = mod.trimmed
+        let bare = mod.isEmpty
+        var junk = false
+        // 没写 v 的号码和前后的字连着（「增加2.5.0全量」「记录2.5.0第一块」）：是说明里提到的号码，前面的字不当模块名
+        if g(3) == "" {
+            let at = m.range(at: 4)
+            func letter(_ i: Int) -> Bool {
+                guard i >= 0, i < ns.length, let u = UnicodeScalar(ns.character(at: i)) else { return false }
+                return CharacterSet.letters.contains(u)
+            }
+            if !bare, letter(at.location - 1) || letter(at.upperBound) { mod = ""; junk = true }
+        }
+        var cut = true
+        while cut {
+            cut = false
+            if let v = verbs.first(where: { mod.lowercased().hasSuffix($0) }) { mod = String(mod.dropLast(v.count)).trimmed; cut = true; junk = true }
+        }
+        return Ver(prefix: g(1) ?? "", mod: mod, num: g(4) ?? g(5) ?? "", bare: bare, junk: junk, said: said.count, end: m.range.upperBound)
+    }
+
+    static func versionKey(_ label: String) -> String? { versions(label).first?.key }
+    static func versionKeys(_ label: String) -> [String] { versions(label).map(\.key) }
+
+    /// 说明开头并列写的几个版本都取出来：「公共层 v0.13.5、文件管理 v0.17.6：图标一张表」是两个。分段只按第一个（versionKey），按时间列会话时用全部。
+    /// 只写号码的并列项沿用前一个的名字（「伙伴画布 v0.3.1、v0.4.0」）；逗号后面号码前写了 6 个字以上是在接着说话（「，和伙伴画布那次的 v0.14.6 重号」），不算
+    static func versions(_ label: String) -> [Ver] {
+        if label.hasPrefix("Merge") || label.hasPrefix("合并") { return [] }
+        guard var cur = headVersion(label) else { return [] }
+        var out = [cur]
+        var rest = (label as NSString).substring(from: cur.end)
         while let sep = rest.first, "、,，".contains(sep) {
             let next = String(rest.dropFirst())
-            guard let k = versionKey(next), let m2 = headVer.firstMatch(in: next, range: NSRange(location: 0, length: (next as NSString).length)) else { break }
-            if !out.contains(k) { out.append(k) }
-            rest = (next as NSString).substring(from: m2.range.upperBound)
+            guard var v = headVersion(next), v.prefix.isEmpty, !("，,".contains(sep) && v.said > 6) else { break }
+            if v.bare { (v.mod, v.prefix, v.bare, v.junk) = (cur.mod, cur.prefix, cur.bare, cur.junk) }
+            if !out.contains(where: { $0.key == v.key }) { out.append(v) }
+            rest = (next as NSString).substring(from: v.end)
+            cur = v
         }
         return out
     }

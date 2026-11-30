@@ -58,9 +58,10 @@ struct EchoBrowserView: View {
             let f = l.split(separator: "\t"); return f.count == 2 ? (String(f[0]), f[1] == "1") : nil
         }, uniquingKeysWith: { _, b in b })
     }
-    /// 没选过会话时打开最近的一个，右栏不空着
+    /// 没选过会话时打开最近的一个，右栏不空着。左栏按日期筛过，搜索不管日期：点了筛选范围外的搜索结果，到全部会话里找
     var session: EchoSession? {
-        tree.lazy.flatMap(\.all).first { $0.id == sessionID } ?? tree.lazy.flatMap(\.all).max { ($0.endDate ?? .distantPast) < ($1.endDate ?? .distantPast) }
+        tree.lazy.flatMap(\.all).first { $0.id == sessionID } ?? sessionID.flatMap { id in state.sessions.first { $0.id == id } }
+            ?? tree.lazy.flatMap(\.all).max { ($0.endDate ?? .distantPast) < ($1.endDate ?? .distantPast) }
     }
     var target: EchoTarget? {
         if let id = collectionID, let c = state.collections.first(where: { $0.id == id }) {
