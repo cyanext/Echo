@@ -23,8 +23,9 @@ enum EchoRename {
     }
 
     /// 2 分钟内还在写的会话：Claude Code 可能再写一次旧标题，把名字改回去
+    /// 每次现查修改时间：URL 会记住上次读到的值，名单里的 URL 过一阵再问拿到的还是旧的
     static func isActive(_ url: URL) -> Bool {
-        let m = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let m = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
         return m.map { Date().timeIntervalSince($0) < 120 } ?? false
     }
 
@@ -32,18 +33,21 @@ enum EchoRename {
     static func appendTitle(to url: URL, sessionId: String, title: String) throws {
         let t = title.trimmed
         guard !t.isEmpty else { return }
-        let fh = try FileHandle(forUpdating: url)
-        defer { try? fh.close() }
-        let end = try fh.seekToEnd()
+        // 用追加方式打开、一次写完：系统保证这一行落在当时的文件末尾。先找末尾再写是两步，Claude Code 正好在中间写了一行的话会被盖住开头
+        let fd = open(url.path, O_RDWR | O_APPEND)
+        guard fd >= 0 else { throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: url.path]) }
+        defer { close(fd) }
+        let end = lseek(fd, 0, SEEK_END)
         if end > 0 {
-            try fh.seek(toOffset: end - 1)
-            guard try fh.read(upToCount: 1) == Data([0x0A]) else {
+            var last: UInt8 = 0
+            guard pread(fd, &last, 1, end - 1) == 1, last == 0x0A else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "会话正在写入，稍后再试"])
             }
         }
-        let line = "{\"type\":\"custom-title\",\"customTitle\":\(jsonString(t)),\"sessionId\":\(jsonString(sessionId))}\n"
-        try fh.seekToEnd()
-        try fh.write(contentsOf: Data(line.utf8))
+        let line = Array("{\"type\":\"custom-title\",\"customTitle\":\(jsonString(t)),\"sessionId\":\(jsonString(sessionId))}\n".utf8)
+        guard write(fd, line, line.count) == line.count else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "没有写完，请再试一次"])
+        }
         // 会话目录里的 custom-title.json 是同一个名字的副本，有才改
         let side = url.deletingPathExtension().appendingPathComponent("custom-title.json")
         if FileManager.default.fileExists(atPath: side.path) {
@@ -84,8 +88,11 @@ enum EchoCollections {
 
     /// 合集成员的键：相对备份目录的路径。Claude 的会话 0.8 起挪进了 <电脑名>/claude/，键照旧写成 <电脑名>/projects/…，
     /// 以前建的合集不用改，另一台电脑升级前后也对得上
-    static func key(_ s: EchoSession, root: URL) -> String {
-        let rel = String(s.url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1))
+    static func key(_ s: EchoSession, root: URL) -> String { key(s.url, root: root) }
+
+    /// 同上，按备份文件的位置算（会话移动后算新的键）
+    static func key(_ url: URL, root: URL) -> String {
+        let rel = String(url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1))
         var parts = rel.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count > 2, parts[1] == Substring(EchoSource.claude.folder), parts[2] == "projects" { parts.remove(at: 1) }
         return parts.joined(separator: "/")
@@ -152,11 +159,16 @@ enum EchoDelete {
         return Paths(original: orig, backup: s.url, record: mine ? record : nil, rel: rel)
     }
 
-    /// remove 默认移到废纸篓，测试时换成移到临时目录。原会话在就和备份一起移走，不在就只移备份
-    static func trash(_ p: Paths, remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+    /// remove 默认移到废纸篓，测试时换成移到临时目录。原会话在就和备份一起移走，不在就只移备份。
+    /// 原会话 2 分钟内还在写、正在 Claude 里开着的不删：开着的会话删掉后 Claude 再写，会在原位置生成一个只有后半段的文件
+    static func trash(_ p: Paths, open: (String) -> Bool = { EchoMove.isOpen($0) },
+                      remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
         let fm = FileManager.default
         if let o = p.original, EchoRename.isActive(o) {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "会话仍在进行，请结束后再删除"])
+        }
+        if let o = p.original, open(o.deletingPathExtension().lastPathComponent) {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "会话正在 Claude 中打开，请先退出再删除"])
         }
         for f in [p.original, p.backup].compactMap({ $0 }) {
             if fm.fileExists(atPath: f.path) { try remove(f) }
@@ -357,12 +369,14 @@ enum EchoAutoDelete {
         }.map { Candidate(original: $0.url, rel: $0.rel, bytes: $0.stamp.size) }.sorted { $0.rel < $1.rel }
     }
 
-    /// 移进废纸篓；remove 测试时换成移到临时目录。返回删了几个、腾出多少、哪些没删成
-    static func run(_ list: [Candidate], remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+    /// 移进废纸篓；remove 测试时换成移到临时目录。返回删了几个、腾出多少、哪些没删成。
+    /// 名单是之前出的，名单长时轮到后面的已经过了一阵：每个动手前再查一遍，这期间又写了、又打开了的跳过，下次再看
+    static func run(_ list: [Candidate], open: (String) -> Bool = { EchoMove.isOpen($0) },
+                    remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
         -> (count: Int, bytes: Int64, failures: [(path: String, message: String)]) {
-        let fm = FileManager.default
         var count = 0, bytes: Int64 = 0, failures: [(String, String)] = []
         for c in list {
+            if EchoRename.isActive(c.original) || open(c.original.deletingPathExtension().lastPathComponent) { continue }
             do {
                 try remove(c.original)
                 if let dir = sameNameDir(c.original) { try remove(dir) }
@@ -412,17 +426,18 @@ enum EchoClaudeSettings {
 extension EchoMove {
     /// 一批会话挪到 dir：一个个挪，出错的跳过；挪成的记进移动记录、合集成员换成新路径。返回挪成的和第一个错。
     /// 应用里的移动、目录移动和改名、ech mv 共用
-    static func moveSessions(_ list: [EchoSession], to dir: String) -> (done: [EchoSession], error: Error?) {
-        let dir = (dir as NSString).standardizingPath, root = EchoPrefs.backupRoot
+    static func moveSessions(_ list: [EchoSession], to dir: String, codexBackup: Bool = true) -> (done: [EchoSession], error: Error?) {
+        // 新文件夹按真实路径算（解析软链，保留 /private）：Claude Code 按进程的真实工作目录给会话目录起名，写法不一样就找不到会话
+        let dir = EchoPath.resolve((dir as NSString).expandingTildeInPath), root = EchoPrefs.backupRoot
         // Codex 的会话另走一套：只改 Codex 记录里的文件夹（EchoCodexMove）
-        let cx = EchoCodexMove.move(list.filter { $0.app == .codex }, to: dir)
+        let cx = EchoCodexMove.move(list.filter { $0.app == .codex }, to: dir, backupFirst: codexBackup)
         var done: [EchoSession] = cx.done, firstError: Error? = cx.error, moves: [String: String] = [:], keys: [String: String] = [:]
         for s in list where s.app == .claude {
             do {
                 guard let p = paths(for: s, to: dir) else { throw fail("「\(s.meta.title)」在 \(s.computer) 上，请在该电脑上移动") }
                 try move(p, sessionId: s.sessionId)
                 moves[s.sessionId] = dir
-                keys[EchoCollections.key(s, root: root)] = String(p.newBackup.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1))
+                keys[EchoCollections.key(s, root: root)] = EchoCollections.key(p.newBackup, root: root)   // 新旧键用同一种写法，不然移动过的会话在合集里就对不上了
                 done.append(s)
             } catch { firstError = firstError ?? error }
         }
@@ -444,7 +459,10 @@ enum EchoCodexMove {
     static var backups: URL { EchoLibrary.supportDir.appendingPathComponent("Codex 数据库备份") }
 
     /// db、backups、movedDir、original 测试时换成临时的
+    /// backupFirst：改之前先备份整个库。目录改名一次要挪好几组时由它自己先备份一次（backupOnce），各组不再各备一份，
+    /// 不然同一秒的后一份盖掉前一份，留下的都是改到一半的
     static func move(_ list: [EchoSession], to dir: String, db: URL = db, backups: URL = backups, movedDir: URL = EchoPrefs.codexDir,
+                     backupFirst: Bool = true,
                      original: (EchoSession) -> URL? = { EchoRename.originalURL(for: $0) }) -> (done: [EchoSession], error: Error?) {
         guard !list.isEmpty else { return ([], nil) }
         var done: [EchoSession] = [], firstError: Error?
@@ -456,8 +474,8 @@ enum EchoCodexMove {
         guard !ok.isEmpty else { return ([], firstError) }
         do {
             guard FileManager.default.fileExists(atPath: db.path) else { throw EchoMove.fail("找不到 Codex 的会话记录") }
-            let conn = try EchoDB(db)
-            try backup(conn, to: backups)
+            let conn = try EchoDB(db, create: false)
+            if backupFirst { try backup(conn, to: backups) }
             try conn.exec("BEGIN IMMEDIATE")
             var moves: [String: String] = [:]
             do {
@@ -473,7 +491,8 @@ enum EchoCodexMove {
                 try? conn.exec("ROLLBACK")
                 throw error
             }
-            try EchoMoved.add(moves, movedDir)
+            // 库已经改了：移动记录没写成也照实说移了哪些，只是回响里暂时还显示旧文件夹
+            do { try EchoMoved.add(moves, movedDir) } catch { firstError = firstError ?? error }
         } catch {
             done = []
             firstError = error
@@ -481,13 +500,21 @@ enum EchoCodexMove {
         return (done, firstError)
     }
 
+    /// 一次要挪好几组 Codex 会话之前先备份一次库；库不在时什么都不做（后面挪的时候会报错）
+    static func backupOnce(db: URL = db, backups: URL = backups) throws {
+        guard FileManager.default.fileExists(atPath: db.path) else { return }
+        try backup(try EchoDB(db, create: false), to: backups)
+    }
+
     /// 改之前整份备份：VACUUM INTO 得到一致的副本（还在 WAL 里的也在），文件名带时间，留最近 10 份
     static func backup(_ conn: EchoDB, to dir: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
-        let out = dir.appendingPathComponent("state_5-\(f.string(from: Date())).sqlite")
-        try? fm.removeItem(at: out)
+        // 同一秒里已经备份过一份的，加序号另存，不盖掉前一份
+        let stamp = f.string(from: Date())
+        var out = dir.appendingPathComponent("state_5-\(stamp).sqlite"), n = 1
+        while fm.fileExists(atPath: out.path) { n += 1; out = dir.appendingPathComponent("state_5-\(stamp)-\(n).sqlite") }
         try conn.exec("VACUUM INTO '\(out.path.replacingOccurrences(of: "'", with: "''"))'")
         let all = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "sqlite" }
         for u in all.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(10) { try? fm.removeItem(at: u) }
@@ -504,6 +531,7 @@ enum EchoDirMove {
         var skipped: [EchoSession] = []               // 跟不过去的：只剩备份、在其他电脑上
         var missing: [EchoSession] = []               // 新位置没有对应的子文件夹（只挪会话时）
         var busy: EchoSession?                        // 2 分钟内还在写或正在 Claude 里开着
+        var refuse: String?                           // 这次改名、移动不能做的原因（旧路径是软链、碰到了不能动的文件夹）；有它时 run 直接报错
         var memories: [Memory] = []                   // 跟着移动的 Claude 记忆
         var memoryUnsure: [String] = []               // 对不上唯一文件夹的记忆（projects 下的文件夹名），不移动
         var count: Int { groups.values.reduce(0) { $0 + $1.count } }
@@ -520,21 +548,63 @@ enum EchoDirMove {
     /// 移完记忆的结果：移了几份，哪些同名文件没移（旧位置的完整路径）
     struct MemoryResult { var moved = 0; var conflicts: [String] = []; var error: Error? }
 
-    /// from、to 是访达里的路径。sessions 是全部会话（不管左栏的筛选）
-    static func plan(from: String, to: String, sessions: [EchoSession], moveFolder: Bool, projects: URL = EchoBackup.source) -> Plan {
+    /// 不能改名、移动的文件夹：主目录和它上面的；Claude Code、Codex、回响放数据的地方（~/.claude、~/.codex、备份位置），
+    /// 它们里面的和包着它们的都算；资源库。返回原因，能动时是 nil。protected 测试时替换
+    static func refusal(from: String, to: String, home: String = NSHomeDirectory(), protected: [String]? = nil) -> String? {
+        let keep = protected ?? [home + "/.claude", home + "/.codex", home + "/Library", EchoPath.resolve(EchoPrefs.backupRoot.path)]
+        func inside(_ a: String, _ b: String) -> Bool { a == b || a.hasPrefix(b + "/") }
+        for p in [from, to] {
+            if p == "/" || inside(home, p) { return "不能改名或移动主目录和它上面的文件夹" }
+            for k in keep where inside(p, k) || inside(k, p) {
+                return "「\((k as NSString).abbreviatingWithTildeInPath)」是 Claude Code、Codex 或回响放数据的地方，它里面的和包着它的文件夹都不能在这里改名或移动"
+            }
+        }
+        return nil
+    }
+
+    /// from、to 是访达里的路径。sessions 是全部会话（不管左栏的筛选）。
+    /// 新旧路径都按真实路径算（解析软链，/tmp 是 /private/tmp）：Claude Code 按进程的真实工作目录给会话目录起名
+    static func plan(from: String, to: String, sessions: [EchoSession], moveFolder: Bool, projects: URL = EchoBackup.source,
+                     backupProjects: URL = EchoPrefs.claudeDir.appendingPathComponent("projects")) -> Plan {
         let raws = [from, (from as NSString).standardizingPath]   // 记忆按 Claude Code 当时的路径编码，原样的、整理过的写法都找
-        let from = EchoPath.real(from), to = (to as NSString).standardizingPath
+        let given = (from as NSString).standardizingPath
+        let from = EchoPath.resolve(from), to = EchoPath.resolve((to as NSString).standardizingPath)
         var p = Plan(from: from, to: to, moveFolder: moveFolder)
         let fm = FileManager.default, me = EchoPrefs.computerName
-        for s in sessions {
-            let real = EchoPath.real(s.projectPath)
-            guard real == from || real.hasPrefix(from + "/") else { continue }
+        // 旧路径本身是软链：改它的名字会把它指向的真实文件夹挪走（指向新路径的那种软链由 ech mv 另外处理，只挪会话）
+        if moveFolder, (try? fm.destinationOfSymbolicLink(atPath: given)) != nil {
+            p.refuse = "\(given) 是指向 \(from) 的软链，改它会把真实的文件夹挪走：要改名请直接写真实的路径"
+        }
+        p.refuse = p.refuse ?? refusal(from: from, to: to)
+        var known = Set<String>()   // 备份里有的本机会话
+        func add(_ s: EchoSession, _ orig: URL?) {
+            let real = EchoPath.resolve(s.projectPath)
+            guard real == from || real.hasPrefix(from + "/") else { return }
             let dest = to + real.dropFirst(from.count)
-            if (s.projectPath as NSString).standardizingPath == dest { continue }   // 已经在新位置：旧路径是指向新路径的软链时，新路径下原有的会话
-            guard s.computer == me, let orig = EchoRename.originalURL(for: s) else { p.skipped.append(s); continue }   // 只剩备份的、在其他电脑上的不跟
-            if !moveFolder, !fm.fileExists(atPath: dest) { p.missing.append(s); continue }
+            // 已经在新位置：旧路径是指向新路径的软链时，新路径下原有的会话。按写法比（去掉 /private），不解析软链：记在软链那个路径下的才要挪
+            func plain(_ x: String) -> String { let y = (x as NSString).standardizingPath; return y.hasPrefix("/private/") ? String(y.dropFirst(8)) : y }
+            if plain(s.projectPath) == plain(dest) { return }
+            guard s.computer == me, let orig else { p.skipped.append(s); return }   // 只剩备份的、在其他电脑上的不跟
+            if !moveFolder, !fm.fileExists(atPath: dest) { p.missing.append(s); return }
             p.groups[dest, default: []].append(s)
             if p.busy == nil, EchoRename.isActive(orig) || EchoMove.isOpen(s.sessionId) { p.busy = s }
+        }
+        for s in sessions {
+            if s.computer == me, s.app == .claude { known.insert(s.sessionId) }
+            add(s, EchoRename.originalURL(for: s))
+        }
+        // 上次备份之后才开的会话备份里还没有：直接看 ~/.claude/projects 里旧路径（和它下面）对应的目录，一起挪、一起查是不是正在用。
+        // 目录名是按路径编出来的，子文件夹的接在后面，先按名字开头挑出来，再读会话里记的文件夹核对
+        let names = Set((raws + [from]).map { EchoMove.projectDirName($0) })
+        for d in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        where names.contains(where: { d.lastPathComponent == $0 || d.lastPathComponent.hasPrefix($0 + "-") }) {
+            for f in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? [] where f.pathExtension == "jsonl" {
+                let sid = f.deletingPathExtension().lastPathComponent
+                guard !known.contains(sid), let meta = try? EchoSessionScan.read(f), !meta.cwd.isEmpty else { continue }
+                let s = EchoSession(url: backupProjects.appendingPathComponent(d.lastPathComponent).appendingPathComponent(f.lastPathComponent),
+                                    sessionId: sid, computer: me, size: 0, meta: meta)
+                add(s, f)
+            }
         }
         // 记忆：旧路径没解析软链和解析后的写法都找；子文件夹的记忆按磁盘上的文件夹对回去（移动前看旧路径，只挪会话时看新路径）
         // 新路径按真实路径算编码（standardizingPath 会去掉 /private，和 Claude Code 记的不一样）
@@ -615,8 +685,11 @@ enum EchoDirMove {
                     moved = true
                 }
                 if moved { r.moved += 1 }
-                let left = ((try? fm.contentsOfDirectory(atPath: m.from.path)) ?? []).filter { $0 != ".DS_Store" }
-                if left.isEmpty { try? fm.removeItem(at: m.from) }
+                // 挪空了才删旧的 memory/：只删空文件夹（rmdir），列不出来、里面还有东西的都不动
+                if let left = try? fm.contentsOfDirectory(atPath: m.from.path), left.allSatisfy({ $0 == ".DS_Store" }) {
+                    try? fm.removeItem(at: m.from.appendingPathComponent(".DS_Store"))
+                    rmdir(m.from.path)
+                }
             } catch {
                 r.error = r.error ?? error
             }
@@ -627,14 +700,19 @@ enum EchoDirMove {
     /// 按计划执行：要挪文件夹的先挪文件夹（有会话正在用、新位置已有同名的整个不动），再把会话挪到新路径下
     static func run(_ p: Plan) throws -> (done: Int, error: Error?, memory: MemoryResult) {
         let fm = FileManager.default
+        if let r = p.refuse { throw EchoMove.fail(r) }
         if p.moveFolder {
-            if let b = p.busy { throw EchoMove.fail("「\(b.meta.title)」正在使用，请结束后重试") }
-            guard !fm.fileExists(atPath: p.to) else { throw EchoMove.fail("「\((p.to as NSString).lastPathComponent)」已存在") }
+            if let b = p.busy { throw EchoMove.fail("「\(EchoSession.displayTitle(b.meta.title, id: b.sessionId))」正在使用，请结束后重试") }
+            // 新名字已经有了就不动；只改大小写时（不分大小写的盘上新旧是同一个文件夹）照常改
+            func fileID(_ path: String) -> NSNumber? { (try? fm.attributesOfItem(atPath: path))?[.systemFileNumber] as? NSNumber }
+            if fm.fileExists(atPath: p.to), fileID(p.to) != fileID(p.from) { throw EchoMove.fail("「\((p.to as NSString).lastPathComponent)」已存在") }
             try fm.moveItem(atPath: p.from, toPath: p.to)
         }
         var done = 0, firstError: Error?
+        // 要挪 Codex 的会话：改它的库之前先整份备份一次，各组不再各备一份
+        if p.groups.values.contains(where: { $0.contains { $0.app == .codex } }) { try? EchoCodexMove.backupOnce() }
         for (dest, list) in p.groups.sorted(by: { $0.key < $1.key }) {
-            let r = EchoMove.moveSessions(list, to: dest)
+            let r = EchoMove.moveSessions(list, to: dest, codexBackup: false)
             done += r.done.count
             firstError = firstError ?? r.error
         }

@@ -7,9 +7,10 @@ import SQLite3
 /// 很薄的一层 SQLite：开库、执行、预编译语句
 final class EchoDB {
     let db: OpaquePointer
-    init(_ url: URL, readonly: Bool = false) throws {
+    /// create 为 false 时文件不在就报错，不新建（改别的应用的库时用）
+    init(_ url: URL, readonly: Bool = false, create: Bool = true) throws {
         var p: OpaquePointer?
-        let flags = readonly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        let flags = readonly ? SQLITE_OPEN_READONLY : (create ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READWRITE)
         guard sqlite3_open_v2(url.path, &p, flags | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let p else {
             throw EchoDB.fail(p.map { String(cString: sqlite3_errmsg($0)) } ?? "打不开索引")
         }
@@ -394,17 +395,22 @@ enum EchoIndex {
     private static func update(_ sessions: [EchoSession], keep keepPaths: [String] = [], skipCloud: Bool) throws -> UpdateResult {
         let t0 = Date()
         let db = try open()
-        var old: [String: (id: Int, size: Int, mtime: Double, computer: String)] = [:]
-        try db.rows("SELECT id, path, size, mtime, computer FROM files") { old[$0.text(1)] = ($0.int(0), $0.int(2), $0.double(3), $0.text(4)) }
+        try db.exec("PRAGMA busy_timeout=60000")   // 回响和 ech 可能同时更新：后来的等先来的写完（整库重建要几十秒），不直接报错
+        var old: [String: (size: Int, mtime: Double, computer: String, title: String, cwd: String)] = [:]
+        try db.rows("SELECT path, size, mtime, computer, title, cwd FROM files") { old[$0.text(0)] = ($0.int(1), $0.double(2), $0.text(3), $0.text(4), $0.text(5)) }
         let fm = FileManager.default
         var todo: [(EchoSession, Int, Double)] = []
         var keep = Set(keepPaths), waiting: [String] = []
+        var renamed: [(path: String, title: String, cwd: String)] = []   // 文件没变，标题或文件夹变了（改名、移动记录、Codex 里改的名字）：只改这两项，不重新整理
         for s in sessions {
             let a = try? fm.attributesOfItem(atPath: s.url.path)
             let size = (a?[.size] as? NSNumber)?.intValue ?? 0
             let mtime = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
             keep.insert(s.url.path)
-            if let o = old[s.url.path], o.size == size, o.mtime == mtime, o.computer == s.computer { continue }
+            if let o = old[s.url.path], o.size == size, o.mtime == mtime, o.computer == s.computer {
+                if o.title != s.displayTitle || o.cwd != s.projectPath { renamed.append((s.url.path, s.displayTitle, s.projectPath)) }
+                continue
+            }
             if skipCloud, EchoCloud.isPlaceholder(s.url.path) { waiting.append(s.url.path); continue }
             todo.append((s, size, mtime))
         }
@@ -415,19 +421,24 @@ enum EchoIndex {
         }
         EchoCloud.download(waiting)
         var r = UpdateResult(total: sessions.count, waiting: waiting)
-        try db.exec("BEGIN")
+        // 先占住写锁再看库里现在有哪些文件：另一个进程刚更新过的，按它写的行来删、来换，不会撞上「路径不能重复」
+        try db.exec("BEGIN IMMEDIATE")
         do {
+            var ids: [String: Int] = [:]
+            try db.rows("SELECT id, path FROM files") { ids[$0.text(1)] = $0.int(0) }
             let delLines = try db.prepare("DELETE FROM lines WHERE fid=?"), delSegs = try db.prepare("DELETE FROM segs WHERE fid=?")
             let delFile = try db.prepare("DELETE FROM files WHERE id=?"), delCommits = try db.prepare("DELETE FROM commits WHERE fid=?")
             func drop(_ id: Int) throws { try delLines.run([id]); try delSegs.run([id]); try delCommits.run([id]); try delFile.run([id]) }
-            for (path, o) in old where !keep.contains(path) { try drop(o.id); r.removed += 1 }
+            for (path, id) in ids where !keep.contains(path) { try drop(id); r.removed += 1 }
+            let retitle = try db.prepare("UPDATE files SET title=?, cwd=? WHERE path=?")
+            for x in renamed { try retitle.run([x.title, x.cwd, x.path]) }
             let insFile = try db.prepare("INSERT INTO files(path, size, mtime, sid, app, computer, title, cwd, start, end) VALUES(?,?,?,?,?,?,?,?,?,?)")
             let insLine = try db.prepare("INSERT INTO lines(fid, line, role, ts, text) VALUES(?,?,?,?,?)")
             let insSeg = try db.prepare("INSERT INTO segs(fid, n, l0, l1, t0, t1, head, kind) VALUES(?,?,?,?,?,?,?,?)")
             let insCommit = try db.prepare("INSERT INTO commits(fid, line, ts, hash, subject, dir) VALUES(?,?,?,?,?,?)")
             for b in built {
                 guard let (s, size, mtime, rs, sg, cs) = b else { continue }
-                if let o = old[s.url.path] { try drop(o.id) }
+                if let id = ids[s.url.path] { try drop(id) }
                 try insFile.run([s.url.path, size, mtime, s.sessionId, s.app.rawValue, s.computer, s.displayTitle, s.projectPath,
                                  sg.first?.t0 ?? "", sg.last?.t1 ?? ""])
                 let fid = Int(db.lastID)

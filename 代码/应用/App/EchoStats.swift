@@ -406,6 +406,7 @@ enum EchoStats {
             }
         }
         let repos = Set(tops.joined()).sorted()
+        // --since 只写日期时 git 会配上现在的钟点（下午 3 点跑就从那天下午 3 点算起），那天早些时候的提交会漏：写明从 0 点起
         // git log --numstat 在大仓库上要好几秒：每个仓库先用 rev-parse --all（很快）取各分支指向的提交当指纹，
         // 指纹和起始日期都没变就用上次的结果，只重跑变了的仓库
         let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览git缓存.json")
@@ -417,7 +418,7 @@ enum EchoStats {
                     let key = since + "\n" + git(["-C", repos[i], "rev-parse", "--all"])
                     kb[i] = key
                     if let c = cache[repos[i]], c.key == key { buf[i] = c.log; return }
-                    buf[i] = git(["-C", repos[i], "log", "--all", "--no-merges", "--since=\(since)", "--date=iso-strict",
+                    buf[i] = git(["-C", repos[i], "log", "--all", "--no-merges", "--since=\(since) 00:00:00", "--date=iso-strict",
                                   "--pretty=format:%x1e%H%x1f%aI%x1f%s", "--numstat"])
                 }
             }
