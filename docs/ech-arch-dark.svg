@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 406" width="880" height="406" role="img" aria-label="ech 的架构：Claude Code、Codex 用 ech 命令和配套的 skill，只读查询回响备份里各台电脑的会话、提交和版本">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,&quot;PingFang SC&quot;,&quot;Helvetica Neue&quot;,sans-serif;white-space:pre}.m{font-family:ui-monospace,&quot;SF Mono&quot;,Menlo,monospace}</style>
+<defs><linearGradient id="cx" gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"/><stop offset=".5" stop-color="#7A9DFF"/><stop offset="1" stop-color="#3941FF"/></linearGradient></defs>
+<rect x="0.5" y="1" width="879" height="76" rx="12" fill="#1b2021" stroke="#313a3b"/>
+<text x="20.0" y="28.0" font-size="13" fill="#4ccaca" font-weight="700">AI</text>
+<rect x="20" y="39" width="114.3" height="24" rx="12" fill="#283031"/>
+<g transform="translate(25 42) scale(.75)"><g transform="translate(1.2 .75) scale(.9)"><path fill-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757"/></g></g>
+<text x="48.0" y="55.5" font-size="12.5" fill="#e6eaea" font-weight="500">Claude Code</text>
+<rect x="140.3125" y="39" width="76.8" height="24" rx="12" fill="#283031"/>
+<g transform="translate(145.3125 42) scale(.75)"><path d="M9.064 3.344a4.578 4.578 0 0 1 2.285 -.312c1 .115 1.891 .54 2.673 1.275 .01 .01 .024 .017 .037 .021a.09 .09 0 0 0 .043 0 4.55 4.55 0 0 1 3.046 .275l.047 .022 .116 .057a4.581 4.581 0 0 1 2.188 2.399c.209 .51 .313 1.041 .315 1.595a4.24 4.24 0 0 1 -.134 1.223 .123 .123 0 0 0 .03 .115c.594 .607 .988 1.33 1.183 2.17 .289 1.425 -.007 2.71 -.887 3.854l-.136 .166a4.548 4.548 0 0 1 -2.201 1.388 .123 .123 0 0 0 -.081 .076c-.191 .551 -.383 1.023 -.74 1.494 -.9 1.187 -2.222 1.846 -3.711 1.838 -1.187 -.006 -2.239 -.44 -3.157 -1.302a.107 .107 0 0 0 -.105 -.024c-.388 .125 -.78 .143 -1.204 .138a4.441 4.441 0 0 1 -1.945 -.466 4.544 4.544 0 0 1 -1.61 -1.335c-.152 -.202 -.303 -.392 -.414 -.617a5.81 5.81 0 0 1 -.37 -.961 4.582 4.582 0 0 1 -.014 -2.298 .124 .124 0 0 0 .006 -.056 .085 .085 0 0 0 -.027 -.048 4.467 4.467 0 0 1 -1.034 -1.651 3.896 3.896 0 0 1 -.251 -1.192 5.189 5.189 0 0 1 .141 -1.6c.337 -1.112 .982 -1.985 1.933 -2.618 .212 -.141 .413 -.251 .601 -.33 .215 -.089 .43 -.164 .646 -.227a.098 .098 0 0 0 .065 -.066 4.51 4.51 0 0 1 .829 -1.615 4.535 4.535 0 0 1 1.837 -1.388zm3.482 10.565a.637 .637 0 0 0 0 1.272h3.636a.637 .637 0 1 0 0 -1.272h-3.636zM8.462 9.23a.637 .637 0 0 0 -1.106 .631l1.272 2.224 -1.266 2.136a.636 .636 0 1 0 1.095 .649l1.454 -2.455a.636 .636 0 0 0 .005 -.64L8.462 9.23z" fill="url(#cx)"/></g>
+<text x="168.3" y="55.5" font-size="12.5" fill="#e6eaea" font-weight="500">Codex</text>
+<path d="M716 21 H848 a12 12 0 0 1 12 12 V45 a12 12 0 0 1 -12 12 H707 a3 3 0 0 1 -3 -3 V33 a12 12 0 0 1 12 -12 z" fill="#1c3d3e"/>
+<text x="717.0" y="44.0" font-size="13" fill="#e6eaea">上次做到哪了？接着做</text>
+<line x1="440.0" y1="77" x2="440.0" y2="95" stroke="#5b6566" stroke-width="1.2"/>
+<path d="M435.0 94 L445.0 94 L440.0 101 z" fill="#5b6566"/>
+<rect x="0.5" y="101" width="879" height="204" rx="12" fill="#16292a" stroke="#2d6667"/>
+<text x="20.0" y="128.0" font-size="13" fill="#4ccaca" font-weight="700">ech 命令 + skill</text>
+<text x="20.0" y="158.0" font-size="12.5" fill="#e6eaea" font-weight="600">找和读</text>
+<rect x="20.0" y="166" width="95.8" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="28.0" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">find</text>
+<text x="61.8" y="182.0" font-size="11.5" fill="#9aa4a5">搜关键词</text>
+<rect x="121.8" y="166" width="84.3" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="129.8" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">segs</text>
+<text x="163.6" y="182.0" font-size="11.5" fill="#9aa4a5">看分段</text>
+<rect x="212.1" y="166" width="84.3" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="220.1" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">read</text>
+<text x="253.9" y="182.0" font-size="11.5" fill="#9aa4a5">读原文</text>
+<text x="452.0" y="158.0" font-size="12.5" fill="#e6eaea" font-weight="600">接着做</text>
+<rect x="452.0" y="166" width="117.4" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="460.0" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">context</text>
+<text x="515.4" y="182.0" font-size="11.5" fill="#9aa4a5">接上会话</text>
+<rect x="575.4" y="166" width="110.2" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="583.4" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">resume</text>
+<text x="631.6" y="182.0" font-size="11.5" fill="#9aa4a5">恢复命令</text>
+<text x="20.0" y="210.0" font-size="12.5" fill="#e6eaea" font-weight="600">写周报</text>
+<rect x="20.0" y="218" width="141.8" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="28.0" y="234.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">list</text>
+<text x="61.8" y="234.0" font-size="11.5" fill="#9aa4a5">会话、提交和版本</text>
+<rect x="167.8" y="218" width="147.6" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="175.8" y="234.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">--detail</text>
+<text x="238.4" y="234.0" font-size="11.5" fill="#9aa4a5">每段做了什么</text>
+<text x="452.0" y="210.0" font-size="12.5" fill="#e6eaea" font-weight="600">整理目录</text>
+<rect x="452.0" y="218" width="207.9" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="460.0" y="234.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">mv</text>
+<text x="479.4" y="234.0" font-size="11.5" fill="#9aa4a5">改名、移动，会话和记忆跟着过去</text>
+<text x="20.0" y="262.0" font-size="12.5" fill="#e6eaea" font-weight="600">备份</text>
+<rect x="20.0" y="270" width="110.2" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="28.0" y="286.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">backup</text>
+<text x="76.2" y="286.0" font-size="11.5" fill="#9aa4a5">立即备份</text>
+<rect x="136.2" y="270" width="103.0" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="144.2" y="286.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">index</text>
+<text x="185.2" y="286.0" font-size="11.5" fill="#9aa4a5">更新索引</text>
+<line x1="440.0" y1="305" x2="440.0" y2="323" stroke="#5b6566" stroke-width="1.2"/>
+<path d="M435.0 322 L445.0 322 L440.0 329 z" fill="#5b6566"/>
+<rect x="0.5" y="329" width="879" height="76" rx="12" fill="#1b2021" stroke="#313a3b"/>
+<text x="20.0" y="356.0" font-size="13" fill="#4ccaca" font-weight="700">回响备份（iCloud 云盘）和本机索引</text>
+<rect x="20.0" y="367" width="125.5" height="24" rx="12" fill="#283031"/>
+<g transform="translate(27.0 371.5) scale(0.6250)" fill="none" stroke="#4ccaca" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H10l-4 3.5V16h0.5a2 2 0 0 1-2-2z"/></g>
+<text x="47.0" y="383.5" font-size="12.5" fill="#e6eaea" font-weight="500">各台电脑的会话</text>
+<rect x="151.5" y="367" width="100.5" height="24" rx="12" fill="#283031"/>
+<g transform="translate(158.5 371.5) scale(0.6250)" fill="none" stroke="#4ccaca" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M3.5 12h5.3M15.2 12h5.3"/></g>
+<text x="178.5" y="383.5" font-size="12.5" fill="#e6eaea" font-weight="500">提交和版本</text>
+<rect x="258.0" y="367" width="125.5" height="24" rx="12" fill="#283031"/>
+<g transform="translate(265.0 371.5) scale(0.6250)" fill="none" stroke="#4ccaca" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.5h14M5 10h14M5 14.5h9M5 19h6"/></g>
+<text x="285.0" y="383.5" font-size="12.5" fill="#e6eaea" font-weight="500">回顾和阶段总结</text>
+<g transform="translate(715.0 351.0) scale(0.5833)" fill="none" stroke="#4ccaca" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></g>
+<text x="735.0" y="362.5" font-size="12.5" fill="#9aa4a5">查询只读，不改动会话</text>
+<g transform="translate(715.0 375.0) scale(0.5833)" fill="none" stroke="#4ccaca" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></g>
+<text x="735.0" y="386.5" font-size="12.5" fill="#9aa4a5">密钥在写入备份前打码</text>
+</svg>
