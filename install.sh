@@ -15,14 +15,17 @@ echo "下载 ${url##*/}"
 curl -fL --progress-bar "$url" -o "$tmp/Echo.zip"
 ditto -x -k "$tmp/Echo.zip" "$tmp/app"
 [[ -d "$tmp/app/回响.app" ]] || { echo "安装包里没有回响.app" >&2; exit 1; }
+# 核对签名：必须是回响的固定证书签的（和应用里自动更新核对的是同一个要求），对不上不装
+codesign --verify --strict -R='identifier "com.cyanext.echo" and certificate leaf = H"b9501208416657f30b619c3b9376be6abd910576"' "$tmp/app/回响.app" \
+  || { echo "安装包的签名不是回响的，没有安装" >&2; exit 1; }
 osascript -e 'quit app id "com.cyanext.echo"' >/dev/null 2>&1 || true
-sleep 1
+for i in {1..60}; do pgrep -f "/回响.app/Contents/MacOS/Echo" >/dev/null || break; sleep 0.5; done
 dir=/Applications
 [[ -w $dir ]] || { dir=~/Applications; mkdir -p $dir; }
+# 先拷到旁边再换：拷到一半失败（磁盘满）旧版还在
+ditto "$tmp/app/回响.app" "$dir/.回响.app.new"
+xattr -cr "$dir/.回响.app.new"
 rm -rf "$dir/回响.app"
-ditto "$tmp/app/回响.app" "$dir/回响.app"
-xattr -cr "$dir/回响.app"
-# 以前装在 ~/Applications 的旧版删掉，免得留两份
-[[ $dir == /Applications ]] && rm -rf ~/Applications/回响.app
+mv "$dir/.回响.app.new" "$dir/回响.app"
 open "$dir/回响.app"
 echo "已安装到 $dir/回响.app 并打开"
