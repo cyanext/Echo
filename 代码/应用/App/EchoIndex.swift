@@ -479,6 +479,13 @@ enum EchoIndex {
             try? db.exec("ROLLBACK")
             throw error
         }
+        // 全文索引一次次增删后碎片很多（11-30 实测重建完 205 MB，整理后 55 MB）：重建了一大批、或一天没整理过时整理一次（约 3 秒），再把空页还给磁盘
+        var optimized = 0.0
+        try? db.rows("SELECT v FROM meta WHERE k='optimized'") { optimized = Double($0.text(0)) ?? 0 }
+        let now = Date().timeIntervalSince1970
+        if r.changed >= 100 || (r.changed > 0 && now - optimized > 86400) {
+            try? db.exec("INSERT INTO fts(fts) VALUES('optimize'); INSERT OR REPLACE INTO meta VALUES('optimized', '\(now)')")
+        }
         try? db.exec("PRAGMA incremental_vacuum")
         r.seconds = Date().timeIntervalSince(t0)
         return r
