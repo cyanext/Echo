@@ -385,12 +385,13 @@ struct EchoTranscript {
     var turns: [EchoTurn]
 
     /// 给网页的：json() 加上网页要用、规则在 Swift 里的几项，网页脚本只显示，不再自己算。
-    /// 工具调用是 git 提交时带上说明第一行（commit）和版本号（ver，和 ech 分段同一套，EchoIndex.versionKey）；合并提交不带
+    /// 工具调用是 git 提交时带上说明第一行（commit）和版本号（ver，和 ech 同一套写法，EchoCLI.versionNames：模块名按索引里出现过的归并）；合并提交不带
     func webJSON() -> [String: Any] {
         var d = json()
         var made: [Int: String] = [:]   // 行号 → 这一行第一次提交的说明
         for c in EchoIndex.commits(turns, cwd: meta.cwd) where made[c.line] == nil { made[c.line] = c.subject }
         guard !made.isEmpty else { return d }
+        let mods = EchoCLI.modules(try? EchoCLI.openIndex())
         d["turns"] = turns.map { t -> [String: Any] in
             var x = t.json()
             guard t.role == .assistant else { return x }
@@ -398,7 +399,7 @@ struct EchoTranscript {
                 var y = b.json()
                 if b.kind == .tool, let s = made[b.line], !s.hasPrefix("Merge"), !s.hasPrefix("合并") {
                     y["commit"] = s
-                    if let v = EchoIndex.versionKey(s) { y["ver"] = v }
+                    if let v = EchoCLI.versionNames([(subject: s, repo: "")], mods).first { y["ver"] = v }
                 }
                 return y
             }

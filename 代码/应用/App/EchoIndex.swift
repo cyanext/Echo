@@ -656,3 +656,53 @@ extension EchoIndex {
         return hits
     }
 }
+
+// MARK: 左栏搜索的规则（界面在 EchoSearch.swift）
+
+struct EchoSearchGroup: Identifiable {
+    let session: EchoSession
+    var hits: [EchoIndex.Hit]
+    var titleHit = false               // 会话名里有关键词
+    var id: String { session.id }
+}
+
+enum EchoSearchText {
+    static let limit = 300
+    static let roles = ["我", "回顾", "总结", "AI"]   // 先后：我说的 > 回顾、总结 > AI（回顾是 Claude 写的阶段小结，排在压缩摘要前）
+
+    /// 会话名里几个词都有
+    static func matches(_ title: String, _ q: String) -> Bool {
+        let t = EchoIndex.terms(q)
+        return !t.isEmpty && t.allSatisfy { title.range(of: $0, options: .caseInsensitive) != nil }
+    }
+
+    /// 分组排先后：会话名命中的在前（按最后使用时间）；其余按它第一处命中出现的先后，hits 已经按「我 > 总结 > AI、同类从近到远」排好
+    static func rank(titled: [EchoSession], hits: [EchoIndex.Hit], byPath: [String: EchoSession]) -> [EchoSearchGroup] {
+        var order: [String] = [], map: [String: EchoSearchGroup] = [:]
+        for s in titled { order.append(s.id); map[s.id] = EchoSearchGroup(session: s, hits: [], titleHit: true) }
+        for h in hits {
+            guard let s = byPath[URL(fileURLWithPath: h.path).standardizedFileURL.path] else { continue }
+            if map[s.id] == nil { order.append(s.id); map[s.id] = EchoSearchGroup(session: s, hits: []) }
+            map[s.id]!.hits.append(h)
+        }
+        return order.map { map[$0]! }
+    }
+
+    /// 关键词附近的一截：前面留 12 个字，后面接着写，左栏两行放得下关键词
+    static func cut(_ text: String, around q: String) -> String {
+        EchoIndex.snippet(text, around: q, before: 12, after: 80, strip: true)
+    }
+
+    /// 要标出来的几处：整句出现时标整句；否则逐个词标，单个字不标（「B」会标出一堆不相干的字母）
+    static func marks(_ text: String, _ q: String) -> [Range<String.Index>] {
+        let whole = text.range(of: q, options: .caseInsensitive) != nil
+        var out: [Range<String.Index>] = []
+        for t in whole ? [q] : EchoIndex.terms(q).filter({ $0.count >= 2 }) {
+            var from = text.startIndex
+            while from < text.endIndex, let r = text.range(of: t, options: .caseInsensitive, range: from..<text.endIndex) {
+                out.append(r); from = r.upperBound
+            }
+        }
+        return out
+    }
+}

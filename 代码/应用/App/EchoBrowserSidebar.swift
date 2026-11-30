@@ -202,7 +202,7 @@ extension EchoBrowserView {
     func searchHead(_ q: String) -> String {
         if search.groups.isEmpty, let n = search.note { return n }
         if search.groups.isEmpty { return search.running ? "正在搜索…" : "没有找到「\(q)」" }
-        return "\(search.groups.count) 个会话" + (search.total > 0 ? "，\(search.total) 处" : "") + (search.capped ? "（对话只列前 \(EchoSearchModel.limit) 处）" : "")
+        return "\(search.groups.count) 个会话" + (search.total > 0 ? "，\(search.total) 处" : "") + (search.capped ? "（对话只列前 \(EchoSearchText.limit) 处）" : "")
     }
 
     func searchGroup(_ g: EchoSearchGroup, _ q: String) -> some View {
@@ -245,7 +245,7 @@ extension EchoBrowserView {
             // 谁说的占一列，摘句折行时第二行和第一行对齐
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(h.role).foregroundStyle(on ? EchoColor.accentText : EchoColor.fg3).frame(width: 26, alignment: .leading)
-                Text(EchoSearchModel.marked(EchoSearchModel.cut(h.text, around: anchor), q)).foregroundStyle(on ? EchoColor.fg : EchoColor.fg2).lineLimit(2)
+                Text(EchoSearchModel.marked(EchoSearchText.cut(h.text, around: anchor), q)).foregroundStyle(on ? EchoColor.fg : EchoColor.fg2).lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.system(size: 12))

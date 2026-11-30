@@ -1,55 +1,6 @@
 // 左栏右上角的日期筛选：快捷选项一项一行，下面「选择月份」（设计稿 设计/日期筛选/）。
-// 筛选的值是一个字符串（键见 EchoDateFilter.range），空是全部时间；都按会话最后用过的时间算
+// 筛选的值和规则在 EchoLibrary.swift 的 EchoDateFilter
 import SwiftUI
-
-enum EchoDateFilter {
-    /// 快捷选项，一项一行
-    static let recent = ["", "d1", "y1", "d7", "d30", "d90"]
-
-    /// 「今天」从今天 0 点起，「昨天」是昨天 0 点到今天 0 点，「最近 7 天」含今天共 7 天；月份是那个月 1 号 0 点到下个月 1 号
-    static func range(_ key: String, now: Date = Date()) -> Range<Date>? {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: now)
-        if key == "y1", let from = cal.date(byAdding: .day, value: -1, to: today) { return from..<today }
-        if key.hasPrefix("d"), let n = Int(key.dropFirst()), let from = cal.date(byAdding: .day, value: 1 - n, to: today) {
-            return from..<Date.distantFuture
-        }
-        if let (y, m) = month(key), let from = cal.date(from: DateComponents(year: y, month: m, day: 1)),
-           let to = cal.date(byAdding: .month, value: 1, to: from) {
-            return from..<to
-        }
-        return nil
-    }
-
-    static func monthKey(_ d: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month], from: d)
-        return monthKey(c.year ?? 0, c.month ?? 0)
-    }
-    static func monthKey(_ y: Int, _ m: Int) -> String { String(format: "m%04d-%02d", y, m) }
-
-    static func month(_ key: String) -> (Int, Int)? {
-        guard key.hasPrefix("m") else { return nil }
-        let p = key.dropFirst().split(separator: "-").compactMap { Int($0) }
-        return p.count == 2 ? (p[0], p[1]) : nil
-    }
-
-    static func title(_ key: String) -> String {
-        if key.isEmpty { return "全部时间" }
-        if key == "d1" { return "今天" }
-        if key == "y1" { return "昨天" }
-        if key.hasPrefix("d") { return "最近 \(key.dropFirst()) 天" }
-        if let (y, m) = month(key) { return "\(y)年\(m)月" }
-        return key
-    }
-
-    /// 筛选按钮上写的：近 30 天、今天、全部时间、2026年10月（把近 30 天的文字显示出来）
-    static func short(_ key: String) -> String {
-        key.hasPrefix("d") && key != "d1" ? "近 \(key.dropFirst()) 天" : title(key)
-    }
-
-    /// 打开窗口时默认的：近 30 天
-    static let initial = "d30"
-}
 
 /// 日期筛选面板：上面快捷选项竖着一项一行（和其他筛选菜单一样），下面「选择月份」输入框，点开在下面出月份选择器（输入框照伙伴云的日期筛选）。
 /// 不要分隔线
