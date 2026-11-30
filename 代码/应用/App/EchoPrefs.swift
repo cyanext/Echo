@@ -103,6 +103,8 @@ enum EchoPrefs {
 
     static let cleanRulesVersion = 2   // 2：工具输出存成的文本文件也打码、也按期限到期，已有的备份全部过一遍
     static var cleanRules: Int { get { d.integer(forKey: "cleanRules") } set { d.set(newValue, forKey: "cleanRules") } }
+    /// 升级时的一次性转换做到了第几步（EchoMigrate）
+    static var migrated: Int { get { d.integer(forKey: "migrated") } set { d.set(newValue, forKey: "migrated") } }
     /// 自动接手时看过的交接副本（电脑/会话 ID/修改时间），同一份只接一次。回响和 ech 都读写这一处：
     /// 各记各的话，一边接过、用户又删掉的会话，会被另一边再写回 ~/.claude
     static var handoffDone: Set<String> {

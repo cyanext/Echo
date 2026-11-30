@@ -49,6 +49,7 @@ final class EchoState: ObservableObject {
 
     func start() {
         EchoPrefs.pinBackupRoot()
+        EchoMigrate.runPending()
         overview = EchoStats.loadLast()   // 先显示上次整理好的总览，后台再刷新
         EchoPrices.refreshIfDue()
         lastSuccess = EchoPrefs.lastSuccess
