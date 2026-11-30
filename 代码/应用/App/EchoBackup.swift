@@ -88,10 +88,13 @@ struct EchoBackupResult {
 enum EchoBackupLog {
     static func url(_ computerDir: URL) -> URL { computerDir.appendingPathComponent("备份日志.jsonl") }
 
+    /// 每行带上回响的版本（ver）和升级转换做到第几步（step）：几台电脑的备份日志都在备份文件夹里，看各台升到哪了、转换能不能删就看它
     static func append(_ computerDir: URL, _ entries: [[String: Any]]) {
         guard !entries.isEmpty else { return }
         var data = Data()
-        for e in entries {
+        for var e in entries {
+            e["ver"] = EchoCLI.appVersion ?? "开发版"
+            e["step"] = EchoPrefs.migrated
             guard let d = try? JSONSerialization.data(withJSONObject: e, options: [.sortedKeys, .withoutEscapingSlashes]) else { continue }
             data.append(d); data.append(0x0A)
         }

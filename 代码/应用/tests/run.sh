@@ -6,6 +6,7 @@
 # 每一段都跑完再汇总：前面有失败，后面照跑，最后列出哪几段没过
 D="${0:A:h:h}"; P="${D:h}/原型"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export ECHO_TEST_DIR="$T/support"   # 测试程序的缓存目录（EchoLibrary.supportDir），跑完一起删
+export ECHO_APP_VERSION=$(sed -nE 's/^VERSION=([0-9.]+).*/\1/p' "$D/build.sh")   # 升级转换的到期提醒按它算
 export ECHO_NOW=2026-11-21T00:00:00Z   # 「现在」固定，按保留期限换占位的结果每次一样（原型和测试程序都读它）
 source "$D/tools/swift-env.sh" "$T" || exit 1
 typeset -F SECONDS
