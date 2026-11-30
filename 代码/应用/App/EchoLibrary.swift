@@ -1,5 +1,5 @@
 // 会话列表：读备份目录下所有电脑的会话，按会话目录（cwd）排成多级目录树。
-// 每个会话的标题、时间、项目路径要扫一遍文件才知道，按「路径 + 大小 + 修改时间」缓存在 ~/Library/Application Support/回响/。
+// 每个会话的标题、时间、项目路径要扫一遍文件才知道，按「路径 + 大小 + 修改时间」缓存在本机索引库里（EchoCache）。
 import Foundation
 
 struct EchoSessionMeta: Codable, Hashable {
@@ -352,8 +352,7 @@ enum EchoLibrary {
     static func scan(backupRoot: URL, skipCloud: Bool) -> EchoScanResult {
         scanLock.lock(); defer { scanLock.unlock() }
         let fm = FileManager.default
-        let cacheURL = supportDir.appendingPathComponent("会话列表缓存2.json")   // 2：加了空会话标记，旧缓存里没有，换个文件重扫一遍
-        var cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoScanCache.self, from: $0) } ?? EchoScanCache()
+        var cache = EchoScanCache(entries: EchoCache.load("列表", as: EchoScanCache.Entry.self))
         var fresh = EchoScanCache()
         var out: [EchoSession] = []
         // 只跳过名字以「.」开头的，不按系统的隐藏标记跳：备份改名后可能还带着临时文件的隐藏标记（11-21 本会话就这样从列表里消失过）
@@ -419,7 +418,7 @@ enum EchoLibrary {
             out.append(EchoSession(url: it.f, sessionId: sid, computer: it.c.lastPathComponent, size: it.stamp.size, meta: meta, app: it.app))
         }
         cache = fresh
-        if let d = try? JSONEncoder().encode(cache) { try? d.write(to: cacheURL, options: .atomic) }
+        EchoCache.save("列表", cache.entries)
         return EchoScanResult(sessions: EchoMerge.apply(out), waiting: waiting)   // 几台电脑上的同一个会话只留一份
     }
 

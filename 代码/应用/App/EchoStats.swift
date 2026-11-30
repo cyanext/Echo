@@ -457,12 +457,7 @@ enum EchoStats {
 
     /// skipCloud：会话文件或它的子代理记录只在 iCloud 云端、缓存里又没有的，这次不算，记进 waiting 并叫 iCloud 下载（应用里用，见 EchoCloud）
     static func build(_ sessions: [EchoSession], deleted: [EchoDeletedSession] = [], skipCloud: Bool) -> (data: Data, waiting: [String]) {
-        // 缓存的结构变了就换文件名，旧名字的直接删，不迁移：全部从备份重算
-        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存7.json")
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: EchoLibrary.supportDir.path)) ?? [] where name.hasPrefix("总览缓存") && name != cacheURL.lastPathComponent {
-            try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent(name))
-        }
-        let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoStatsCache.self, from: $0) } ?? EchoStatsCache()
+        let cache = EchoStatsCache(entries: EchoCache.load("总览", as: EchoStatsCache.Entry.self))
         var fresh = EchoStatsCache()
         var list: [[String: Any]] = []
         // 缓存里没有、或文件变了的，并发读（第一次打开时一百多个文件，一个个读要十几秒）
@@ -521,7 +516,7 @@ enum EchoStats {
             one["z"] = s.size   // 备份文件多大：备份页的「备份趋势」按会话开始那周累加
             list.append(one)
         }
-        if let d = try? JSONEncoder().encode(fresh) { try? d.write(to: cacheURL, options: .atomic) }
+        EchoCache.save("总览", fresh.entries)
         // 删掉的会话照算；从废纸篓放回来的（同一台电脑、同一个会话 ID 又读到了）用读到的，不算两遍
         let live = Set(sessions.map { $0.computer + "/" + $0.sessionId })
         let gone = deleted.filter { !live.contains($0.c + "/" + $0.sid) && !$0.days.isEmpty }
