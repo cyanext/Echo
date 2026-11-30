@@ -1,5 +1,5 @@
 // 会话列表：读备份目录下所有电脑的会话，按会话目录（cwd）排成多级目录树。
-// 每个会话的标题、时间、项目路径要扫一遍文件才知道，按「路径 + 大小 + 修改时间」缓存在 ~/Library/Application Support/回响/。
+// 每个会话的标题、时间、项目路径要扫一遍文件才知道，按「路径 + 大小 + 修改时间」缓存在本机索引库里（EchoCache）。
 import Foundation
 
 struct EchoSessionMeta: Codable, Hashable {
@@ -210,7 +210,7 @@ enum EchoSessionScan {
     private static let needleCodexUser = Array("\"role\":\"user\"".utf8), needleCodexAsst = Array("\"role\":\"assistant\"".utf8)
     private static let needleMeta = Array("\"type\":\"session_meta\"".utf8)
 
-    /// Codex 的会话：项目路径、会话 ID 取 session_meta；起止时间、第一句话和 EchoExport.exportCodex 一致。标题在扫列表时另按 session_index.jsonl 换
+    /// Codex 的会话：项目路径、会话 ID 取 session_meta；起止时间、第一句话和 EchoExport.codexConversation 一致。标题在扫列表时另按 session_index.jsonl 换
     static func readCodex(_ url: URL) throws -> EchoSessionMeta {
         var m = EchoSessionMeta(), firstUser = "", hasAI = false
         try EchoLines.each(url) { line in
@@ -352,8 +352,7 @@ enum EchoLibrary {
     static func scan(backupRoot: URL, skipCloud: Bool) -> EchoScanResult {
         scanLock.lock(); defer { scanLock.unlock() }
         let fm = FileManager.default
-        let cacheURL = supportDir.appendingPathComponent("会话列表缓存2.json")   // 2：加了空会话标记，旧缓存里没有，换个文件重扫一遍
-        var cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoScanCache.self, from: $0) } ?? EchoScanCache()
+        var cache = EchoScanCache(entries: EchoCache.load("列表", as: EchoScanCache.Entry.self))
         var fresh = EchoScanCache()
         var out: [EchoSession] = []
         // 只跳过名字以「.」开头的，不按系统的隐藏标记跳：备份改名后可能还带着临时文件的隐藏标记（11-21 本会话就这样从列表里消失过）
@@ -367,28 +366,30 @@ enum EchoLibrary {
         for c in list(backupRoot, [.isDirectoryKey]) {
             // Claude：claude/projects/<文件夹编码>/<会话ID>.jsonl。同一个会话在这台电脑的两个文件夹编码下都有时
             // （同步到本机时选了别的文件夹，原来那份备份还在）只留最后写过的那份，旧的那份不会再变
-            var newest: [String: Item] = [:]
-            for r in EchoLayout.sessionRoots(c) where r.source == .claude {
-                let moved = EchoMoved.load(r.root.deletingLastPathComponent())   // 挪过文件夹的会话按新文件夹显示
-                for p in list(r.root) {
-                    for f in list(p, Array(keys)) where f.pathExtension == "jsonl" {
+            var newest: [String: Item] = [:], codex: [Item] = []
+            for r in EchoLayout.sessionRoots(c) {
+                switch r.source {
+                case .claude:
+                    let moved = EchoMoved.load(r.root.deletingLastPathComponent())   // 挪过文件夹的会话按新文件夹显示
+                    for p in list(r.root) {
+                        for f in list(p, Array(keys)) where f.pathExtension == "jsonl" {
+                            guard let v = try? f.resourceValues(forKeys: keys) else { continue }
+                            let it = Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved)
+                            if let o = newest[f.lastPathComponent], o.stamp.mtime >= it.stamp.mtime { continue }
+                            newest[f.lastPathComponent] = it
+                        }
+                    }
+                case .codex:
+                    // Codex：codex/sessions/年/月/日/rollout-….jsonl
+                    let codexMoved = EchoMoved.load(r.root.deletingLastPathComponent())   // 移动过的 Codex 会话（只改了 Codex 的记录）按新文件夹显示
+                    let en = fm.enumerator(at: r.root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+                    for case let f as URL in en?.allObjects ?? [] where f.pathExtension == "jsonl" {
                         guard let v = try? f.resourceValues(forKeys: keys) else { continue }
-                        let it = Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: moved)
-                        if let o = newest[f.lastPathComponent], o.stamp.mtime >= it.stamp.mtime { continue }
-                        newest[f.lastPathComponent] = it
+                        codex.append(Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: codexMoved, app: .codex))
                     }
                 }
             }
-            items += newest.values.sorted { $0.f.path < $1.f.path }
-            // Codex：codex/sessions/年/月/日/rollout-….jsonl
-            for r in EchoLayout.sessionRoots(c) where r.source == .codex {
-                let codexMoved = EchoMoved.load(r.root.deletingLastPathComponent())   // 移动过的 Codex 会话（只改了 Codex 的记录）按新文件夹显示
-                let en = fm.enumerator(at: r.root, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
-                for case let f as URL in en?.allObjects ?? [] where f.pathExtension == "jsonl" {
-                    guard let v = try? f.resourceValues(forKeys: keys) else { continue }
-                    items.append(Item(f: f, c: c, stamp: EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0), moved: codexMoved, app: .codex))
-                }
-            }
+            items += newest.values.sorted { $0.f.path < $1.f.path } + codex
         }
         var titles: [String: [String: String]] = [:]   // 电脑 → Codex 的会话名
         for it in items where it.app == .codex && titles[it.c.path] == nil { titles[it.c.path] = EchoSessionScan.codexTitles(EchoLayout.dir(it.c, .codex)) }
@@ -396,7 +397,10 @@ enum EchoLibrary {
         let metas = EchoParallel.map(items) { it -> EchoSessionMeta? in
             if let e = cache.entries[it.f.path], e.stamp == it.stamp { return e.meta }
             if skipCloud, EchoCloud.isPlaceholder(it.f.path) { return nil }
-            return try? (it.app == .codex ? EchoSessionScan.readCodex(it.f) : EchoSessionScan.read(it.f))
+            switch it.app {
+            case .claude: return try? EchoSessionScan.read(it.f)
+            case .codex: return try? EchoSessionScan.readCodex(it.f)
+            }
         }
         if skipCloud {
             waiting = zip(items, metas).filter { $1 == nil && EchoCloud.isPlaceholder($0.f.path) }.map(\.0.f.path)
@@ -414,7 +418,7 @@ enum EchoLibrary {
             out.append(EchoSession(url: it.f, sessionId: sid, computer: it.c.lastPathComponent, size: it.stamp.size, meta: meta, app: it.app))
         }
         cache = fresh
-        if let d = try? JSONEncoder().encode(cache) { try? d.write(to: cacheURL, options: .atomic) }
+        EchoCache.save("列表", cache.entries)
         return EchoScanResult(sessions: EchoMerge.apply(out), waiting: waiting)   // 几台电脑上的同一个会话只留一份
     }
 

@@ -1,5 +1,5 @@
-// 回归测试：瘦身、消息显示和原型（代码/原型/slim.py、export.py）的结果一致，备份挑文件的规则。
-// 由 tests/run.sh 编译运行：test <会话.jsonl> <原型瘦身结果> <原型 data.js>；test --rules <假会话>
+// 回归测试：备份、改名、删除、移动、ech、总览这些规则（test --rules），瘦身和消息显示对照预期文件（test --expect）。
+// 由 tests/run.sh 编译运行
 // 手动验收全量备份：test --backup <临时目录>（把本机会话备份到临时目录，跑两遍看耗时）
 import Foundation
 import AppKit
@@ -140,10 +140,8 @@ enum EchoTests {
             }
             for s in list where s.url.lastPathComponent.hasPrefix(a[3]) { print("  \(s.url.lastPathComponent)：标题「\(s.meta.title)」，项目 \(s.projectPath)，开始 \(s.meta.start)") }
         }
-        else if a.count == 4, a[1] == "--slim-compare" { try compare(URL(fileURLWithPath: a[2]), slimmed: URL(fileURLWithPath: a[3]), dataJS: nil) }   // 只比瘦身（Codex 会话等）
-        else if a.count == 4, a[1] == "--export" { try compareExport(URL(fileURLWithPath: a[2]), dataJS: URL(fileURLWithPath: a[3])) }
-        else if a.count == 4 { try compare(URL(fileURLWithPath: a[1]), slimmed: URL(fileURLWithPath: a[2]), dataJS: URL(fileURLWithPath: a[3])) }
-        else { print("用法：test <会话.jsonl> <原型瘦身结果> <原型 data.js> 或 test --rules"); exit(2) }
+        else if a.count >= 4, a[1] == "--expect" { try expectTest(URL(fileURLWithPath: a[2]), URL(fileURLWithPath: a[3]), update: a.contains("--update")) }
+        else { print("用法：test --rules <假会话> [组名…] 或 test --expect <样例目录> <预期目录> [--update]"); exit(2) }
         if failed > 0 { print("失败 \(failed) 项"); exit(1) }
     }
 
@@ -725,11 +723,44 @@ enum EchoTests {
             + bash("echo git commit 不算")
             + bash("git commit -m \"改了点东西\"", result: "[main 9affe6e] 改了点东西\n 2 files changed, 3 insertions(+)")
         try text.write(to: f, atomically: true, encoding: .utf8)
-        let turns = try EchoExport.export(f, computer: "x", withLines: true)["turns"] as! [[String: Any]]
+        let turns = try EchoExport.conversation(f, computer: "x").turns
         let g = Set(EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: "/x")))
         let want: Set<String> = ["m:总览：合计行不铺底，「合计」两个字用主色", "m:v0.7.1 整体提速", "m:修复 \\\"引号\\\" 的说明", "m:改了点东西", "9affe6e"]
         check(g == want, "提交挂会话：应取出 \(want.sorted())，实际 \(g.sorted())")
         check(EchoStats.commitKey("  一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十多出来\n正文") == "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十", "提交说明取第一行前 30 字")
+        // 给网页的提交（要点栏用）：和 ech 同一套规则，说明取第一行；没提交成的、只是提到 git commit 的、合并提交不给
+        func web(_ cmd: String, _ result: String = "", error: Bool = false) -> (String?, String?) {
+            let t = EchoTranscript(meta: .init(cwd: "/x"), turns: [EchoTurn(role: .assistant, ts: "2026-11-20T01:00:00Z", blocks: [EchoBlock(kind: .tool, name: "Bash", input: ["command": cmd], result: result, isError: error, line: 1)], line: 1)])
+            let b = (((t.webJSON()["turns"] as! [[String: Any]])[0]["blocks"]) as! [[String: Any]])[0]
+            return (b["commit"] as? String, b["ver"] as? String)
+        }
+        let cases: [(String, String, Bool, String?, String?, String)] = [
+            ("git -c core.quotepath=off commit -q -m \"立项：方案\n\n正文\" && git log", "", false, "立项：方案", nil, "-m 双引号取第一行"),
+            ("git commit -qam '单引号说明'", "", false, "单引号说明", nil, "-am 单引号"),
+            ("cd x && git add -A && git commit -q -m \"$(cat <<'EOF'\n0.4.0：heredoc\n\n正文\nEOF\n)\"", "", false, "0.4.0：heredoc", "0.4.0", "-m 里套 heredoc"),
+            ("git commit -m \"x\"", "nothing to commit, working tree clean", false, nil, nil, "没东西可提交不算"),
+            ("git commit -m \"x\"", "error", true, nil, nil, "出错的不算"),
+            ("grep -c 'git commit' a.log", "", false, nil, nil, "参数里提到的 git commit 不算"),
+            ("python3 - <<'EOF'\ns = '''\ngit commit -m \"假的\"\n'''\nEOF", "", false, nil, nil, "heredoc 脚本里写到的 git commit 不算"),
+            ("git commit -F - <<EOF\n0.5.0：标准输入\nEOF", "", false, "0.5.0：标准输入", "0.5.0", "-F - heredoc"),
+            ("git log --grep commit", "", false, nil, nil, "git log 不算"),
+            ("for n in a b; do git commit -m \"$n：放进仓库\"; done", "", false, nil, nil, "说明是变量的不算"),
+            ("git commit -m \"Merge origin/main into lib-v0.8.0\"", "", false, nil, nil, "合并提交不给"),
+            ("git commit -m \"后台接口 v0.14.2：认人\"", "", false, "后台接口 v0.14.2：认人", "后台接口 0.14.2", "模块加版本号"),
+            ("git commit -m \"统一文件查看页拆到文件管理 v0.4.0\"", "", false, "统一文件查看页拆到文件管理 v0.4.0", nil, "说明中间的版本号不算（和 ech 分段一样）"),
+        ]
+        for (cmd, result, error, msg, ver, what) in cases {
+            let (m, v) = web(cmd, result, error: error)
+            check(m == msg && v == ver, "给网页的提交 \(what)：\(String(describing: m)) \(String(describing: v))")
+        }
+        for (label, want) in [("0.1.0：备份和浏览会话", "0.1.0"), ("需求：v0.2.2 右键给同事授权", "0.2.2"), ("v0.3.1 回收站改为最近删除", "0.3.1"), ("NAS 网站 v0.3.1：回收站", "NAS 网站 0.3.1"),
+                              ("site-v0.3.0 合并", "site 0.3.0"), ("方案：论文知识库 v0.1 架构方案", "论文知识库 0.1"), ("v0.2：初版跑通", "0.2"),
+                              ("0.3.0：版本号兼容 v0.1，版本之后的无版本提交并进这个版本", "0.3.0")] {
+            check(EchoIndex.versionKey(label) == want, "版本号「\(label)」应为 \(want)：\(String(describing: EchoIndex.versionKey(label)))")
+        }
+        for label in ["改注释", "模型从 3.5 升到 4.0", "方案：架构图箭头改为数据流向，v0.1 架构设计、v0.2 初版跑通"] {
+            check(EchoIndex.versionKey(label) == nil, "「\(label)」不该认出版本号")
+        }
     }
 
     static func cleanTest() throws {
@@ -881,7 +912,7 @@ enum EchoTests {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("回响分段测试.jsonl")
         try rows.joined(separator: "\n").write(to: u, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: u) }
-        let turns = try EchoExport.export(u, computer: "x", withLines: true)["turns"] as! [[String: Any]]
+        let turns = try EchoExport.conversation(u, computer: "x").turns
         let segs = EchoIndex.segments(turns)
         check(segs.map(\.kind) == ["开头", "版本后", "跨天", "压缩"], "分段不对：\(segs.map(\.kind))")
         check(segs.first?.vers == ["0.1.0"] && segs.first?.l1 == 2, "第 1 段应在第 2 行的版本提交结束：\(segs.first.map { "\($0.vers) \($0.l1)" } ?? "")")
@@ -902,8 +933,8 @@ enum EchoTests {
         check(EchoCLI.canonical("公共层 0.13.5", mods) == "公共层 0.13.5" && EchoCLI.canonical("0.8.1", mods) == "0.8.1", "本来就是模块名的、没有模块名的不动")
         check(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]) == "文件管理 0.17.2 至 0.18.0（4 个）、公共层 0.13.5、0.8.1", "版本应按模块合起来写：\(EchoCLI.versText(["文件管理 0.17.2", "公共层 0.13.5", "文件管理 0.17.3", "文件管理 0.17.4", "文件管理 0.18.0", "0.8.1"]))")
         // 会话里做的提交：按输出记提交号和说明，cd、git -C 到哪算哪，没提交成的不记，输出没了的按命令里的说明记
-        func tool(_ cmd: String, _ result: String, error: Bool = false) -> [String: Any] {
-            ["role": "assistant", "ts": "2026-11-20T02:01:00Z", "line": 2, "blocks": [["kind": "tool", "name": "Bash", "input": ["command": cmd], "result": result, "isError": error, "line": 2] as [String: Any]]]
+        func tool(_ cmd: String, _ result: String, error: Bool = false) -> EchoTurn {
+            EchoTurn(role: .assistant, ts: "2026-11-20T02:01:00Z", blocks: [EchoBlock(kind: .tool, name: "Bash", input: ["command": cmd], result: result, isError: error, line: 2)], line: 2)
         }
         let cs = EchoIndex.commits([
             tool("cd /Users/other/code/甲/.worktrees/分支 && git add -A && git commit -m \"v0.2.0 第二版\"", "[分支 abc1234def] v0.2.0 第二版\n 2 files changed, 3 insertions(+)"),
@@ -1367,9 +1398,9 @@ enum EchoTests {
         for f in try EchoBackup.claudeItems(src) where f.rel.hasSuffix("旧的.jsonl") || f.rel.hasSuffix("变了.jsonl") { record.files[f.rel] = f.stamp }
         try record.save(dir.appendingPathComponent("备份记录.json"))
         try put("-p/变了.jsonl", line("变了", "备份过") + line("变了", "又聊了一句"))
-        let got = Set(EchoBackup.pending([(.claude, dir)], claude: src).map(\.sid))
+        let got = Set(EchoBackup.pending([(.claude, dir)], origins: [.claude: src]).map(\.sid))
         check(got == ["变了", "新开"], "没备份的会话：变了的、新开的算，没变的、空会话、子代理记录不算，实际 \(got.sorted())")
-        check(EchoBackup.pending([], claude: src).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
+        check(EchoBackup.pending([], origins: [.claude: src]).isEmpty, "没备份的会话：没勾选要备份的应用时不提醒")
     }
 
     /// 在设置里选备份位置：选进了某台电脑的备份文件夹、或里面 claude/ 这一级时，改用放各台电脑的那一级；
@@ -1632,50 +1663,39 @@ enum EchoTests {
         print("  截图 \(out.lastPathComponent)")
     }
 
-    static func lines(_ url: URL) throws -> [Data] {
-        var out: [Data] = []
-        try EchoLines.each(url) { out.append(Data(buffer: $0)) }
-        return out
-    }
-
-    static func compare(_ src: URL, slimmed: URL, dataJS: URL?) throws {
-        let name = src.lastPathComponent
-        // 瘦身：行数一样；原型原样写出的行逐字节一样，改写过的行解析后一样
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("echo-test-\(getpid()).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmp) }
+    /// 瘦身和消息显示对照预期文件（tests/expected/）：每个样例瘦身的结果逐字节一样，整理出的对话（原会话和瘦身后的各一份）一样。
+    /// 规则只在 Swift 里写，改了规则用 --update 重新生成，预期文件的改动就是规则的变化，提交前看一遍
+    static func expectTest(_ fixtures: URL, _ expected: URL, update: Bool) throws {
+        let fm = FileManager.default
         var policy = EchoPolicy()
         if let n = ProcessInfo.processInfo.environment["ECHO_NOW"], let d = EchoTime.parse(n) { policy.now = d }
-        let stats = try EchoSlim.slimFile(src, to: tmp, policy: policy)
-        let mine = try lines(tmp), theirs = try lines(slimmed), orig = try lines(src)
-        check(mine.count == theirs.count, "\(name) 瘦身后行数 \(mine.count)，原型 \(theirs.count)")
-        for (n, (m, t)) in zip(mine, theirs).enumerated() where m != t {
-            let pm = try? JSONSerialization.jsonObject(with: m) as? NSDictionary
-            let pt = try? JSONSerialization.jsonObject(with: t) as? NSDictionary
-            check(pm != nil && pm == pt, "\(name) 瘦身第 \(n + 1) 行和原型不一致")
+        try fm.createDirectory(at: expected, withIntermediateDirectories: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent("echo-expect-\(getpid())")   // 瘦身结果用样例的文件名（会话 ID 取文件名）
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        func shown(_ u: URL) throws -> Data {
+            try JSONSerialization.data(withJSONObject: try EchoExport.conversation(u, computer: "测试机").json(), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         }
-        let origSet = Set(orig)
-        let kept = mine.filter { origSet.contains($0) }.count
-        let raw = theirs.filter { origSet.contains($0) }.count
-        check(kept >= raw, "\(name) 原样保留的行 \(kept)，原型 \(raw)")
-        print("  瘦身 \(name)：\(orig.count) 行 → \(mine.count) 行，去掉请求记录 \(stats.droppedLines) 行，改写 \(stats.changedLines) 行")
-
-        if let dataJS { try compareExport(src, dataJS: dataJS) }
-    }
-
-    /// 消息显示：整理结果和原型完全一样
-    static func compareExport(_ src: URL, dataJS: URL) throws {
-        let name = src.lastPathComponent
-        var js = try String(contentsOf: dataJS, encoding: .utf8)
-        js = String(js.dropFirst("window.SESSION = ".count))
-        js = String(js.dropLast(2))
-        let expect = try JSONSerialization.jsonObject(with: Data(js.utf8)) as! NSDictionary
-        let got = try EchoExport.export(src, computer: "测试机") as NSDictionary
-        if got != expect {
-            let gt = (got["turns"] as! [NSDictionary]), et = (expect["turns"] as! [NSDictionary])
-            check(false, "\(name) 整理结果和原型不一致：meta 一致 \(got["meta"] as! NSDictionary == expect["meta"] as! NSDictionary)，消息 \(gt.count) / \(et.count)")
-            for (n, (g, e)) in zip(gt, et).enumerated() where g != e { print("    第 \(n + 1) 条：\(g)\n    原型：\(e)"); break }
+        /// 和预期一样吗；不一样时写出第几行开始不同。update 时直接换成这次的
+        func same(_ got: Data, _ name: String) {
+            let f = expected.appendingPathComponent(name)
+            if update { try? got.write(to: f); return }
+            guard let want = try? Data(contentsOf: f) else { check(false, "没有预期文件 \(name)，先用 --update 生成"); return }
+            guard got != want else { return }
+            let g = String(decoding: got, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            let w = String(decoding: want, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            let n = (0..<min(g.count, w.count)).first { g[$0] != w[$0] } ?? min(g.count, w.count)
+            check(false, "\(name) 和预期不一样，从第 \(n + 1) 行起：\(n < g.count ? String(g[n].prefix(160)) : "（没有了）")\n    预期：\(n < w.count ? String(w[n].prefix(160)) : "（没有了）")")
         }
-        print("  显示 \(name)：\((got["turns"] as! [Any]).count) 条消息，标题「\((got["meta"] as! NSDictionary)["title"]!)」")
+        let files = ((try? fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jsonl" }.sorted { $0.path < $1.path }
+        for f in files {
+            let base = f.deletingPathExtension().lastPathComponent, tmp = dir.appendingPathComponent(f.lastPathComponent)
+            try EchoSlim.slimFile(f, to: tmp, policy: policy)
+            same(try Data(contentsOf: tmp), base + ".瘦身.jsonl")
+            same(try shown(f), base + ".显示.json")
+            same(try shown(tmp), base + ".瘦身后显示.json")   // 备份里的样子（占位）也要整理得对
+        }
+        print("  对照预期 \(files.count) 个样例" + (update ? "，已重新生成" : ""))
     }
 
     static func backup(_ dir: URL) throws {

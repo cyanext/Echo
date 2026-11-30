@@ -87,9 +87,11 @@ final class EchoStmt {
 enum EchoIndex {
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("索引.sqlite") }
     /// 表结构改了就加一，旧索引整个重建
-    static let schemaVersion = "7"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
+    static let schemaVersion = "9"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
                                      // 6：files 记行数和开头、末尾的校验（lines、sig），备份文件只在末尾变长时只换新增的行；
-                                     // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘
+                                     // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘；
+                                     // 8：会话列表、总览、存储页按文件读出的结果也存进来（cache 表），不再各写一个 JSON 文件；
+                                     // 9：认提交时先去掉 heredoc 的内容（脚本里写到的 git commit 不算），-F - 的说明从 heredoc 取
     /// 一行进索引的字最多多长：贴进来的长文按前面这些字搜
     static let maxText = 8000
 
@@ -104,9 +106,9 @@ enum EchoIndex {
 
     // MARK: 从整理好的会话取行
 
-    /// 整理结果（EchoExport.export withLines）里要进索引的行：我的消息、阶段总结、斜杠命令、回复文字、工具调用一行概述。
+    /// 整理好的会话（EchoExport.conversation）里要进索引的行：我的消息、阶段总结、斜杠命令、回复文字、工具调用一行概述。
     /// 系统注入的消息、思考过程、工具输出不进
-    static func rows(_ turns: [[String: Any]]) -> [Row] {
+    static func rows(_ turns: [EchoTurn]) -> [Row] {
         var out: [Row] = []
         func add(_ line: Int, _ role: String, _ ts: String, _ text: String) {
             let t = text.trimmed
@@ -114,22 +116,20 @@ enum EchoIndex {
             out.append(Row(line: line, role: role, ts: ts, text: String(t.prefix(maxText))))
         }
         for t in turns {
-            let role = t["role"] as? String ?? "", ts = t["ts"] as? String ?? "", line = t["line"] as? Int ?? 0
-            switch role {
-            case "user": add(line, "我", ts, t["text"] as? String ?? "")
-            case "summary": add(line, "总结", ts, t["text"] as? String ?? "")
-            case "recap": add(line, "回顾", ts, t["text"] as? String ?? "")
-            case "command": add(line, "命令", ts, t["text"] as? String ?? "")
-            case "assistant":
-                for b in t["blocks"] as? [[String: Any]] ?? [] {
-                    let bl = b["line"] as? Int ?? line
-                    switch b["kind"] as? String {
-                    case "text": add(bl, "AI", ts, b["text"] as? String ?? "")
-                    case "tool": add(bl, "工具", ts, toolLine(b["name"] as? String ?? "", b["input"]))
-                    default: break
+            switch t.role {
+            case .user: add(t.line, "我", t.ts, t.text)
+            case .summary: add(t.line, "总结", t.ts, t.text)
+            case .recap: add(t.line, "回顾", t.ts, t.text)
+            case .command: add(t.line, "命令", t.ts, t.text)
+            case .assistant:
+                for b in t.blocks {
+                    switch b.kind {
+                    case .text: add(b.line, "AI", t.ts, b.text)
+                    case .tool: add(b.line, "工具", t.ts, toolLine(b.name, b.input))
+                    case .thinking: break
                     }
                 }
-            default: break
+            case .system: break
             }
         }
         return out.sorted { $0.line < $1.line }
@@ -188,7 +188,8 @@ enum EchoIndex {
 
     /// 一行工具调用里提交的版本
     static func versions(_ r: Row) -> [String] {
-        r.role == "工具" ? EchoStats.commitTexts(in: r.text).compactMap(versionKey) : []
+        guard r.role == "工具", let sp = r.text.firstIndex(of: " ") else { return [] }   // 工具调用那一行是「工具名 命令」
+        return EchoStats.commitTexts(in: String(r.text[r.text.index(after: sp)...])).compactMap(versionKey)
     }
 
     /// 北京时间的日期（2026-11-22），分段按它跨天
@@ -204,7 +205,7 @@ enum EchoIndex {
     /// 分段：阶段总结开始新的一段（压缩点）；一个版本最后一次提交结束这一段，下一行开始新的一段（和要点栏一样，提交是这一版的终点）；
     /// 北京时间跨天后我的第一句话开始新的一段。每段记起止行、起止时间、这一段里提交的版本、第一句话：
     /// 有回顾时取最后一条回顾，没有时取我说的第一句（Codex 的阶段总结也算），这一句不到 6 个字时取这一段最后一句回复
-    static func segments(_ turns: [[String: Any]]) -> [Seg] {
+    static func segments(_ turns: [EchoTurn]) -> [Seg] {
         let rs = rows(turns)
         // 每个版本最后一次提交在哪一行
         var lastOf: [String: Int] = [:]
@@ -266,12 +267,12 @@ enum EchoIndex {
     /// 输出里有「[分支 提交号] 说明」时按输出记（一条命令提交几次的都有）；提交时不出输出（-q）、输出被清理了的按命令里的说明记，
     /// 输出里有 git log 打出的同一条说明时带上提交号；输出写明没提交成（没有改动、出错）的不记。
     /// 文件夹：cd 到哪就是哪，后面的命令接着算；括号里的 cd 只管这条命令里它后面的提交；git -C 只管紧跟的那一次；都没有时是会话的文件夹
-    static func commits(_ turns: [[String: Any]], cwd: String) -> [CommitRow] {
+    static func commits(_ turns: [EchoTurn], cwd: String) -> [CommitRow] {
         var out: [CommitRow] = [], dir = cwd
-        for t in turns where t["role"] as? String == "assistant" {
-            let ts = t["ts"] as? String ?? ""
-            for b in t["blocks"] as? [[String: Any]] ?? [] where b["kind"] as? String == "tool" {
-                let cmd = command(b["input"])
+        for t in turns where t.role == .assistant {
+            let ts = t.ts
+            for b in t.blocks where b.kind == .tool {
+                let cmd = command(b.input)
                 guard !cmd.isEmpty else { continue }
                 let ns = cmd as NSString
                 let made = EchoStats.commitMatches(in: cmd)
@@ -300,15 +301,15 @@ enum EchoIndex {
                     }
                 }
                 guard !made.isEmpty else { continue }
-                let line = b["line"] as? Int ?? t["line"] as? Int ?? 0
-                let result = b["result"] as? String ?? ""
+                let line = b.line
+                let result = b.result ?? ""
                 let rs = result as NSString, all = NSRange(location: 0, length: rs.length)
                 let hits = commitLine.matches(in: result, range: all)
                 if !hits.isEmpty {
                     for (i, h) in hits.enumerated() {
                         out.append(CommitRow(line: line, ts: ts, hash: String(rs.substring(with: h.range(at: 1)).prefix(7)), subject: rs.substring(with: h.range(at: 2)).trimmed, dir: dirs[min(i, dirs.count - 1)]))
                     }
-                } else if !(b["isError"] as? Bool ?? false), !["nothing to commit", "nothing added to commit", "no changes added to commit", "fatal:", "error:"].contains(where: result.contains) {
+                } else if !b.isError, !["nothing to commit", "nothing added to commit", "no changes added to commit", "fatal:", "error:"].contains(where: result.contains) {
                     var logged: [String: String] = [:]   // 说明 → git log 打出的提交号
                     for m in logLine.matches(in: result, range: all) { logged[EchoStats.commitKey(rs.substring(with: m.range(at: 2)))] = String(rs.substring(with: m.range(at: 1)).prefix(7)) }
                     for (i, x) in made.enumerated() {
@@ -359,7 +360,7 @@ enum EchoIndex {
         try db.rows("SELECT v FROM meta WHERE k='schema'") { ver = $0.text(0) }
         if ver != schemaVersion {
             try db.exec("""
-            DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS segs; DROP TABLE IF EXISTS lines; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS commits;
+            DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS segs; DROP TABLE IF EXISTS cache; DROP TABLE IF EXISTS lines; DROP TABLE IF EXISTS fts; DROP TABLE IF EXISTS commits;
             DROP TRIGGER IF EXISTS lines_ai; DROP TRIGGER IF EXISTS lines_ad;
             CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime REAL, sid TEXT, app TEXT, computer TEXT,
                                title TEXT, cwd TEXT, start TEXT, end TEXT, lines INTEGER, sig TEXT);
@@ -370,6 +371,7 @@ enum EchoIndex {
             CREATE TABLE lines(id INTEGER PRIMARY KEY, fid INTEGER, line INTEGER, role TEXT, ts TEXT, text TEXT);
             CREATE INDEX lines_fid ON lines(fid, line);
             CREATE INDEX lines_role ON lines(role, ts);
+            CREATE TABLE cache(kind TEXT, path TEXT, data TEXT, PRIMARY KEY(kind, path));
             CREATE VIRTUAL TABLE fts USING fts5(text, content='lines', content_rowid='id', tokenize='trigram');
             CREATE TRIGGER lines_ai AFTER INSERT ON lines WHEN new.role <> '工具' BEGIN INSERT INTO fts(rowid, text) VALUES (new.id, new.text); END;
             CREATE TRIGGER lines_ad AFTER DELETE ON lines WHEN old.role <> '工具' BEGIN INSERT INTO fts(fts, rowid, text) VALUES('delete', old.id, old.text); END;
@@ -377,6 +379,8 @@ enum EchoIndex {
             """)
             // 删行、换行空出来的页不留在文件里（旧索引有三成是空页）：结构换了的这次整理一遍，之后每次更新完还回去
             try db.exec("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
+            // 以前各写一个 JSON 文件的缓存，现在在 cache 表里
+            for name in ["会话列表缓存2.json", "总览缓存7.json", "存储缓存.json"] { try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent(name)) }
         }
         return db
     }
@@ -426,8 +430,7 @@ enum EchoIndex {
         }
         struct Built { var s: EchoSession; var size: Int; var mtime: Double; var from: Int; var rows: [Row]; var segs: [Seg]; var commits: [CommitRow]; var lines: Int; var sig: String }
         let built: [Built?] = EchoParallel.map(todo) { x in
-            guard let d = try? EchoExport.export(x.s.url, computer: x.s.computer, withLines: true),
-                  let turns = d["turns"] as? [[String: Any]] else { return nil }
+            guard let turns = try? EchoExport.conversation(x.s.url, computer: x.s.computer).turns else { return nil }
             var n = 0
             try? EchoLines.each(x.s.url) { _ in n += 1 }
             return Built(s: x.s, size: x.size, mtime: x.mtime, from: x.from, rows: rows(turns), segs: segments(turns), commits: commits(turns, cwd: x.s.meta.cwd),
@@ -476,6 +479,13 @@ enum EchoIndex {
             try? db.exec("ROLLBACK")
             throw error
         }
+        // 全文索引一次次增删后碎片很多（11-30 实测重建完 205 MB，整理后 55 MB）：重建了一大批、或一天没整理过时整理一次（约 3 秒），再把空页还给磁盘
+        var optimized = 0.0
+        try? db.rows("SELECT v FROM meta WHERE k='optimized'") { optimized = Double($0.text(0)) ?? 0 }
+        let now = Date().timeIntervalSince1970
+        if r.changed >= 100 || (r.changed > 0 && now - optimized > 86400) {
+            try? db.exec("INSERT INTO fts(fts) VALUES('optimize'); INSERT OR REPLACE INTO meta VALUES('optimized', '\(now)')")
+        }
         try? db.exec("PRAGMA incremental_vacuum")
         r.seconds = Date().timeIntervalSince(t0)
         return r
@@ -498,6 +508,37 @@ enum EchoIndex {
         var v: Double?
         try? db.rows("SELECT v FROM meta WHERE k='updated'") { v = Double($0.text(0)) }
         return v.map { Date(timeIntervalSince1970: $0) }
+    }
+}
+
+// MARK: 按文件的缓存
+
+/// 会话列表、总览、存储页各自从备份文件读出的结果（kind 分开），按文件路径存在索引库的 cache 表里；值里自己带着文件的大小和修改时间，
+/// 用的地方比对，没变就不再读。索引结构换了整个重建时一起清空
+enum EchoCache {
+    static func load<T: Decodable>(_ kind: String, as: T.Type) -> [String: T] {
+        guard let db = try? EchoIndex.open() else { return [:] }
+        try? db.exec("PRAGMA busy_timeout=60000")
+        let dec = JSONDecoder()
+        var out: [String: T] = [:]
+        try? db.rows("SELECT path, data FROM cache WHERE kind=?", [kind]) { r in
+            if let v = try? dec.decode(T.self, from: Data(r.text(1).utf8)) { out[r.text(0)] = v }
+        }
+        return out
+    }
+
+    /// 这一类整个换成 all（不在里面的去掉）
+    static func save<T: Encodable>(_ kind: String, _ all: [String: T]) {
+        guard let db = try? EchoIndex.open() else { return }
+        try? db.exec("PRAGMA busy_timeout=60000")
+        let enc = JSONEncoder()
+        do {
+            try db.exec("BEGIN IMMEDIATE")
+            try db.prepare("DELETE FROM cache WHERE kind=?").run([kind])
+            let ins = try db.prepare("INSERT INTO cache(kind, path, data) VALUES(?,?,?)")
+            for (path, v) in all { if let d = try? enc.encode(v) { try ins.run([kind, path, String(decoding: d, as: UTF8.self)]) } }
+            try db.exec("COMMIT")
+        } catch { try? db.exec("ROLLBACK") }
     }
 }
 

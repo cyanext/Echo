@@ -198,7 +198,7 @@ final class EchoState: ObservableObject {
 
     /// 写回原会话后立刻增量备份，列表里马上看到新名字
     func rename(_ s: EchoSession, to title: String) throws {
-        guard s.app == .claude else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "Codex 会话请在 Codex 中改名"]) }
+        guard s.app.writesSessionFile else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "Codex 会话请在 Codex 中改名"]) }
         guard let u = EchoRename.originalURL(for: s) else {
             throw CocoaError(.fileWriteNoPermission, userInfo: [NSLocalizedDescriptionKey: "此会话在 \(s.computer) 上，请在该电脑上改名"])
         }

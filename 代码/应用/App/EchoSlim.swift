@@ -1,5 +1,5 @@
 // 瘦身：会话 jsonl 写进备份前怎么改（base64、请求记录、按保留期限换成占位、密钥打码），其余原样保留。
-// 规则见 需求文档/版本需求/v0.7.0-会话备份和自动清理.html，行为以 代码/原型/slim.py 为准，tests/run.sh 拿原型现场生成的结果比对。
+// 规则见 需求文档/版本需求/v0.7.0-会话备份和自动清理.html，tests/run.sh 拿 tests/expected/ 里的预期结果比对。
 import Foundation
 import CZstd
 
@@ -271,7 +271,7 @@ enum EchoSlim {
     /// 有这些才可能要改，才解析
     private static let needlesParse = ["\"base64\"", "\"thinking\"", "\"redacted_thinking\"", "\"type\":\"attachment\"", "\"tool_use\"", "\"tool_result\""].map { Array($0.utf8) }
 
-    /// 按 1024 进位，不到 100 留一位小数（和原型 size_text 一致）
+    /// 按 1024 进位，不到 100 留一位小数
     static func sizeText(_ n: Int) -> String {
         if n < 1024 { return "\(n) B" }
         var v = Double(n)
@@ -356,7 +356,7 @@ enum EchoSlim {
         }
     }
 
-    /// 真的 git 提交、合并命令：在开头，或跟在 && || ; 换行后面（和原型 GIT_RE 一致）
+    /// 真的 git 提交、合并命令：在开头，或跟在 && || ; 换行后面
     private static let gitRe = try! NSRegularExpression(pattern: #"(?:^|&&|\|\||;|\n)\s*git\b(?:\s+-c\s+\S+)*\s+(?:commit|merge)\b"#)
 
     private static func keepsGit(_ b: RawJSON) -> Bool {
@@ -415,7 +415,7 @@ enum EchoSlim {
                 changed = true
             }
         } else if t == vAttachment, obj[kAttachment]?[kType]?.stringRaw == vQueued, obj[kAttachment]?[kOrigin]?[kKind]?.stringRaw == vHuman {
-            // 你在 AI 干活时插进来的消息：算对话消息，永久保留，不按系统记录清理（和原型 slim.py 的 human_queued 一样）
+            // 你在 AI 干活时插进来的消息：算对话消息，永久保留，不按系统记录清理
         } else if t == vAttachment, !policy.expired(policy.system, ts), obj[kAttachment]?[kCleaned] == nil {
             next = min(next, policy.expiry(policy.system, ts))
         } else if t == vAttachment, policy.expired(policy.system, ts), let ai = index(kAttachment),
@@ -427,7 +427,7 @@ enum EchoSlim {
         return (changed ? .object(items) : obj, changed)
     }
 
-    // MARK: Codex（规则见原型 slim.py 的 apply_codex，两边逐行比对）
+    // MARK: Codex
 
     private static let kPayload = RawJSON.quoted("payload"), kRole = RawJSON.quoted("role"), kCallId = RawJSON.quoted("call_id")
     private static let needlePayload = Array("\"payload\"".utf8)
@@ -654,8 +654,8 @@ enum EchoSlim {
 
 // MARK: - 密钥打码
 
-/// 留前 4 位和后 4 位，中间换成 8 个「•」；不到 12 位的只留前 2 位；私钥只留首尾两行标记。规则和原型 mask_secrets 一致。
-/// 几乎每行都有 token（用量里的 output_tokens），所以「password=…」这类赋值在字节上逐个找关键字（等价于原型的 ASSIGN 正则），
+/// 留前 4 位和后 4 位，中间换成 8 个「•」；不到 12 位的只留前 2 位；私钥只留首尾两行标记。
+/// 几乎每行都有 token（用量里的 output_tokens），所以「password=…」这类赋值在字节上逐个找关键字（等价于一条「关键字 = 值」的正则），
 /// Bearer、sk- 这些少见的先在字节里找到再跑正则；没有可疑内容的行不转字符串
 enum EchoSecrets {
     static let dots = String(repeating: "•", count: 8)
@@ -664,7 +664,7 @@ enum EchoSecrets {
     private static let bearer = re(#"(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})"#)
     private static let prefixed = re(#"()(?<![A-Za-z0-9])(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16})"#)
     private static let rareNeedles = ["Bearer", "sk-", "hp_", "ho_", "hu_", "hs_", "hr_", "github_pat_", "AKIA", "PRIVATE KEY"].map { Array($0.utf8) }
-    /// 赋值的关键字（小写），顺序同原型正则里的分支
+    /// 赋值的关键字（小写），同一位置先认前面的
     private static let keys = ["password", "passwd", "secret", "token", "api_key", "apikey", "access_key", "accesskey"].map { Array($0.utf8) }
     private static let keyFirst = Set(keys.map { $0[0] })
     private static let exampleWords = ["xxx", "your", "example", "placeholder", "dummy", "changeme", "test", "redacted", "***"]
@@ -706,11 +706,11 @@ enum EchoSecrets {
         return u.properties.isWhitespace || (0x1C...0x1F).contains(u.value)
     }
 
-    /// 等价于原型的 ASSIGN：关键字 \\?["']? \s* [:=] \s* \\?["']? 值（不含 "'\ 空白 ,;&<>，至少 8 个字符）
+    /// 「关键字 = 值」：关键字 \\?["']? \s* [:=] \s* \\?["']? 值（不含 "'\ 空白 ,;&<>，至少 8 个字符）
     private static func assign(_ b: [UInt8]) -> [UInt8]? {
         let n = b.count
         var out: [UInt8] = [], last = 0, i = 0, changed = false
-        // 先在小写副本里用 memmem 找出所有关键字的位置，按位置排好；同一位置取原型正则里靠前的分支
+        // 先在小写副本里用 memmem 找出所有关键字的位置，按位置排好；同一位置取 keys 里靠前的
         let low = b.map { (65...90).contains($0) ? $0 + 32 : $0 }
         var hits: [(pos: Int, len: Int)] = []
         low.withUnsafeBufferPointer { lp in
