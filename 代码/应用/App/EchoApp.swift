@@ -5,127 +5,6 @@ import Combine
 import ServiceManagement
 import SwiftUI
 
-// MARK: - 设置项
-
-enum EchoPrefs {
-    /// 应用里是自己的设置；ech 从终端调用时没有应用的包身份，显式读回响的设置（备份目录等）
-    private static let d: UserDefaults = {
-        #if TEST
-        return .standard
-        #else
-        return Bundle.main.bundleIdentifier == "com.cyanext.echo" ? .standard : (UserDefaults(suiteName: "com.cyanext.echo") ?? .standard)
-        #endif
-    }()
-
-    static var defaultComputerName: String {
-        (Host.current().localizedName ?? "本机").replacingOccurrences(of: "/", with: "-")
-    }
-
-    /// 备份目录下的子文件夹名，两台电脑各用各的
-    static var computerName: String {
-        get { d.string(forKey: "computerName").flatMap { $0.trimmed.isEmpty ? nil : $0 } ?? defaultComputerName }
-        set { d.set(newValue.trimmed.replacingOccurrences(of: "/", with: "-"), forKey: "computerName") }
-    }
-
-    /// 没在设置里选过位置时用的：0.12.0 及以前的默认位置（桌面/项目代码/回响备份）已有备份的接着用，不挪；
-    /// 新装的：有 iCloud 云盘放「iCloud 云盘/回响备份」（几台电脑共用），没有放「文稿/回响备份」；系统语言不是中文时文件夹叫「Echo Backup」
-    static var defaultBackupRoot: URL { defaultBackupRoot(home: URL(fileURLWithPath: NSHomeDirectory())) }
-
-    static func defaultBackupRoot(home: URL) -> URL {
-        let fm = FileManager.default
-        let legacy = home.appendingPathComponent("Desktop/项目代码/回响备份")
-        if fm.fileExists(atPath: legacy.path) { return legacy }
-        let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        let name = Locale.preferredLanguages.first?.hasPrefix("zh") == false ? "Echo Backup" : "回响备份"
-        return fm.fileExists(atPath: icloud.path) ? icloud.appendingPathComponent(name) : home.appendingPathComponent("Documents/" + name)
-    }
-
-    /// 启动时把默认位置记进设置：之后开了 iCloud 云盘、建了旧文件夹，位置也不会变
-    static func pinBackupRoot() {
-        if d.string(forKey: "backupRoot") == nil { d.set(defaultBackupRoot.path, forKey: "backupRoot") }
-    }
-
-    static var backupRoot: URL {
-        get { runRoot ?? d.string(forKey: "backupRoot").map { URL(fileURLWithPath: $0) } ?? defaultBackupRoot }
-        set { d.set(newValue.path, forKey: "backupRoot") }
-    }
-    /// 只在这次运行里用的备份位置：ech 发现设置里的位置是一台电脑的备份文件夹时，按上一级读，设置留给应用启动时改
-    static var runRoot: URL?
-
-    /// 0.14.1 及以前，设置里能把备份位置选进某台电脑的备份文件夹，之后的备份多套一层电脑名。
-    /// 应用启动时改回放各台电脑的那一级，设错那段时间写进多套那层的备份挪回来
-    /// trash：测试时换成直接删，不往系统的废纸篓里放
-    static func repairBackupRoot(trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
-        let root = backupRoot.standardizedFileURL, fixed = EchoLayout.sharedRoot(root)
-        if fixed.path != root.path {
-            NSLog("回响：备份位置是一台电脑的备份文件夹，改用上一级：%@ → %@", root.path, fixed.path)
-            backupRoot = fixed
-        }
-        // 每次启动都看一眼：上次没挪完的接着挪（没有多套那层时只查几个文件在不在）
-        let n = EchoLayout.rescueNested(computerDir, name: computerName, trash: trash)
-        if n > 0 { NSLog("回响：多套那层的 %d 个文件挪回了 %@", n, computerDir.path) }
-    }
-
-    static var computerDir: URL { backupRoot.appendingPathComponent(computerName) }
-    /// 这台电脑 Claude 的备份：projects/、备份记录.json、移动记录.json（0.8 起分应用放，见 EchoLayout）
-    static var claudeDir: URL { EchoLayout.dir(computerDir, .claude) }
-    static var codexDir: URL { EchoLayout.dir(computerDir, .codex) }
-
-    private static func int(_ key: String, _ def: Int) -> Int { d.object(forKey: key) == nil ? def : d.integer(forKey: key) }
-
-    /// 各类内容在备份里留多久（天）：-1 永久，0 不备份。默认：工具调用、工具结果 30 天，思考过程、系统记录不备份
-    static var keepToolUse: Int { get { int("keepToolUse", 30) } set { d.set(newValue, forKey: "keepToolUse") } }
-    static var keepToolResult: Int { get { int("keepToolResult", 30) } set { d.set(newValue, forKey: "keepToolResult") } }
-    static var keepThinking: Int { get { int("keepThinking", 0) } set { d.set(newValue, forKey: "keepThinking") } }
-    static var keepSystem: Int { get { int("keepSystem", 0) } set { d.set(newValue, forKey: "keepSystem") } }
-    /// 图片和文件：默认 0 不备份
-    static var keepMedia: Int { get { int("keepMedia", 0) } set { d.set(newValue, forKey: "keepMedia") } }
-    static var policy: EchoPolicy { EchoPolicy(toolUse: keepToolUse, toolResult: keepToolResult, thinking: keepThinking, system: keepSystem, media: keepMedia) }
-
-    /// 上次清理备份的时间；cleanRules 记清理规则的版本，升级后第一次把已有备份全部过一遍（连密钥打码）
-    static var lastClean: Date? { get { d.object(forKey: "lastClean") as? Date } set { d.set(newValue, forKey: "lastClean") } }
-    /// 多久备份一次（小时）：1（默认）、6、24（每天第一次开机或唤醒后）。没在设置里选过的跟着默认值走
-    static var backupHours: Int { get { int("backupHours", 1) } set { d.set(newValue, forKey: "backupHours") } }
-    /// 主题：system 跟随系统、light 浅色、dark 深色。左栏、设置和网页一起变：网页的深色跟着窗口的外观走
-    static var theme: String { get { d.string(forKey: "theme") ?? "system" } set { d.set(newValue, forKey: "theme"); applyTheme() } }
-    static func applyTheme() {
-        NSApp.appearance = theme == "light" ? NSAppearance(named: .aqua) : theme == "dark" ? NSAppearance(named: .darkAqua) : nil
-    }
-    /// 来源卡片上的勾：备不备份 Claude Code 的会话
-    static var backupClaude: Bool { get { d.object(forKey: "backupClaude") == nil ? true : d.bool(forKey: "backupClaude") } set { d.set(newValue, forKey: "backupClaude") } }
-    /// 备不备份 Codex 的会话（默认开；本机没有 ~/.codex/sessions 时不起作用）
-    static var autoUpdate: Bool { get { d.object(forKey: "autoUpdate") == nil ? true : d.bool(forKey: "autoUpdate") } set { d.set(newValue, forKey: "autoUpdate") } }
-    /// 图标显示在哪：both 程序坞和菜单栏（默认）、menubar 只在菜单栏、dock 只在程序坞。改了调 EchoMenuBar.apply()
-    static var iconPlace: String { get { d.string(forKey: "iconPlace") ?? "both" } set { d.set(newValue, forKey: "iconPlace") } }
-    static var backupCodex: Bool { get { d.object(forKey: "backupCodex") == nil ? true : d.bool(forKey: "backupCodex") } set { d.set(newValue, forKey: "backupCodex") } }
-    static var hasCodex: Bool { FileManager.default.fileExists(atPath: EchoBackup.codexSource.appendingPathComponent("sessions").path) }
-    /// 这次要备份的应用和各自的备份文件夹
-    static var enabledSources: [(EchoSource, URL)] {
-        (backupClaude ? [(EchoSource.claude, claudeDir)] : []) + (backupCodex && hasCodex ? [(EchoSource.codex, codexDir)] : [])
-    }
-    /// 上次备份成功：勾选的应用里最早的那个（都成功过才算这次备份完整）
-    static var lastSuccess: Date? {
-        let dates = enabledSources.map { EchoBackupRecord.load($0.1.appendingPathComponent("备份记录.json")).lastSuccess }
-        return dates.contains(where: { $0 == nil }) ? nil : dates.compactMap { $0 }.min()
-    }
-
-    /// 自动删除 Claude 里不活跃的会话（默认开，30 天）
-    static var autoDelete: Bool { get { d.object(forKey: "autoDelete") == nil ? true : d.bool(forKey: "autoDelete") } set { d.set(newValue, forKey: "autoDelete") } }
-    static var autoDeleteDays: Int { get { int("autoDeleteDays", 30) } set { d.set(newValue, forKey: "autoDeleteDays") } }
-    /// Codex 也自动清理（默认开，30 天）：Codex 自己不删会话，一直攒着
-    static var autoDeleteCodex: Bool { get { d.object(forKey: "autoDeleteCodex") == nil ? true : d.bool(forKey: "autoDeleteCodex") } set { d.set(newValue, forKey: "autoDeleteCodex") } }
-    static var autoDeleteCodexDays: Int { get { int("autoDeleteCodexDays", 30) } set { d.set(newValue, forKey: "autoDeleteCodexDays") } }
-
-    static let cleanRulesVersion = 2   // 2：工具输出存成的文本文件也打码、也按期限到期，已有的备份全部过一遍
-    static var cleanRules: Int { get { d.integer(forKey: "cleanRules") } set { d.set(newValue, forKey: "cleanRules") } }
-    /// 自动接手时看过的交接副本（电脑/会话 ID/修改时间），同一份只接一次。回响和 ech 都读写这一处：
-    /// 各记各的话，一边接过、用户又删掉的会话，会被另一边再写回 ~/.claude
-    static var handoffDone: Set<String> {
-        get { Set(d.stringArray(forKey: "接手过的交接副本") ?? []) }
-        set { d.set(newValue.sorted(), forKey: "接手过的交接副本") }
-    }
-}
-
 // MARK: - 状态
 
 @MainActor
@@ -133,6 +12,8 @@ final class EchoState: ObservableObject {
     static let shared = EchoState()
 
     @Published var running = false
+    /// 下好了更新、等这次备份跑完就退出换程序包：不再开始新的备份
+    var updating = false
     @Published var done = 0
     @Published var total = 0
     @Published var lastSuccess: Date?
@@ -170,8 +51,7 @@ final class EchoState: ObservableObject {
 
     func start() {
         EchoPrefs.pinBackupRoot()
-        EchoPrefs.repairBackupRoot()
-        do { try EchoLayout.migrate(EchoPrefs.computerDir) } catch { NSLog("回响：Claude 的备份没挪进 claude/：%@", error.localizedDescription) }
+        if let warn = EchoMigrate.runPending() { error = warn }
         overview = EchoStats.loadLast()   // 先显示上次整理好的总览，后台再刷新
         EchoPrices.refreshIfDue()
         lastSuccess = EchoPrefs.lastSuccess
@@ -199,7 +79,7 @@ final class EchoState: ObservableObject {
     }
 
     func backupNow() {
-        guard !running else { return }
+        guard !running, !updating else { return }
         running = true
         lastBackupRun = Date()
         error = nil
@@ -279,49 +159,6 @@ final class EchoState: ObservableObject {
         }
     }
 
-    /// 备份成功后清理备份：每天最多一次；升级后第一次全部过一遍。在后台线程调用。跑了返回结果（记进备份日志）
-    @discardableResult
-    nonisolated static func cleanIfDue(_ dir: URL, now: Date = Date()) -> EchoClean.Result? {
-        let first = EchoPrefs.cleanRules < EchoPrefs.cleanRulesVersion
-        if !first, let d = EchoPrefs.lastClean, Calendar.current.isDate(d, inSameDayAs: now) { return nil }
-        var policy = EchoPrefs.policy
-        policy.now = now
-        do {
-            let r = try EchoClean.run(computerDir: dir, policy: policy, force: first)
-            NSLog("回响清理：%d 个文件，重写 %d 个，释放 %.1fMB，失败 %d", r.files, r.rewritten, Double(r.freed) / 1e6, r.failures.count)
-            for f in r.failures { NSLog("回响清理失败：%@：%@", f.path, f.message) }
-            if r.failures.isEmpty, first { EchoPrefs.cleanRules = EchoPrefs.cleanRulesVersion }
-            EchoPrefs.lastClean = now
-            return r
-        } catch {
-            NSLog("回响清理没跑起来：%@", error.localizedDescription)
-            return nil
-        }
-    }
-
-    /// 备份成功后删 Claude 里不活跃、已备份完整的会话（设置里打开时）。dir 是 Claude 的备份（claude/）。在后台线程调用
-    @discardableResult
-    nonisolated static func autoDeleteIfOn(_ dir: URL) -> (count: Int, bytes: Int64)? {
-        guard EchoPrefs.autoDelete else { return nil }
-        let list = EchoAutoDelete.candidates(source: EchoBackup.source, computerDir: dir, days: EchoPrefs.autoDeleteDays)
-        guard !list.isEmpty else { return nil }
-        let r = EchoAutoDelete.run(list)
-        NSLog("回响自动清理：%d 个会话移到废纸篓，释放 %.1fMB，失败 %d", r.count, Double(r.bytes) / 1e6, r.failures.count)
-        for f in r.failures { NSLog("回响自动删除失败：%@：%@", f.path, f.message) }
-        return r.count > 0 ? (r.count, r.bytes) : nil
-    }
-
-    /// Codex 的自动清理（设置里打开时）。dir 是 Codex 的备份（codex/）。在后台线程调用
-    @discardableResult
-    nonisolated static func autoDeleteCodexIfOn(_ dir: URL) -> (count: Int, bytes: Int64)? {
-        guard EchoPrefs.autoDeleteCodex else { return nil }
-        let list = EchoAutoDelete.codexCandidates(source: EchoBackup.codexSource, dir: dir, days: EchoPrefs.autoDeleteCodexDays)
-        guard !list.isEmpty else { return nil }
-        let r = EchoAutoDelete.run(list)
-        NSLog("回响自动清理 Codex：%d 个会话移到废纸篓，释放 %.1fMB，失败 %d", r.count, Double(r.bytes) / 1e6, r.failures.count)
-        for f in r.failures { NSLog("回响自动清理 Codex 失败：%@：%@", f.path, f.message) }
-        return r.count > 0 ? (r.count, r.bytes) : nil
-    }
 
     func reloadSessions() {
         guard !scanning else { return }
@@ -501,7 +338,7 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        EchoPrefs.applyTheme()
+        EchoTheme.apply()
         MainActor.assumeIsolated {
             NSApp.mainMenu = Self.mainMenu()
             EchoMenuBar.shared.apply()
@@ -588,57 +425,6 @@ final class EchoAction: NSObject {
         let i = NSMenuItem(title: title, action: #selector(fire), keyEquivalent: key)
         i.target = a
         return i
-    }
-}
-
-/// 回响的备份一次：勾选的应用一个个备份，成功后清理到期内容、自动清理非活跃会话，写备份日志。
-/// 应用的「立即备份」和 ech backup 共用；两边同时跑时，后来的等先来的跑完（EchoBackupLock）
-enum EchoBackupJob {
-    static func run(progress: @escaping (Int, Int) -> Void = { _, _ in }) -> (result: Result<EchoBackupResult, Error>, logs: [[String: Any]]) {
-        EchoBackupLock.hold { locked(progress: progress) }
-    }
-
-    private static func locked(progress: @escaping (Int, Int) -> Void) -> (result: Result<EchoBackupResult, Error>, logs: [[String: Any]]) {
-        let dir = EchoPrefs.computerDir, claudeDir = EchoPrefs.claudeDir, sources = EchoPrefs.enabledSources
-        let started = ISO8601DateFormatter().string(from: Date())
-        var logs: [[String: Any]] = []
-        // 另一台电脑交出的会话先自动接到本机，这次备份就带上它，那台下次备份时据此移走交接副本
-        if sources.contains(where: { $0.0 == .claude }) {
-            let r = EchoHandoff.receive(done: EchoPrefs.handoffDone)
-            EchoPrefs.handoffDone = r.done
-            if !r.got.isEmpty { NSLog("回响自动接手：%@", r.got.map { "\($0.title)（\($0.from)）" }.joined(separator: "、")) }
-        }
-        let r = Result { () -> EchoBackupResult in
-            let lists = try sources.map { s, d -> (EchoSource, [EchoBackup.Item], URL) in
-                (s, s == .claude ? try EchoBackup.claudeItems(EchoBackup.source) : EchoBackup.codexItems(EchoBackup.codexSource), d)
-            }
-            let total = lists.reduce(0) { $0 + $1.1.count }
-            var all = EchoBackupResult(), before = 0
-            for (src, items, d) in lists {
-                let one = try EchoBackup.run(items: items, computerDir: d, policy: EchoPrefs.policy) { n, _ in progress(before + n, total) }
-                before += items.count
-                logs.append(EchoBackupLog.entry(started, src, one))
-                all.copied += one.copied; all.skipped += one.skipped; all.total += one.total
-                all.bytesIn += one.bytesIn; all.bytesOut += one.bytesOut; all.failures += one.failures; all.seconds += one.seconds
-            }
-            return all
-        }
-        if case .success(let res) = r, res.failures.isEmpty {
-            if let c = EchoState.cleanIfDue(dir) { logs.append(["t": started, "app": "", "cleanFiles": c.rewritten, "cleanFreed": c.freed]) }
-            if sources.contains(where: { $0.0 == .claude }), let a = EchoState.autoDeleteIfOn(claudeDir) {
-                logs.append(["t": started, "app": "claude", "autoDel": a.count, "autoDelBytes": a.bytes])
-            }
-            if sources.contains(where: { $0.0 == .claude }) {
-                let n = EchoHandoff.cleanup()   // 交接副本：另一台接手了、或放了 30 天的移走
-                if n > 0 { NSLog("回响移走交接副本：%d 个", n) }
-            }
-            if let (_, codexDir) = sources.first(where: { $0.0 == .codex }), let a = EchoState.autoDeleteCodexIfOn(codexDir) {
-                logs.append(["t": started, "app": "codex", "autoDel": a.count, "autoDelBytes": a.bytes])
-            }
-        }
-        if case .failure(let e) = r { logs.append(["t": started, "app": "", "error": e.localizedDescription]) }
-        EchoBackupLog.append(dir, logs)
-        return (r, logs)
     }
 }
 

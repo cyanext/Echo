@@ -88,10 +88,13 @@ struct EchoBackupResult {
 enum EchoBackupLog {
     static func url(_ computerDir: URL) -> URL { computerDir.appendingPathComponent("备份日志.jsonl") }
 
+    /// 每行带上回响的版本（ver）和升级转换做到第几步（step）：几台电脑的备份日志都在备份文件夹里，看各台升到哪了、转换能不能删就看它
     static func append(_ computerDir: URL, _ entries: [[String: Any]]) {
         guard !entries.isEmpty else { return }
         var data = Data()
-        for e in entries {
+        for var e in entries {
+            e["ver"] = EchoCLI.appVersion ?? "开发版"
+            e["step"] = EchoPrefs.migrated
             guard let d = try? JSONSerialization.data(withJSONObject: e, options: [.sortedKeys, .withoutEscapingSlashes]) else { continue }
             data.append(d); data.append(0x0A)
         }
@@ -198,11 +201,6 @@ enum EchoBackup {
         let index = source.appendingPathComponent("session_index.jsonl")
         if let st = stamp(index) { out.append(Item(rel: "session_index.jsonl", url: index, out: "session_index.jsonl", stamp: st, action: .copy)) }
         return out
-    }
-
-    /// Claude 的备份（兼容老调用）
-    static func run(source: URL, computerDir: URL, policy: EchoPolicy = EchoPolicy(), progress: (Int, Int) -> Void = { _, _ in }) throws -> EchoBackupResult {
-        try run(items: claudeItems(source), computerDir: computerDir, policy: policy, progress: progress)
     }
 
     /// computerDir 是这个应用的备份文件夹（备份/<电脑名>/claude/ 或 codex/）。同步执行，放在后台线程调用。progress(已处理, 总数)
