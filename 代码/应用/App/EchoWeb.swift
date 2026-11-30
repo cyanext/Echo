@@ -75,6 +75,7 @@ enum EchoTarget: Hashable {
             var meta = d["meta"] as! [String: Any]
             meta["local"] = s.computer == EchoPrefs.computerName
             if !s.meta.cwd.isEmpty { meta["cwd"] = s.meta.cwd }   // 挪过文件夹的，恢复命令用新文件夹
+            meta["resume"] = EchoResume.command(s.app, cwd: meta["cwd"] as? String ?? "", id: meta["id"] as? String ?? s.sessionId)
             d["meta"] = meta
             return d
         case .collection(let c, let m):

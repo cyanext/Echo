@@ -114,7 +114,7 @@ extension EchoExport {
         for e in exported {
             let m = e.meta
             turns.append(["role": "session", "ts": m.start, "text": m.title, "computer": m.computer])
-            turns.append(contentsOf: e.turns.map { $0.json() })
+            turns.append(contentsOf: e.webJSON()["turns"] as! [Any])
             if !computers.contains(m.computer) { computers.append(m.computer) }
         }
         let metas = exported.map(\.meta)

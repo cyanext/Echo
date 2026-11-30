@@ -71,9 +71,9 @@ enum EchoExport {
         return ("user", text)
     }
 
-    /// 给网页的 JSON（meta + turns，键和原型 export.py 一样）
+    /// 给网页的 JSON（见 EchoTranscript.webJSON）
     static func export(_ url: URL, computer: String) throws -> [String: Any] {
-        try conversation(url, computer: computer).json()
+        try conversation(url, computer: computer).webJSON()
     }
 
     /// 整理一个会话：Claude、Codex 都整理成 EchoTranscript
@@ -384,6 +384,30 @@ struct EchoTranscript {
     var meta: Meta
     var turns: [EchoTurn]
 
+    /// 给网页的：json() 加上网页要用、规则在 Swift 里的几项，网页脚本只显示，不再自己算。
+    /// 工具调用是 git 提交时带上说明第一行（commit）和版本号（ver，和 ech 分段同一套，EchoIndex.versionKey）；合并提交不带
+    func webJSON() -> [String: Any] {
+        var d = json()
+        var made: [Int: String] = [:]   // 行号 → 这一行第一次提交的说明
+        for c in EchoIndex.commits(turns, cwd: meta.cwd) where made[c.line] == nil { made[c.line] = c.subject }
+        guard !made.isEmpty else { return d }
+        d["turns"] = turns.map { t -> [String: Any] in
+            var x = t.json()
+            guard t.role == .assistant else { return x }
+            x["blocks"] = t.blocks.map { b -> [String: Any] in
+                var y = b.json()
+                if b.kind == .tool, let s = made[b.line], !s.hasPrefix("Merge"), !s.hasPrefix("合并") {
+                    y["commit"] = s
+                    if let v = EchoIndex.versionKey(s) { y["ver"] = v }
+                }
+                return y
+            }
+            return x
+        }
+        return d
+    }
+
+    /// 和原型 export.py 一样的 JSON（回归测试拿它和原型的结果逐项比对）
     func json() -> [String: Any] {
         var m: [String: Any] = ["id": meta.id, "title": meta.title, "aiTitle": meta.aiTitle, "cwd": meta.cwd, "gitBranch": meta.gitBranch,
                                 "start": meta.start, "end": meta.end, "computer": meta.computer]

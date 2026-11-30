@@ -87,10 +87,11 @@ final class EchoStmt {
 enum EchoIndex {
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("索引.sqlite") }
     /// 表结构改了就加一，旧索引整个重建
-    static let schemaVersion = "8"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
+    static let schemaVersion = "9"   // 4：回顾（recap）进索引，分段第一句优先用回顾；5：会话里做的提交单独一张表（各段的版本从它算，segs 不再存），分段第一句太短时改用这段最后一句回复；
                                      // 6：files 记行数和开头、末尾的校验（lines、sig），备份文件只在末尾变长时只换新增的行；
                                      // 7：全文索引只收对话（工具调用占了四分之三的字，--tools 时逐行比对），空出来的页随时还给磁盘；
-                                     // 8：会话列表、总览、存储页按文件读出的结果也存进来（cache 表），不再各写一个 JSON 文件
+                                     // 8：会话列表、总览、存储页按文件读出的结果也存进来（cache 表），不再各写一个 JSON 文件；
+                                     // 9：认提交时先去掉 heredoc 的内容（脚本里写到的 git commit 不算），-F - 的说明从 heredoc 取
     /// 一行进索引的字最多多长：贴进来的长文按前面这些字搜
     static let maxText = 8000
 
@@ -187,7 +188,8 @@ enum EchoIndex {
 
     /// 一行工具调用里提交的版本
     static func versions(_ r: Row) -> [String] {
-        r.role == "工具" ? EchoStats.commitTexts(in: r.text).compactMap(versionKey) : []
+        guard r.role == "工具", let sp = r.text.firstIndex(of: " ") else { return [] }   // 工具调用那一行是「工具名 命令」
+        return EchoStats.commitTexts(in: String(r.text[r.text.index(after: sp)...])).compactMap(versionKey)
     }
 
     /// 北京时间的日期（2026-11-22），分段按它跨天
