@@ -67,7 +67,7 @@ enum EchoDeleted {
     static func make(_ s: EchoSession, at date: Date = Date()) throws -> EchoDeletedSession {
         let days = try EchoStats.readAll(s.url).days
         // 删掉以后索引里就没有这个会话了：它做过哪些提交在这里记下
-        let turns = (try? EchoExport.export(s.url, computer: s.computer, withLines: true))?["turns"] as? [[String: Any]] ?? []
+        let turns = (try? EchoExport.conversation(s.url, computer: s.computer))?.turns ?? []
         let g = EchoIndex.commitKeys(EchoIndex.commits(turns, cwd: s.meta.cwd))
         return EchoDeletedSession(sid: s.sessionId, t: s.displayTitle, cwd: s.projectPath,
                                   c: s.computer, deleted: ISO8601DateFormatter().string(from: date), days: days, g: g.isEmpty ? nil : g)
@@ -152,7 +152,14 @@ enum EchoStats {
     }
 
     /// git commit -m "说明"、-qm '说明'、-m "$(cat <<'EOF' 说明 …"：取说明
-    private static let commitMsg = try! NSRegularExpression(pattern: #"git\b[^\n]*?\scommit\b[^\n]*?\s-[a-zA-Z]*m\s*(?:"\$\(cat <<'?(\w+)'?\n([^\n]*)|"((?:[^"\\]|\\.)*)"|'([^']*)')"#)
+    /// heredoc（<<EOF … EOF）：命令里先把它的内容换成等长的空格再找 git commit，脚本里写到的 git commit 不算；说明写在 heredoc 里的从这里取
+    private static let heredoc = try! NSRegularExpression(pattern: #"<<-?\s*['"]?(\w+)['"]?[^\n]*\n([\s\S]*?)\n\s*\1(?=\s|\)|"|$)"#)
+    /// 真的 git commit 命令：在开头，或跟在 && || ; | 换行后面，Codex 写在脚本字符串里的还可以跟在引号、括号、字面的 \n 后面
+    /// （git 和 commit 之间可以有 -c 设置、-C 文件夹）
+    private static let commitCmd = try! NSRegularExpression(pattern: #"(?:^|&&|\|\||;|\||\n|\\n|["'`(])\s*git\b(?:\s+-[cC]\s+(?:"[^"\n]*"|'[^'\n]*'|\S+))*\s+commit\b"#)
+    /// 这条命令到哪结束：下一个 && || ; 换行
+    private static let cmdEnd = try! NSRegularExpression(pattern: #"&&|\|\||;|\n"#)
+    private static let msgArg = try! NSRegularExpression(pattern: #"\s-[a-zA-Z]*m\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')"#)
 
     /// 提交说明的第一行、去掉首尾空白后的前 30 个字：会话里的 git commit 命令和 git log 的说明都按这个对
     static func commitKey(_ msg: String) -> String {
@@ -162,15 +169,30 @@ enum EchoStats {
     /// 一条命令里 git commit 的说明原文（-m "…"、-m '…'、heredoc 的第一行）
     static func commitTexts(in cmd: String) -> [String] { commitMatches(in: cmd).map(\.text) }
 
-    /// 同上，带上每次提交在命令里的位置（说明结束的地方：前面可能连着别的 git 命令，开头不准），按提交时所在的文件夹分时用
+    /// 同上，带上每次提交在命令里的位置（说明结束的地方：前面可能连着别的 git 命令，开头不准），按提交时所在的文件夹分时用。
+    /// 说明取 -m "…"、-m '…'；-m 里套 heredoc（"$(cat <<'EOF' …）、-F - 跟 heredoc 的取 heredoc 的内容
     static func commitMatches(in cmd: String) -> [(at: Int, text: String)] {
         guard cmd.contains("commit") else { return [] }
-        let ns = cmd as NSString
-        return commitMsg.matches(in: cmd, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-            guard let r = (2...4).map({ m.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { return nil }
-            var msg = ns.substring(with: r)
-            if m.range(at: 3).location != NSNotFound { msg = msg.replacingOccurrences(of: "\\\"", with: "\"") }
-            return (m.range.upperBound, msg)
+        let ns = cmd as NSString, all = NSRange(location: 0, length: ns.length)
+        let docs = heredoc.matches(in: cmd, range: all).map { (body: $0.range(at: 2), text: ns.substring(with: $0.range(at: 2))) }
+        let bare = NSMutableString(string: cmd)
+        for d in docs.reversed() { bare.replaceCharacters(in: d.body, with: String(repeating: " ", count: d.body.length)) }
+        let b = bare as String, bns = bare as NSString
+        return commitCmd.matches(in: b, range: NSRange(location: 0, length: bns.length)).compactMap { c -> (at: Int, text: String)? in
+            let from = c.range.upperBound
+            let end = cmdEnd.firstMatch(in: b, range: NSRange(location: from, length: bns.length - from))?.range.location ?? bns.length
+            let seg = NSRange(location: from, length: end - from)
+            let doc = docs.first { $0.body.location >= from }   // 这条命令后面最近的 heredoc
+            // -m 要在这条命令里开头，说明本身可以跨行
+            if let m = msgArg.firstMatch(in: b, range: NSRange(location: from, length: bns.length - from)), m.range.location < end {
+                let r = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
+                let raw = ns.substring(with: r)
+                if raw.hasPrefix("$(cat"), let doc { return (doc.body.upperBound, doc.text) }
+                if raw.hasPrefix("$") { return nil }   // 说明是变量、$(printf …) 算出来的，原文里看不出写了什么
+                return (m.range.upperBound, m.range(at: 1).location != NSNotFound ? raw.replacingOccurrences(of: "\\\"", with: "\"") : raw)
+            }
+            if bns.substring(with: seg).contains("<<"), let doc { return (doc.body.upperBound, doc.text) }   // -F - <<EOF
+            return nil
         }
     }
 
@@ -457,12 +479,7 @@ enum EchoStats {
 
     /// skipCloud：会话文件或它的子代理记录只在 iCloud 云端、缓存里又没有的，这次不算，记进 waiting 并叫 iCloud 下载（应用里用，见 EchoCloud）
     static func build(_ sessions: [EchoSession], deleted: [EchoDeletedSession] = [], skipCloud: Bool) -> (data: Data, waiting: [String]) {
-        // 缓存的结构变了就换文件名，旧名字的直接删，不迁移：全部从备份重算
-        let cacheURL = EchoLibrary.supportDir.appendingPathComponent("总览缓存7.json")
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: EchoLibrary.supportDir.path)) ?? [] where name.hasPrefix("总览缓存") && name != cacheURL.lastPathComponent {
-            try? FileManager.default.removeItem(at: EchoLibrary.supportDir.appendingPathComponent(name))
-        }
-        let cache = (try? Data(contentsOf: cacheURL)).flatMap { try? JSONDecoder().decode(EchoStatsCache.self, from: $0) } ?? EchoStatsCache()
+        let cache = EchoStatsCache(entries: EchoCache.load("总览", as: EchoStatsCache.Entry.self))
         var fresh = EchoStatsCache()
         var list: [[String: Any]] = []
         // 缓存里没有、或文件变了的，并发读（第一次打开时一百多个文件，一个个读要十几秒）
@@ -521,7 +538,7 @@ enum EchoStats {
             one["z"] = s.size   // 备份文件多大：备份页的「备份趋势」按会话开始那周累加
             list.append(one)
         }
-        if let d = try? JSONEncoder().encode(fresh) { try? d.write(to: cacheURL, options: .atomic) }
+        EchoCache.save("总览", fresh.entries)
         // 删掉的会话照算；从废纸篓放回来的（同一台电脑、同一个会话 ID 又读到了）用读到的，不算两遍
         let live = Set(sessions.map { $0.computer + "/" + $0.sessionId })
         let gone = deleted.filter { !live.contains($0.c + "/" + $0.sid) && !$0.days.isEmpty }
@@ -650,9 +667,10 @@ enum EchoStats {
             }
             // 原文件不在了的会话：Claude 看 <项目目录>/<会话>.jsonl；Codex 同一个会话可能在 sessions 和 archived_sessions 都记过，按文件名算
             var gone = 0
-            if src == .claude {
+            switch src {
+            case .claude:
                 gone = rec.files.keys.filter { $0.hasSuffix(".jsonl") && $0.split(separator: "/").count == 2 && !fm.fileExists(atPath: origin.appendingPathComponent($0).path) }.count
-            } else {
+            case .codex:
                 var alive: [String: Bool] = [:]
                 for k in rec.files.keys where k.contains("rollout-") {
                     let name = (k as NSString).lastPathComponent.replacingOccurrences(of: ".zst", with: "")

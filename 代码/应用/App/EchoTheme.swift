@@ -274,12 +274,12 @@ enum EchoTheme {
 }
 
 struct EchoAppLogo: View {
-    let app: EchoSource
     let image: NSImage
     let size: CGFloat
+    var scale: CGFloat = 1
     var body: some View {
         Image(nsImage: image).resizable().frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
-            .scaleEffect(app == .workbuddy ? 0.86 : 1)
+            .scaleEffect(scale)
     }
 }

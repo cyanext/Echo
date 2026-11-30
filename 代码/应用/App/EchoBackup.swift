@@ -174,8 +174,8 @@ enum EchoBackupLog {
 }
 
 enum EchoBackup {
-    static var source: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/projects") }
-    static var codexSource: URL { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".codex") }
+    static var source: URL { EchoSource.claude.origin }
+    static var codexSource: URL { EchoSource.codex.origin }
 
     /// 要备份的一个文件：rel 是备份记录里的键（相对源目录），out 是写到备份文件夹里的相对路径
     struct Item { var rel: String; var url: URL; var out: String; var stamp: EchoFileStamp; var action: EchoBackupRule.Action }
@@ -215,14 +215,12 @@ enum EchoBackup {
     /// 上次备份之后又有新内容、还没备份的本机会话：原会话的大小或修改时间和备份记录对不上的（新开的也算，空会话不算）。
     /// ech 用它提示「先 ech backup」。只看大小和修改时间；空会话不进备份记录，所以只有记录里没有的小文件才读一遍判断是不是空的
     /// （备份过的一定不空，大文件不可能空），每条查询命令都要跑，不能去读正在聊的大会话；子代理和其他文件不看
-    static func pending(_ sources: [(EchoSource, URL)] = EchoPrefs.enabledSources, claude: URL = source, codex: URL = codexSource) -> [(sid: String, changed: Date)] {
+    static func pending(_ sources: [(EchoSource, URL)] = EchoPrefs.enabledSources, origins: [EchoSource: URL] = [:]) -> [(sid: String, changed: Date)] {
         var out: [(sid: String, changed: Date)] = []
         for (src, dir) in sources {
             let record = EchoBackupRecord.load(dir.appendingPathComponent("备份记录.json"))
-            let items = src == .claude ? ((try? claudeItems(claude)) ?? []) : codexItems(codex)
-            for f in items where f.action == .slim && record.files[f.rel] != f.stamp {
-                let isSession = src == .claude ? f.rel.split(separator: "/").count == 2 : f.out.hasPrefix("sessions/")
-                guard isSession else { continue }
+            for f in (try? src.items(from: origins[src])) ?? [] where f.action == .slim && record.files[f.rel] != f.stamp {
+                guard src.isSession(f) else { continue }
                 if record.files[f.rel] == nil, f.stamp.size < 1 << 20, isEmptySession(f) { continue }
                 out.append((EchoCLI.sessionID(f.out), Date(timeIntervalSince1970: f.stamp.mtime)))
             }

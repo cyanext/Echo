@@ -21,7 +21,7 @@ enum EchoMerge {
 
     /// 归组：返回要显示的会话，几台电脑上都有的带上说明（merged）
     static func apply(_ sessions: [EchoSession], me: String = EchoPrefs.computerName, ids: (URL) -> Set<String>? = { EchoMerge.ids($0) }) -> [EchoSession] {
-        let groups = Dictionary(grouping: sessions.indices.filter { sessions[$0].app == .claude }) { sessions[$0].sessionId }
+        let groups = Dictionary(grouping: sessions.indices.filter { sessions[$0].app.writesSessionFile }) { sessions[$0].sessionId }
             .filter { Set($0.value.map { sessions[$0].computer }).count > 1 }
         guard !groups.isEmpty else { return sessions }
         var hide = Set<Int>(), note: [Int: String] = [:]

@@ -10,18 +10,18 @@ enum EchoBackupJob {
     }
 
     private static func locked(progress: @escaping (Int, Int) -> Void) -> (result: Result<EchoBackupResult, Error>, logs: [[String: Any]]) {
-        let dir = EchoPrefs.computerDir, claudeDir = EchoPrefs.claudeDir, sources = EchoPrefs.enabledSources
+        let dir = EchoPrefs.computerDir, sources = EchoPrefs.enabledSources
         let started = ISO8601DateFormatter().string(from: Date())
         var logs: [[String: Any]] = []
         // 另一台电脑交出的会话先自动接到本机，这次备份就带上它，那台下次备份时据此移走交接副本
-        if sources.contains(where: { $0.0 == .claude }) {
+        if sources.contains(where: { $0.0.writesSessionFile }) {
             let r = EchoHandoff.receive(done: EchoPrefs.handoffDone)
             EchoPrefs.handoffDone = r.done
             if !r.got.isEmpty { NSLog("回响自动接手：%@", r.got.map { "\($0.title)（\($0.from)）" }.joined(separator: "、")) }
         }
         let r = Result { () -> EchoBackupResult in
             let lists = try sources.map { s, d -> (EchoSource, [EchoBackup.Item], URL) in
-                (s, s == .claude ? try EchoBackup.claudeItems(EchoBackup.source) : EchoBackup.codexItems(EchoBackup.codexSource), d)
+                (s, try s.items(), d)
             }
             let total = lists.reduce(0) { $0 + $1.1.count }
             var all = EchoBackupResult(), before = 0
@@ -36,15 +36,18 @@ enum EchoBackupJob {
         }
         if case .success(let res) = r, res.failures.isEmpty {
             if let c = cleanIfDue(dir) { logs.append(["t": started, "app": "", "cleanFiles": c.rewritten, "cleanFreed": c.freed]) }
-            if sources.contains(where: { $0.0 == .claude }), let a = autoDeleteIfOn(claudeDir) {
-                logs.append(["t": started, "app": "claude", "autoDel": a.count, "autoDelBytes": a.bytes])
-            }
-            if sources.contains(where: { $0.0 == .claude }) {
-                let n = EchoHandoff.cleanup()   // 交接副本：另一台接手了、或放了 30 天的移走
-                if n > 0 { NSLog("回响移走交接副本：%d 个", n) }
-            }
-            if let (_, codexDir) = sources.first(where: { $0.0 == .codex }), let a = autoDeleteCodexIfOn(codexDir) {
-                logs.append(["t": started, "app": "codex", "autoDel": a.count, "autoDelBytes": a.bytes])
+            for (src, appDir) in sources {
+                // 自动清理非活跃会话：各来源各一个开关
+                let a: (count: Int, bytes: Int64)?
+                switch src {
+                case .claude:
+                    a = autoDeleteIfOn(appDir)
+                    let n = EchoHandoff.cleanup()   // 交接副本：另一台接手了、或放了 30 天的移走
+                    if n > 0 { NSLog("回响移走交接副本：%d 个", n) }
+                case .codex:
+                    a = autoDeleteCodexIfOn(appDir)
+                }
+                if let a { logs.append(["t": started, "app": src.rawValue, "autoDel": a.count, "autoDelBytes": a.bytes]) }
             }
         }
         if case .failure(let e) = r { logs.append(["t": started, "app": "", "error": e.localizedDescription]) }

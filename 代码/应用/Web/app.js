@@ -1,4 +1,4 @@
-// 对话正文。数据格式见 EchoExport.swift（规则以 代码/原型/export.py 为准）。
+// 对话正文。数据格式见 EchoExport.swift（EchoTranscript.webJSON）。
 // 应用里数据来自 echo://app/session.json（EchoWeb.swift 的 EchoScheme），复制恢复命令交给 Swift 写剪贴板；
 // 设计稿 设计/浏览窗口/ 先放好 window.SESSION 再引用本文件。
 (function () {
@@ -135,39 +135,6 @@
       <ol class="step-list">${steps.map(renderStep).join("")}</ol></details>`;
   }
 
-  // git 提交：Bash 命令里有 git commit、没出错、不是「nothing to commit」。说明取 -m "…" 或 heredoc 的第一行。
-  // heredoc 的内容先拿掉再找命令：Python 脚本里写到 git commit 的不算
-  function commitMessage(b) {
-    if (b.kind !== "tool" || b.name !== "Bash" || b.isError) return null;
-    const cmd = (b.input && b.input.command) || "";
-    if (!/git/.test(cmd) || !/commit/.test(cmd)) return null;
-    const bodies = [];
-    const bare = cmd.replace(/<<-?\s*['"]?(\w+)['"]?([^\n]*)\n([\s\S]*?)\n\s*\1(?=\s|\)|"|$)/g, (_, tag, tail, body) => { bodies.push(body); return `<<HEREDOC${bodies.length - 1}${tail}`; });
-    // 只认真的命令：在开头，或跟在 && ; | 换行后面
-    const at = bare.search(/(?:^|&&|\|\||;|\n)\s*git\b(?:\s+-c\s+\S+)*\s+commit\b/);
-    if (at < 0) return null;
-    if (/nothing to commit|no changes added/.test(b.result || "")) return null;
-    const rest = bare.slice(at);
-    let msg = "";
-    const h = rest.match(/<<HEREDOC(\d+)/);
-    const m = rest.match(/\s-[a-zA-Z]*m\s+"((?:[^"\\]|\\.)*)"/) || rest.match(/\s-[a-zA-Z]*m\s+'([^']*)'/);
-    if (m && !/^\$\(cat/.test(m[1])) msg = m[1].replace(/\\(["\\$`])/g, "$1");
-    else if (h) msg = bodies[+h[1]];
-    const line = msg.split("\n").map((x) => x.trim()).find(Boolean);
-    return line || "提交";
-  }
-
-  // 版本号和它前面的模块名：「后台接口 v0.14.2」→ 模块「后台接口」、版本「0.14.2」。
-  // 认说明开头的「模块 v版本号」，开头可以先有一个「方案：」这类短前缀（前缀不能是版本号本身，「0.3.0：…」直接认 0.3.0）；三段的 0.1.0 带不带 v 都行，两段的必须写成 v0.1。
-  // 版本号在句子中间时：三段的照样认（没有模块），两段的不认，免得把「3.5」这类数字当版本
-  const HEAD_VER = /^\s*(?:(?!v?\d)[^\s:：]{1,6}[:：]\s*)?([\p{L}\p{N}_ -]{0,12}?)\s*(?:v?(\d+\.\d+\.\d+)|v(\d+\.\d+))(?![\d.])/iu;
-  function versionKey(label) {
-    const head = label.match(HEAD_VER);
-    if (head) return (head[1].replace(/[\s_-]*v?$/i, "").trim() + " " + (head[2] || head[3])).trim();
-    const any = label.match(/(\d+\.\d+\.\d+)/);
-    return any ? any[1] : null;
-  }
-
   // 要点栏的要点（方案 需求文档/版本需求/v0.3.0-浏览窗口改版.html）：标四类
   // 1. 手动压缩：阶段总结的 trigger 是 manual；自动压缩不标
   // 2. 版本提交：同一个「模块 + 版本号」只标最后一次；会话里一次版本提交都没有时，每次提交都标
@@ -196,8 +163,8 @@
         found.push({ obj: t, turn: i, kind: "part", ts: t.ts, label: t.text });
       } else if (t.role === "assistant") {
         t.blocks.forEach((b) => {
-          const msg = commitMessage(b);
-          if (msg && !/^Merge\b/.test(msg)) found.push({ obj: b, turn: i, kind: "commit", ts: t.ts, label: msg, ver: versionKey(msg) });
+          // git 提交由回响认好（b.commit 说明第一行、b.ver 版本号，和 ech 分段同一套规则），这里不再自己认
+          if (b.commit) found.push({ obj: b, turn: i, kind: "commit", ts: t.ts, label: b.commit, ver: b.ver || null });
         });
       }
     });
@@ -685,7 +652,7 @@
     // 只有本机的会话能恢复，另一台电脑的会话只提示在哪台电脑上
     $("copy-resume").addEventListener("click", () => {
       if (!m.local) { toast(`这个会话在 ${m.computer} 上`); return; }
-      const cmd = `cd '${m.cwd.replace(/'/g, "'\\''")}' && ${m.app === "codex" ? "codex resume" : "claude --resume"} ${m.id}`;
+      const cmd = m.resume;   // 恢复命令由回响拼好（EchoResume），这里只复制
       if (window.webkit && window.webkit.messageHandlers.echo) window.webkit.messageHandlers.echo.postMessage({ copy: cmd });
       else if (navigator.clipboard) navigator.clipboard.writeText(cmd);
       toast("已复制恢复命令");
@@ -835,7 +802,7 @@
   }
 
   // 回归测试（tests/timeline_test.js）在 node 里加载本文件，取时间轴的规则
-  if (typeof module !== "undefined") { module.exports = { commitMessage, summaryLine, keyPoints, versionKey }; return; }
+  if (typeof module !== "undefined") { module.exports = { summaryLine, keyPoints }; return; }
   // 加载占位：会话还在整理时（长会话要一两秒）应用先打开 ?skel，画几块灰的消息，整块一起呼吸
   const skeleton = () => {
     const ask = `<div class="sk-u"><i class="sk"></i></div>`, reply = `<div class="sk-a">${"<i class=\"sk\"></i>".repeat(4)}</div>`;

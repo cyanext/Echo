@@ -1,0 +1,88 @@
+{
+  "meta" : {
+    "aiTitle" : "",
+    "computer" : "测试机",
+    "cwd" : "",
+    "end" : "2026-11-20T00:00:03.000Z",
+    "gitBranch" : "",
+    "id" : "清理规则",
+    "start" : "2026-09-01T00:00:00.000Z",
+    "title" : "旧的一条消息，密码 password=Ab•••••••• 和 token: \""
+  },
+  "turns" : [
+    {
+      "role" : "user",
+      "text" : "旧的一条消息，密码 password=Ab•••••••• 和 token: \"ghp_••••••••89AB\"",
+      "ts" : "2026-09-01T00:00:00.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "cleaned" : "63 B",
+          "kind" : "thinking",
+          "text" : ""
+        },
+        {
+          "kind" : "text",
+          "text" : "旧回复"
+        },
+        {
+          "input" : {
+            "已清理" : "工具参数，原 90 B"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Bash",
+          "result" : "[已清理：工具结果，原 402 B]"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-09-01T00:00:01.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "input" : {
+            "command" : "cd x && git commit -qm \"v0.1.0 发版\""
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Bash",
+          "result" : "[main abc] v0.1.0 发版"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-09-01T00:00:04.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "cleaned" : "64 B",
+          "kind" : "thinking",
+          "text" : ""
+        },
+        {
+          "input" : {
+            "file_path" : "/tmp/a.txt"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Read",
+          "result" : "新结果，留着；里面有 sk-a••••••••wxyz 和 AKIA••••••••MNOP"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "示例写法不打码：api_key=\"your_api_key_here\"，token=${TOKEN}，password=xxxxxxxx",
+      "ts" : "2026-11-20T00:00:02.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "私钥 -----BEGIN RSA PRIVATE KEY-----••••••••-----END RSA PRIVATE KEY----- 结束；只有开头的 -----BEGIN PRIVATE KEY----- 不动",
+      "ts" : "2026-11-20T00:00:03.000Z"
+    }
+  ]
+}
