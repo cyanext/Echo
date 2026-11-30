@@ -81,13 +81,7 @@ struct EchoSearchGroup: Identifiable {
 
     /// 关键词附近的一截：前面留 12 个字，后面接着写，左栏两行放得下关键词
     nonisolated static func cut(_ text: String, around q: String) -> String {
-        // 去掉 Markdown 的加粗、代码符号、表格竖线和标题井号，空白合成一个
-        let plain = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "#{1,6} ", with: "", options: .regularExpression)
-        let flat = plain.split(whereSeparator: { $0 == "\n" || $0 == " " || $0 == "\t" }).joined(separator: " ")
-        guard let r = flat.range(of: q, options: .caseInsensitive) else { return String(flat.prefix(90)) }
-        let s = flat.index(r.lowerBound, offsetBy: -12, limitedBy: flat.startIndex) ?? flat.startIndex
-        let e = flat.index(r.upperBound, offsetBy: 80, limitedBy: flat.endIndex) ?? flat.endIndex
-        return (s > flat.startIndex ? "…" : "") + flat[s..<e] + (e < flat.endIndex ? "…" : "")
+        EchoIndex.snippet(text, around: q, before: 12, after: 80, strip: true)
     }
 
     /// 几个词都用主色文字标出来（会话名 13 号，摘句 12 号）

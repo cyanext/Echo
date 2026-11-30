@@ -846,7 +846,7 @@ struct EchoBrowserView: View {
         return VStack(alignment: .leading, spacing: 0) {
             EchoRow(fill: nil) {
                 VStack(alignment: .leading, spacing: 2) {
-                    let title = s.meta.title == s.sessionId ? "未命名会话" : s.meta.title
+                    let title = s.displayTitle
                     Text(g.titleHit ? EchoSearchModel.marked(title, q, size: 13) : AttributedString(title)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         .foregroundStyle(EchoColor.fg)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1011,7 +1011,7 @@ struct EchoBrowserView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     // 选中不加色块、不加粗，只把标题换成主色字（色块去掉；加粗时字变宽，选中前后会抖）
-                    Text(s.meta.title == s.sessionId ? "未命名会话" : s.meta.title).font(.system(size: 13)).lineLimit(1)
+                    Text(s.displayTitle).font(.system(size: 13)).lineLimit(1)
                         .foregroundStyle(on ? EchoColor.accentText : EchoColor.fg)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) {
@@ -1042,7 +1042,7 @@ struct EchoBrowserView: View {
             let list = picked.contains(s.id) && picked.count > 1 ? state.sessions.filter { picked.contains($0.id) } : [s]
             startDrag(EchoDragItem(dir: "", group: "", sessions: list))
             return NSItemProvider(object: s.id as NSString)
-        } preview: { dragGhost(picked.contains(s.id) && picked.count > 1 ? "\(picked.count) 个会话" : s.meta.title == s.sessionId ? "未命名会话" : s.meta.title) }
+        } preview: { dragGhost(picked.contains(s.id) && picked.count > 1 ? "\(picked.count) 个会话" : s.displayTitle) }
     }
 
     // MARK: 拖动：照 NAS 网站的拖放公共层（lib/dnd.js）。开始拖记下拖的是什么；拖过某行判断能不能放，只重画那一行的标记和底部提示（状态在 EchoDragState，左栏的树不跟着重画）；松开再判断一次、收掉，能放才执行
