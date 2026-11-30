@@ -1,4 +1,4 @@
-// 回响：程序坞应用（照伙伴云NAS应用 v0.5.0 起的做法），关掉窗口在后台照常运行，每天自动备份一次会话；菜单栏也有图标（EchoMenuBar.swift）。
+// 回响：程序坞应用（照伙伴云NAS应用 v0.5.0 起的做法），关掉窗口在后台照常运行，默认每小时自动备份一次会话；菜单栏也有图标（EchoMenuBar.swift）。
 // 入口、备份状态、主菜单。浏览窗口见 EchoBrowser.swift，设置见 EchoSettings.swift。
 import AppKit
 import Combine
@@ -84,8 +84,8 @@ enum EchoPrefs {
 
     /// 上次清理备份的时间；cleanRules 记清理规则的版本，升级后第一次把已有备份全部过一遍（连密钥打码）
     static var lastClean: Date? { get { d.object(forKey: "lastClean") as? Date } set { d.set(newValue, forKey: "lastClean") } }
-    /// 多久备份一次（小时）：1、6、24（默认，每天第一次开机或唤醒后）
-    static var backupHours: Int { get { int("backupHours", 24) } set { d.set(newValue, forKey: "backupHours") } }
+    /// 多久备份一次（小时）：1（默认）、6、24（每天第一次开机或唤醒后）。没在设置里选过的跟着默认值走
+    static var backupHours: Int { get { int("backupHours", 1) } set { d.set(newValue, forKey: "backupHours") } }
     /// 主题：system 跟随系统、light 浅色、dark 深色。左栏、设置和网页一起变：网页的深色跟着窗口的外观走
     static var theme: String { get { d.string(forKey: "theme") ?? "system" } set { d.set(newValue, forKey: "theme"); applyTheme() } }
     static func applyTheme() {
@@ -171,7 +171,7 @@ final class EchoState: ObservableObject {
         lastSuccess = EchoPrefs.lastSuccess
         cleanupDays = EchoBackup.cleanupDays()
         backupIfNeeded()
-        // 每小时看一次：电脑每天第一次开机或唤醒后就会备份，不用固定时间点
+        // 每小时看一次：到了设置的间隔就备份；选「每天」时电脑每天第一次开机或唤醒后备份，不用固定时间点
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in EchoState.shared.backupIfNeeded() }
         }
@@ -527,7 +527,7 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 关掉窗口后照常在后台运行，每天备份
+    /// 关掉窗口后照常在后台运行，按设置的间隔备份
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// 点程序坞图标、再打开一次时弹出浏览窗口
