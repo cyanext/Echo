@@ -1,6 +1,9 @@
-// 检查更新（照 PicBox 的 Updater）：启动 5 秒后查一次，之后每 24 小时一次，读 GitHub 上最新的发版，只发一个 GET，不带本机信息。
-// 有新版弹提示：更新、稍后、跳过这个版本。点更新：下载安装包、解压，核对包标识和签名，退出后用脚本换掉程序包再打开。
-// 设置里关掉「自动检查更新」后只在手动点「检查更新」时查。测试时 ECHO_UPDATE_URL 指向本地的发版信息（file://）。
+// 检查更新（照 PicBox 的 Updater）：启动 5 秒后查一次，之后每 24 小时一次，读 GitHub 上回响的发版列表，只发一个 GET，不带本机信息。
+// 有新版弹提示：更新、稍后、跳过这个版本。点更新：下载安装包、解压，核对包标识、签名和版本号，退出后用脚本换掉程序包再打开。
+// 不能跳过的版本：发版说明里写着这一版已经删掉了第几步以前的升级转换（<!-- echo-migrate-floor: N -->，build.sh release 按 EchoMigrate.removedUpTo 生成）。
+// 本机转换做到第 m 步：比本机新的发版里，挑删到的不超过 m 的最新那一版（它还带着本机要做的转换），打开时做完转换，再自动接着升到最新。
+// 不能跳过的只有「删掉转换之前的最后一版」：没删过转换时直接升到最新，删一批就多一个中间版。这样新版本可以放心删掉旧的转换（EchoMigrate）。
+// 设置里关掉「自动检查更新」后只在手动点「检查更新」时查（经过中间版后接着升照样自动）。测试时 ECHO_UPDATE_URL 指向本地的发版列表（file://）。
 import AppKit
 import Security
 
@@ -10,6 +13,7 @@ final class EchoUpdate: NSObject {
     static let repo = "cyanext/Echo"
     static var releasesPage: URL { URL(string: "https://github.com/\(repo)/releases")! }
     private static let skipKey = "updateSkipVersion"   // 用户点了「跳过这个版本」的版本号
+    private static let targetKey = "updateTarget"      // 先经过中间版时用户要升到的最新版：还没到就在下次打开时自动接着升
 
     private var busy = false          // 正在检查、下载或提示框开着，不重复开始
     private var open: [NSAlert] = []  // 正在显示的提示框，显示期间要留着
@@ -36,9 +40,45 @@ final class EchoUpdate: NSObject {
         return false
     }
 
+    /// 一个发版：版本号、删掉了第几步以前的转换、安装包、说明
+    struct Release: Equatable { let ver: String; let floor: Int; let zip: URL; let notes: String }
+
+    /// 发版说明里的 <!-- echo-migrate-floor: N -->：这一版删掉了第 N 步以前的转换。没有写的（加这个之前的发版）当 0
+    nonisolated static func migrateFloor(_ body: String) -> Int {
+        guard let r = body.range(of: #"<!--\s*echo-migrate-floor:\s*(\d+)\s*-->"#, options: .regularExpression) else { return 0 }
+        return Int(body[r].filter(\.isNumber)) ?? 0
+    }
+
+    /// GitHub 发版列表 → 正式的、有安装包的发版
+    nonisolated static func releases(_ json: Any?) -> [Release]? {
+        guard let list = json as? [[String: Any]] else { return nil }
+        return list.compactMap { r in
+            guard r["draft"] as? Bool != true, r["prerelease"] as? Bool != true, let tag = r["tag_name"] as? String,
+                  let zip = (r["assets"] as? [[String: Any]] ?? []).first(where: { ($0["name"] as? String)?.hasSuffix(".zip") == true })?["browser_download_url"] as? String,
+                  let url = URL(string: zip) else { return nil }
+            let body = r["body"] as? String ?? ""
+            let notes = body.replacingOccurrences(of: #"<!--[\s\S]*?-->"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            return Release(ver: version(fromTag: tag), floor: migrateFloor(body), zip: url, notes: notes)
+        }
+    }
+
+    /// 这次升到哪：本机转换做到第 done 步，比本机新的发版里挑删到的不超过 done 的最新那一版（还带着本机要做的转换）。
+    /// 都删过头了（本机的转换没做完，新版又都删掉了它要的那几步）时 next 是 nil，先不升。没有新版时整个是 nil
+    nonisolated static func pick(_ list: [Release], current: String, done: Int) -> (next: Release?, latest: Release)? {
+        let newer = list.filter { isNewer($0.ver, than: current) }.sorted { isNewer($1.ver, than: $0.ver) }
+        guard let latest = newer.last else { return nil }
+        return (newer.last { $0.floor <= done }, latest)
+    }
+
     func start() {
         guard Bundle.main.bundlePath.hasSuffix(".app"), timer == nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if EchoPrefs.autoUpdate { self.check(manual: false) } }
+        // 经过中间版、还没升到最新：打开后（转换在启动时已经做完）自动接着升，不管设置里开没开自动检查
+        let d = UserDefaults.standard
+        if let t = d.string(forKey: Self.targetKey), !Self.isNewer(t, than: Self.current) { d.removeObject(forKey: Self.targetKey) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if d.string(forKey: Self.targetKey) != nil { self.check(manual: false, continuing: true) }
+            else if EchoPrefs.autoUpdate { self.check(manual: false) }
+        }
         let t = Timer(timeInterval: 24 * 3600, repeats: true) { _ in
             MainActor.assumeIsolated { if EchoPrefs.autoUpdate { self.check(manual: false) } }
         }
@@ -46,55 +86,60 @@ final class EchoUpdate: NSObject {
         timer = t
     }
 
-    /// manual：用户手动点的，没新版、出错都要告诉他，也不管「跳过这个版本」
-    func check(manual: Bool) {
+    /// manual：用户手动点的，没新版、出错都要告诉他，也不管「跳过这个版本」。continuing：经过中间版后接着升的那一步，不再问
+    func check(manual: Bool, continuing: Bool = false) {
         guard !busy else { return }
         busy = true
         let env = ProcessInfo.processInfo.environment["ECHO_UPDATE_URL"]
-        var req = URLRequest(url: env.flatMap(URL.init(string:)) ?? URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!)
+        var req = URLRequest(url: env.flatMap(URL.init(string:)) ?? URL(string: "https://api.github.com/repos/\(Self.repo)/releases?per_page=50")!)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("Echo", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 20
         URLSession.shared.dataTask(with: req) { data, _, _ in
-            let rel = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let list = Self.releases(data.flatMap { try? JSONSerialization.jsonObject(with: $0) })
             DispatchQueue.main.async {
                 self.busy = false
-                self.handle(rel, manual: manual)
+                self.handle(list, manual: manual, continuing: continuing)
             }
         }.resume()
     }
 
-    private func handle(_ rel: [String: Any]?, manual: Bool) {
-        guard let tag = rel?["tag_name"] as? String else {
+    private func handle(_ list: [Release]?, manual: Bool, continuing: Bool) {
+        guard let list else {
             if manual { alert("检查更新失败", "无法连接 GitHub，请稍后再试。") }
             return
         }
-        let ver = Self.version(fromTag: tag)
-        guard Self.isNewer(ver, than: Self.current) else {
+        let d = UserDefaults.standard
+        guard let (found, latest) = Self.pick(list, current: Self.current, done: EchoPrefs.migrated) else {
+            d.removeObject(forKey: Self.targetKey)
             if manual { alert("已是最新版本", "回响 v\(Self.current)") }
             return
         }
-        let d = UserDefaults.standard
-        if !manual && d.string(forKey: Self.skipKey) == ver { return }
-        let assets = rel?["assets"] as? [[String: Any]] ?? []
-        guard let zip = assets.first(where: { ($0["name"] as? String)?.hasSuffix(".zip") == true })?["browser_download_url"] as? String,
-              let url = URL(string: zip) else {
-            if manual { alert("新版本暂无安装包", "请稍后再试。") }
+        guard let next = found else {
+            if manual { alert("先不能升级", "这台电脑上旧版本留下的数据还没转换完，新版本已经不带这一步了。重新打开回响，转换做完后再检查更新。") }
             return
         }
-        var notes = rel?["body"] as? String ?? ""
+        if continuing { download(next); return }
+        if !manual && d.string(forKey: Self.skipKey) == latest.ver { return }
+        var notes = next.notes
         if notes.count > 600 { notes = String(notes.prefix(600)) + "…" }
+        let hop = next.ver == latest.ver ? ""
+            : "最新是 v\(latest.ver)。这次先升到 v\(next.ver)：它会把旧版本留下的数据转换一遍，打开后自动接着升到最新。\n\n"
         busy = true
-        show("回响有新版本 v\(ver)", "当前版本 v\(Self.current)。\n\n\(notes)", ["更新", "稍后", "跳过这个版本"]) { i in
+        show("回响有新版本 v\(latest.ver)", "当前版本 v\(Self.current)。\n\n" + hop + notes, ["更新", "稍后", "跳过这个版本"]) { i in
             self.busy = false
-            if i == 2 { d.set(ver, forKey: Self.skipKey) } else if i == 0 { self.download(url) }
+            if i == 2 { d.set(latest.ver, forKey: Self.skipKey) }
+            else if i == 0 {
+                if next.ver != latest.ver { d.set(latest.ver, forKey: Self.targetKey) }
+                self.download(next)
+            }
         }
     }
 
     /// 下载、解压，核对解出来的程序和本程序是同一个（包标识、签名），再装
-    private func download(_ url: URL) {
+    private func download(_ rel: Release) {
         busy = true
-        URLSession.shared.downloadTask(with: url) { file, _, err in
+        URLSession.shared.downloadTask(with: rel.zip) { file, _, err in
             var app: URL?
             var reason = "安装包下载或解压失败，请稍后再试。"
             if let file, err == nil {
@@ -110,7 +155,10 @@ final class EchoUpdate: NSObject {
                 let found = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil))?
                     .first { $0.pathExtension == "app" && Bundle(url: $0)?.bundleIdentifier == Bundle.main.bundleIdentifier }
                 if let found {
-                    if Self.sameSigner(found) { app = found } else { reason = "安装包的签名与当前版本不一致，未安装。请到 GitHub 下载新版本。" }
+                    let ver = Bundle(url: found)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                    if !Self.sameSigner(found) { reason = "安装包的签名与当前版本不一致，未安装。请到 GitHub 下载新版本。" }
+                    else if ver != rel.ver { reason = "安装包的版本（\(ver ?? "未知")）和发版（\(rel.ver)）对不上，未安装。" }
+                    else { app = found }
                 }
             }
             DispatchQueue.main.async {

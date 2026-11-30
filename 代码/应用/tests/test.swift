@@ -547,6 +547,22 @@ enum EchoTests {
         check(EchoUpdate.isNewer("0.13.0", than: "0.9.1"), "0.13.0 应比 0.9.1 新")
         check(!EchoUpdate.isNewer("0.12.0", than: "0.12.0"), "同一版本不算新")
         check(EchoUpdate.isNewer("1.0", than: "0.99.9") && !EchoUpdate.isNewer("0.12", than: "0.12.1"), "段数不同时补 0 比")
+        // 不能跳过的版本：本机转换做到第几步，挑删到的不超过它的最新那一版；转换没做完、新版又都删过头时先不升
+        check(EchoUpdate.migrateFloor("更新了什么\n\n<!-- echo-migrate-floor: 3 -->\n") == 3 && EchoUpdate.migrateFloor("老的发版没写") == 0, "发版说明里删到第几步没认出")
+        func rel(_ v: String, _ floor: Int, draft: Bool = false, zip: Bool = true) -> [String: Any] {
+            ["tag_name": "app-v" + v, "draft": draft, "prerelease": false, "body": "v\(v) 的说明\n<!-- echo-migrate-floor: \(floor) -->",
+             "assets": zip ? [["name": "Echo-\(v).zip", "browser_download_url": "https://example.com/Echo-\(v).zip"]] : []]
+        }
+        // 0.17 加了第 1 步，0.18 加了第 2 步，0.19 删掉第 1 步（floor 1），0.20 删掉第 2 步（floor 2）
+        let list = EchoUpdate.releases([rel("0.20.0", 2), rel("0.19.0", 1), rel("0.18.1", 0), rel("0.18.0", 0), rel("0.17.0", 0), rel("0.16.6", 0), rel("0.21.0", 9, draft: true), rel("0.20.1", 2, zip: false)]) ?? []
+        check(list.map(\.ver) == ["0.20.0", "0.19.0", "0.18.1", "0.18.0", "0.17.0", "0.16.6"] && list.first?.notes == "v0.20.0 的说明", "发版列表：草稿、没有安装包的不算，说明里去掉删到第几步那一行：\(list.map(\.ver))")
+        func hop(_ cur: String, _ done: Int) -> String { EchoUpdate.pick(list, current: cur, done: done).map { "\($0.next?.ver ?? "先不升")→\($0.latest.ver)" } ?? "无" }
+        check(hop("0.16.6", 0) == "0.18.1→0.20.0", "不能跳过的版本：一步转换都没做的，停在还带着第 1 步的最新一版 0.18.1：\(hop("0.16.6", 0))")
+        check(hop("0.18.1", 1) == "0.19.0→0.20.0", "不能跳过的版本：做完第 1 步的，停在还带着第 2 步的 0.19.0：\(hop("0.18.1", 1))")
+        check(hop("0.19.0", 2) == "0.20.0→0.20.0", "不能跳过的版本：转换都做完了直接到最新：\(hop("0.19.0", 2))")
+        check(hop("0.18.1", 0) == "先不升→0.20.0", "不能跳过的版本：转换没做完、新版都删过头了，先不升：\(hop("0.18.1", 0))")
+        check(hop("0.20.0", 2) == "无", "不能跳过的版本：已是最新时没有要升的")
+        check(EchoUpdate.releases(["不是列表"]) == nil && EchoUpdate.releases(nil) == nil, "发版列表：读不出来时是 nil")
         let fm = FileManager.default, home = fm.temporaryDirectory.appendingPathComponent("回响默认位置-" + UUID().uuidString)
         defer { try? fm.removeItem(at: home) }
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
