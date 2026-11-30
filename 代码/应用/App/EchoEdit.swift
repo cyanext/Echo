@@ -108,22 +108,21 @@ enum EchoCollections {
 extension EchoExport {
     /// 合集：每个会话前加一条「会话」分隔，按开始时间接起来
     static func exportCollection(_ parts: [(url: URL, computer: String)], id: String, title: String) throws -> [String: Any] {
-        var exported = try parts.map { p -> [String: Any] in try export(p.url, computer: p.computer) }
-        exported.sort { (($0["meta"] as! [String: Any])["start"] as! String) < (($1["meta"] as! [String: Any])["start"] as! String) }
+        let exported = try parts.map { try conversation($0.url, computer: $0.computer) }.sorted { $0.meta.start < $1.meta.start }
         var turns: [Any] = []
         var computers: [String] = []
         for e in exported {
-            let m = e["meta"] as! [String: Any]
-            turns.append(["role": "session", "ts": m["start"]!, "text": m["title"]!, "computer": m["computer"]!])
-            turns.append(contentsOf: e["turns"] as! [Any])
-            if let c = m["computer"] as? String, !computers.contains(c) { computers.append(c) }
+            let m = e.meta
+            turns.append(["role": "session", "ts": m.start, "text": m.title, "computer": m.computer])
+            turns.append(contentsOf: e.turns.map { $0.json() })
+            if !computers.contains(m.computer) { computers.append(m.computer) }
         }
-        let metas = exported.map { $0["meta"] as! [String: Any] }
+        let metas = exported.map(\.meta)
         let meta: [String: Any] = [
             "id": id, "title": title, "aiTitle": "", "kind": "collection", "count": exported.count,
-            "cwd": metas.first?["cwd"] ?? "", "gitBranch": "",
-            "start": metas.compactMap { $0["start"] as? String }.filter { !$0.isEmpty }.min() ?? "",
-            "end": metas.compactMap { $0["end"] as? String }.max() ?? "",
+            "cwd": metas.first?.cwd ?? "", "gitBranch": "",
+            "start": metas.map(\.start).filter { !$0.isEmpty }.min() ?? "",
+            "end": metas.map(\.end).max() ?? "",
             "computer": computers.joined(separator: "、"),
         ]
         return ["meta": meta, "turns": turns]

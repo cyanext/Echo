@@ -71,44 +71,27 @@ enum EchoExport {
         return ("user", text)
     }
 
-    private final class Block {
-        var kind: String, text = "", name = "", input: Any = [String: Any](), result: Any = NSNull(), isError = false
-        var cleaned: String?   // 备份里清理掉的思考过程：原来多大
-        var line = 0           // 在会话文件里第几行（ech 用）
-        init(kind: String, line: Int = 0) { self.kind = kind; self.line = line }
-        func dict(_ lines: Bool) -> [String: Any] {
-            var d: [String: Any]
-            if kind == "tool" { d = ["kind": kind, "name": name, "input": input, "result": result, "isError": isError] }
-            else if let cleaned { d = ["kind": kind, "text": text, "cleaned": cleaned] }
-            else { d = ["kind": kind, "text": text] }
-            if lines { d["line"] = line }
-            return d
-        }
+    /// 给网页的 JSON（meta + turns，键和原型 export.py 一样）
+    static func export(_ url: URL, computer: String) throws -> [String: Any] {
+        try conversation(url, computer: computer).json()
     }
 
-    private final class Turn {
-        let role: String, ts: String
-        var text = "", msgId: String?, blocks: [Block] = [], trigger: String?, line = 0
-        init(role: String, ts: String, line: Int = 0) { self.role = role; self.ts = ts; self.line = line }
-        func dict(_ lines: Bool) -> [String: Any] {
-            var d: [String: Any]
-            if role == "assistant" { d = ["role": role, "ts": ts, "blocks": blocks.map { $0.dict(lines) }] }
-            else if let trigger { d = ["role": role, "ts": ts, "text": text, "trigger": trigger] }
-            else { d = ["role": role, "ts": ts, "text": text] }
-            if lines { d["line"] = line }
-            return d
-        }
-    }
-
-    /// withLines：每条消息、每个块带上在会话文件里的行号（ech 分段、读几行时用；浏览窗口不要，和原型的结果逐项比对）
-    static func export(_ url: URL, computer: String, withLines: Bool = false) throws -> [String: Any] {
-        if try isCodexFile(url) { return try exportCodex(url, computer: computer, withLines: withLines) }
-        var meta: [String: Any] = ["id": String(url.lastPathComponent.dropLast(6)), "title": "", "aiTitle": "", "cwd": "",
-                                   "gitBranch": "", "start": "", "end": "", "computer": computer]
-        var turns: [Turn] = []
-        var tools: [String: Block] = [:]
+    /// 整理一个会话：Claude、Codex 都整理成 EchoTranscript
+    static func conversation(_ url: URL, computer: String) throws -> EchoTranscript {
+        if try isCodexFile(url) { return try codexConversation(url, computer: computer) }
+        var meta = EchoTranscript.Meta(id: String(url.lastPathComponent.dropLast(6)), computer: computer)
+        var turns: [EchoTurn] = [], msgIds: [String?] = []   // msgIds 和 turns 一一对应：回复的 message.id，拆成几行写入的按它合并
+        var tools: [String: (turn: Int, block: Int)] = [:]
         var seen = Set<String>(), seenNil = false   // 已处理的 uuid，去重（和原型一样，没有 uuid 的只留第一条）
         var trigger = ""                            // 上一条压缩记录的触发方式（auto、manual），记到紧跟着的阶段总结上
+        func add(_ t: EchoTurn, _ msgId: String? = nil) { turns.append(t); msgIds.append(msgId) }
+        /// 没见过的才处理
+        func first(_ d: [String: Any]) -> Bool {
+            if let uid = d["uuid"] as? String { return seen.insert(uid).inserted }
+            if seenNil { return false }
+            seenNil = true
+            return true
+        }
 
         try records(url) { d, ln in
             let t = d["type"] as? String
@@ -118,65 +101,43 @@ enum EchoExport {
             }
             if let q = queuedPrompt(d) {
                 // 你在 AI 干活时插进来的消息：显示成你的消息（和原型一样）
-                let uid = d["uuid"] as? String
-                if let uid { guard !seen.contains(uid) else { return }; seen.insert(uid) } else { guard !seenNil else { return }; seenNil = true }
-                let turn = Turn(role: "user", ts: d["timestamp"] as? String ?? "", line: ln)
-                turn.text = q
-                turns.append(turn)
+                guard first(d) else { return }
+                add(EchoTurn(role: .user, ts: d["timestamp"] as? String ?? "", text: q, line: ln))
                 return
             }
             if t == "system", d["subtype"] as? String == "away_summary" {
                 // 回顾（recap）：离开一阵回来时 Claude 写的阶段小结，去掉末尾的「(disable recaps in /config)」（和原型一样）
                 let text = (d["content"] as? String ?? "").replacingOccurrences(of: #"\s*\(disable recaps in /config\)\s*$"#, with: "", options: .regularExpression).trimmed
-                let uid = d["uuid"] as? String
-                guard !text.isEmpty else { return }
-                if let uid { guard !seen.contains(uid) else { return }; seen.insert(uid) } else { guard !seenNil else { return }; seenNil = true }
-                let turn = Turn(role: "recap", ts: d["timestamp"] as? String ?? "", line: ln)
-                turn.text = text
-                turns.append(turn)
+                guard !text.isEmpty, first(d) else { return }
+                add(EchoTurn(role: .recap, ts: d["timestamp"] as? String ?? "", text: text, line: ln))
                 return
             }
-            if t == "custom-title" { meta["title"] = d["customTitle"] as? String ?? "" }
-            else if t == "ai-title" { meta["aiTitle"] = d["aiTitle"] as? String ?? "" }
-            guard t == "user" || t == "assistant" else { return }
-            if let uid = d["uuid"] as? String {
-                if seen.contains(uid) { return }
-                seen.insert(uid)
-            } else {
-                if seenNil { return }
-                seenNil = true
-            }
+            if t == "custom-title" { meta.title = d["customTitle"] as? String ?? "" }
+            else if t == "ai-title" { meta.aiTitle = d["aiTitle"] as? String ?? "" }
+            guard t == "user" || t == "assistant", first(d) else { return }
             let ts = d["timestamp"] as? String ?? ""
-            if (meta["start"] as! String).isEmpty { meta["start"] = ts }
-            if !ts.isEmpty { meta["end"] = ts }
-            if (meta["cwd"] as! String).isEmpty { meta["cwd"] = d["cwd"] as? String ?? "" }
-            if (meta["gitBranch"] as! String).isEmpty { meta["gitBranch"] = d["gitBranch"] as? String ?? "" }
+            if meta.start.isEmpty { meta.start = ts }
+            if !ts.isEmpty { meta.end = ts }
+            if meta.cwd.isEmpty { meta.cwd = d["cwd"] as? String ?? "" }
+            if meta.gitBranch.isEmpty { meta.gitBranch = d["gitBranch"] as? String ?? "" }
             let message = d["message"] as? [String: Any] ?? [:]
 
             if t == "assistant" {
                 // 同一条回复会拆成多行写入，按 message.id 合并
                 let msgId = message["id"] as? String
-                let turn: Turn
-                if let last = turns.last, last.role == "assistant", last.msgId == msgId { turn = last }
-                else {
-                    turn = Turn(role: "assistant", ts: ts, line: ln)
-                    turn.msgId = msgId
-                    turns.append(turn)
-                }
+                if !(turns.last?.role == .assistant && msgIds.last! == msgId) { add(EchoTurn(role: .assistant, ts: ts, line: ln), msgId) }
+                let ti = turns.count - 1
                 for b in message["content"] as? [[String: Any]] ?? [] {
                     switch b["type"] as? String {
                     case "text":
                         guard let s = b["text"] as? String else { break }
-                        if let size = thinkingCleaned(s) { let x = Block(kind: "thinking", line: ln); x.cleaned = size; turn.blocks.append(x) }
-                        else if !s.trimmed.isEmpty { let x = Block(kind: "text", line: ln); x.text = s; turn.blocks.append(x) }
+                        if let size = thinkingCleaned(s) { turns[ti].blocks.append(EchoBlock(kind: .thinking, cleaned: size, line: ln)) }
+                        else if !s.trimmed.isEmpty { turns[ti].blocks.append(EchoBlock(kind: .text, text: s, line: ln)) }
                     case "thinking":
-                        if let s = b["thinking"] as? String, !s.trimmed.isEmpty { let x = Block(kind: "thinking", line: ln); x.text = s; turn.blocks.append(x) }
+                        if let s = b["thinking"] as? String, !s.trimmed.isEmpty { turns[ti].blocks.append(EchoBlock(kind: .thinking, text: s, line: ln)) }
                     case "tool_use":
-                        let x = Block(kind: "tool", line: ln)
-                        x.name = b["name"] as? String ?? ""
-                        x.input = b["input"] ?? [String: Any]()
-                        if let id = b["id"] as? String { tools[id] = x }
-                        turn.blocks.append(x)
+                        if let id = b["id"] as? String { tools[id] = (ti, turns[ti].blocks.count) }
+                        turns[ti].blocks.append(EchoBlock(kind: .tool, name: b["name"] as? String ?? "", input: b["input"] ?? [String: Any](), line: ln))
                     default: break
                     }
                 }
@@ -186,26 +147,24 @@ enum EchoExport {
             // user：工具结果挂到对应的工具调用下面
             if let list = message["content"] as? [[String: Any]], list.contains(where: { $0["type"] as? String == "tool_result" }) {
                 for b in list where b["type"] as? String == "tool_result" {
-                    if let id = b["tool_use_id"] as? String, let x = tools[id] {
-                        x.result = toolResultText(b)
-                        x.isError = truthy(b["is_error"])
+                    if let id = b["tool_use_id"] as? String, let at = tools[id] {
+                        turns[at.turn].blocks[at.block].result = toolResultText(b)
+                        turns[at.turn].blocks[at.block].isError = truthy(b["is_error"])
                     }
                 }
                 return
             }
-            guard let (role, text) = userRole(d) else { return }
-            let turn = Turn(role: role, ts: ts, line: ln)
-            turn.text = text
-            if role == "summary" { turn.trigger = trigger; trigger = "" }
-            turns.append(turn)
+            guard let (role, text) = userRole(d), let r = EchoTurn.Role(rawValue: role) else { return }
+            var turn = EchoTurn(role: r, ts: ts, text: text, line: ln)
+            if r == .summary { turn.trigger = trigger; trigger = "" }
+            add(turn)
         }
 
-        turns.removeAll { $0.role == "assistant" && $0.blocks.isEmpty }
-        if (meta["title"] as! String).isEmpty {
-            let ai = meta["aiTitle"] as! String
-            meta["title"] = !ai.isEmpty ? ai : turns.first(where: { $0.role == "user" }).map { $0.text.prefix40 } ?? meta["id"]!
+        turns.removeAll { $0.role == .assistant && $0.blocks.isEmpty }
+        if meta.title.isEmpty {
+            meta.title = !meta.aiTitle.isEmpty ? meta.aiTitle : turns.first(where: { $0.role == .user })?.text.prefix40 ?? meta.id
         }
-        return ["meta": meta, "turns": turns.map { $0.dict(withLines) }]
+        return EchoTranscript(meta: meta, turns: turns)
     }
 
     /// 和 Python 的真值判断一致：nil、false、0、空字符串都算假
@@ -334,33 +293,18 @@ extension EchoExport {
         return out.joined(separator: "\n")
     }
 
-    private final class CBlock {
-        let kind: String
-        var text = "", name = "", input: Any = [String: Any](), result: Any = NSNull(), cleaned: String?, line = 0
-        init(_ kind: String, line: Int = 0) { self.kind = kind; self.line = line }
-        func dict(_ lines: Bool) -> [String: Any] {
-            var d: [String: Any]
-            if kind == "tool" { d = ["kind": kind, "name": name, "input": input, "result": result, "isError": false] }
-            else if let cleaned { d = ["kind": kind, "text": text, "cleaned": cleaned] }
-            else { d = ["kind": kind, "text": text] }
-            if lines { d["line"] = line }
-            return d
-        }
-    }
-
-    static func exportCodex(_ url: URL, computer: String, withLines: Bool = false) throws -> [String: Any] {
-        var meta: [String: Any] = ["id": "", "title": "", "aiTitle": "", "cwd": "", "gitBranch": "", "start": "", "end": "", "computer": computer, "app": "codex"]
-        var turns: [(role: String, ts: String, text: String, blocks: [CBlock], trigger: String?, line: Int)] = []
+    static func codexConversation(_ url: URL, computer: String) throws -> EchoTranscript {
+        var meta = EchoTranscript.Meta(computer: computer, app: "codex")
+        var turns: [EchoTurn] = []
         var ln = 0
-        var tools: [String: CBlock] = [:]
+        var tools: [String: (turn: Int, block: Int)] = [:]
         var cur: Int?   // 正在拼的这一轮回复在 turns 里的位置
         func reply(_ ts: String) -> Int {
             if let cur { return cur }
-            turns.append(("assistant", ts, "", [], nil, ln))
+            turns.append(EchoTurn(role: .assistant, ts: ts, line: ln))
             cur = turns.count - 1
             return cur!
         }
-        func str(_ k: String) -> String { meta[k] as? String ?? "" }
         let needles = ["\"type\":\"response_item\"", "\"type\":\"session_meta\"", "\"type\":\"compacted\""].map { Array($0.utf8) }
         try EchoLines.each(url) { line in
             ln += 1
@@ -370,25 +314,25 @@ extension EchoExport {
                   let p = d["payload"] as? [String: Any] else { return }
             let t = d["type"] as? String, ts = d["timestamp"] as? String ?? ""
             if t == "session_meta" {
-                if str("id").isEmpty { meta["id"] = p["id"] as? String ?? "" }
-                if str("cwd").isEmpty { meta["cwd"] = p["cwd"] as? String ?? "" }
-                if let g = p["git"] as? [String: Any], str("gitBranch").isEmpty { meta["gitBranch"] = g["branch"] as? String ?? "" }
+                if meta.id.isEmpty { meta.id = p["id"] as? String ?? "" }
+                if meta.cwd.isEmpty { meta.cwd = p["cwd"] as? String ?? "" }
+                if let g = p["git"] as? [String: Any], meta.gitBranch.isEmpty { meta.gitBranch = g["branch"] as? String ?? "" }
                 return
             }
             if t == "compacted" {
                 let m = (p["message"] as? String ?? "").trimmed
-                if !m.isEmpty { turns.append(("summary", ts, m, [], "auto", ln)); cur = nil }
+                if !m.isEmpty { turns.append(EchoTurn(role: .summary, ts: ts, text: m, trigger: "auto", line: ln)); cur = nil }
                 return
             }
             guard t == "response_item" else { return }
             let pt = p["type"] as? String
             if pt == "message", p["role"] as? String == "user" {
                 let (human, system) = codexUserParts(p)
-                if !system.isEmpty { turns.append(("system", ts, system, [], nil, ln)) }
-                if !human.isEmpty { turns.append(("user", ts, human, [], nil, ln)) }
+                if !system.isEmpty { turns.append(EchoTurn(role: .system, ts: ts, text: system, line: ln)) }
+                if !human.isEmpty { turns.append(EchoTurn(role: .user, ts: ts, text: human, line: ln)) }
                 if !human.isEmpty || !system.isEmpty {
-                    if str("start").isEmpty { meta["start"] = ts }
-                    meta["end"] = ts
+                    if meta.start.isEmpty { meta.start = ts }
+                    meta.end = ts
                     cur = nil
                 }
                 return
@@ -397,20 +341,18 @@ extension EchoExport {
             case "message" where p["role"] as? String == "assistant":
                 for c in p["content"] as? [Any] ?? [] {
                     guard let c = c as? [String: Any], c["type"] as? String == "output_text", let x = c["text"] as? String, !x.trimmed.isEmpty else { continue }
-                    let blk = CBlock("text", line: ln); blk.text = x
-                    turns[reply(ts)].blocks.append(blk)
+                    turns[reply(ts)].blocks.append(EchoBlock(kind: .text, text: x, line: ln))
                 }
-                if !ts.isEmpty { meta["end"] = ts }
+                if !ts.isEmpty { meta.end = ts }
             case "reasoning":
                 if let enc = p["encrypted_content"] as? String, let inner = cleanedInner(enc), inner.hasPrefix("思考过程，原 ") {
-                    let blk = CBlock("thinking", line: ln); blk.cleaned = String(inner.dropFirst("思考过程，原 ".count))
-                    turns[reply(ts)].blocks.append(blk)
+                    turns[reply(ts)].blocks.append(EchoBlock(kind: .thinking, cleaned: String(inner.dropFirst("思考过程，原 ".count)), line: ln))
                 } else {
                     let text = (p["summary"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).map { $0["text"] as? String ?? "" } }.joined(separator: "\n\n")
-                    if !text.trimmed.isEmpty { let blk = CBlock("thinking", line: ln); blk.text = text; turns[reply(ts)].blocks.append(blk) }
+                    if !text.trimmed.isEmpty { turns[reply(ts)].blocks.append(EchoBlock(kind: .thinking, text: text, line: ln)) }
                 }
             case "function_call", "custom_tool_call", "web_search_call", "tool_search_call":
-                let blk = CBlock("tool", line: ln)
+                var blk = EchoBlock(kind: .tool, line: ln)
                 if pt == "function_call" { blk.name = p["name"] as? String ?? ""; blk.input = codexInput(p["arguments"]) }
                 else if pt == "custom_tool_call" { blk.name = p["name"] as? String ?? ""; blk.input = codexInput(p["input"]) }
                 else {
@@ -418,26 +360,72 @@ extension EchoExport {
                     let a = p["action"]
                     blk.input = EchoExport.truthy(a) ? a! : [String: Any]()
                 }
-                if let id = p["call_id"] as? String, !id.isEmpty { tools[id] = blk }
-                turns[reply(ts)].blocks.append(blk)
+                let ti = reply(ts)
+                if let id = p["call_id"] as? String, !id.isEmpty { tools[id] = (ti, turns[ti].blocks.count) }
+                turns[ti].blocks.append(blk)
             case "function_call_output", "custom_tool_call_output":
-                if let id = p["call_id"] as? String, let blk = tools[id] { blk.result = codexOutput(p["output"]) }
+                if let id = p["call_id"] as? String, let at = tools[id] { turns[at.turn].blocks[at.block].result = codexOutput(p["output"]) }
             default: break
             }
         }
-        let kept = turns.filter { $0.role != "assistant" || !$0.blocks.isEmpty }
-        let sid = str("id")
-        let title = codexTitle(url, sid)
-        meta["title"] = !title.isEmpty ? title : kept.first(where: { $0.role == "user" }).map { $0.text.prefix40 } ?? sid
-        let out: [[String: Any]] = kept.map { x in
-            var d: [String: Any]
-            if x.role == "assistant" { d = ["role": x.role, "ts": x.ts, "blocks": x.blocks.map { $0.dict(withLines) }] }
-            else if let tr = x.trigger { d = ["role": x.role, "ts": x.ts, "text": x.text, "trigger": tr] }
-            else { d = ["role": x.role, "ts": x.ts, "text": x.text] }
-            if withLines { d["line"] = x.line }
-            return d
-        }
-        return ["meta": meta, "turns": out]
+        turns.removeAll { $0.role == .assistant && $0.blocks.isEmpty }
+        let title = codexTitle(url, meta.id)
+        meta.title = !title.isEmpty ? title : turns.first(where: { $0.role == .user })?.text.prefix40 ?? meta.id
+        return EchoTranscript(meta: meta, turns: turns)
+    }
+}
+
+/// 整理好的一个会话（EchoExport.conversation）：索引、ech read、总览取提交都用它；json() 是给网页的样子
+struct EchoTranscript {
+    struct Meta {
+        var id = "", title = "", aiTitle = "", cwd = "", gitBranch = "", start = "", end = "", computer = ""
+        var app: String?   // Codex 的写 "codex"，Claude 的没有这一项（和原型一样）
+    }
+    var meta: Meta
+    var turns: [EchoTurn]
+
+    func json() -> [String: Any] {
+        var m: [String: Any] = ["id": meta.id, "title": meta.title, "aiTitle": meta.aiTitle, "cwd": meta.cwd, "gitBranch": meta.gitBranch,
+                                "start": meta.start, "end": meta.end, "computer": meta.computer]
+        if let app = meta.app { m["app"] = app }
+        return ["meta": m, "turns": turns.map { $0.json() }]
+    }
+}
+
+/// 一条消息：回复（assistant）由几个块组成，其余只有文字。line 是在会话文件里第几行（从 1 起）
+struct EchoTurn {
+    /// user 我说的，summary 阶段总结，recap 回顾，command 斜杠命令，system 系统注入的
+    enum Role: String { case user, assistant, system, summary, command, recap }
+    var role: Role
+    var ts: String
+    var text = ""
+    var trigger: String?   // 阶段总结：压缩是自动（auto）还是手动（manual）触发的
+    var blocks: [EchoBlock] = []
+    var line = 0
+
+    func json() -> [String: Any] {
+        if role == .assistant { return ["role": role.rawValue, "ts": ts, "blocks": blocks.map { $0.json() }] }
+        if let trigger { return ["role": role.rawValue, "ts": ts, "text": text, "trigger": trigger] }
+        return ["role": role.rawValue, "ts": ts, "text": text]
+    }
+}
+
+/// 回复里的一块：文字、思考过程、工具调用（带结果）
+struct EchoBlock {
+    enum Kind: String { case text, thinking, tool }
+    var kind: Kind
+    var text = ""
+    var cleaned: String?        // 备份里清理掉的思考过程：原来多大
+    var name = ""
+    var input: Any = [String: Any]()   // 工具参数，原样的 JSON
+    var result: String?         // 工具结果，没等到时是 nil
+    var isError = false
+    var line = 0
+
+    func json() -> [String: Any] {
+        if kind == .tool { return ["kind": "tool", "name": name, "input": input, "result": result ?? NSNull(), "isError": isError] }
+        if let cleaned { return ["kind": kind.rawValue, "text": text, "cleaned": cleaned] }
+        return ["kind": kind.rawValue, "text": text]
     }
 }
 
