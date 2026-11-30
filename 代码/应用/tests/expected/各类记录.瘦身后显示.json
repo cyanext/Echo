@@ -1,0 +1,142 @@
+{
+  "meta" : {
+    "aiTitle" : "看图和 PDF",
+    "computer" : "测试机",
+    "cwd" : "/Users/me/项目/回响",
+    "end" : "2026-11-20T03:01:00.000Z",
+    "gitBranch" : "main",
+    "id" : "各类记录",
+    "start" : "2026-11-20T01:00:00.000Z",
+    "title" : "测试会话：各类记录"
+  },
+  "turns" : [
+    {
+      "role" : "user",
+      "text" : "帮我看看这张图 你好",
+      "ts" : "2026-11-20T01:00:00.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "cleaned" : "42 B",
+          "kind" : "thinking",
+          "text" : ""
+        },
+        {
+          "input" : {
+            "file_path" : "/tmp/a.png",
+            "limit" : 3.5
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Read",
+          "result" : "图片如下\n[已清理：图片，原 1.2 KB]"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T01:00:05.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "kind" : "text",
+          "text" : "## 结论\n\n图里是 **表格**，含 `代码`。\n\n| 列 | 值 |\n|---|---|\n| a | 1 |"
+        },
+        {
+          "input" : {
+            "command" : "ls",
+            "description" : "列文件"
+          },
+          "isError" : true,
+          "kind" : "tool",
+          "name" : "Bash",
+          "result" : "没有这个文件"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T01:00:08.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "[已清理：文件，原 1.2 KB]\n看这份 PDF",
+      "ts" : "2026-11-20T01:01:00.000Z"
+    },
+    {
+      "role" : "system",
+      "text" : "<system-reminder>系统注入</system-reminder>",
+      "ts" : "2026-11-20T01:02:00.000Z"
+    },
+    {
+      "role" : "command",
+      "text" : "/effort high",
+      "ts" : "2026-11-20T01:03:00.000Z"
+    },
+    {
+      "role" : "summary",
+      "text" : "This session is being continued. 摘要：做了 A 和 B",
+      "trigger" : "auto",
+      "ts" : "2026-11-20T02:00:00.000Z"
+    },
+    {
+      "role" : "system",
+      "text" : "<task-notification>后台任务完成</task-notification>",
+      "ts" : "2026-11-20T02:01:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "第二个问题",
+      "ts" : "2026-11-20T02:02:00.000Z"
+    },
+    {
+      "role" : "system",
+      "text" : "[Request interrupted by user]",
+      "ts" : "2026-11-20T02:02:10.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "kind" : "text",
+          "text" : "好的。"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T02:03:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "把定位条改成只标手动压缩",
+      "ts" : "2026-11-20T03:00:00.000Z"
+    },
+    {
+      "role" : "command",
+      "text" : "/compact",
+      "ts" : "2026-11-20T03:00:30.000Z"
+    },
+    {
+      "role" : "summary",
+      "text" : "This session is being continued.\n\nSummary:\n1. Primary Request and Intent\n   定位条只标手动压缩",
+      "trigger" : "manual",
+      "ts" : "2026-11-20T03:01:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "干活时插进来的一句话",
+      "ts" : "2026-11-20T03:02:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "以前被清理掉的插话\n第二行",
+      "ts" : "2026-11-20T03:03:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "[Image #1] 带截图的插话\n[已清理：图片，原 1.2 KB]",
+      "ts" : "2026-11-20T03:05:00.000Z"
+    },
+    {
+      "role" : "recap",
+      "text" : "在测回顾。下一步请你看一眼",
+      "ts" : "2026-11-20T03:06:00.000Z"
+    }
+  ]
+}

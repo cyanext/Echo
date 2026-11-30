@@ -1,0 +1,106 @@
+{
+  "meta" : {
+    "aiTitle" : "",
+    "app" : "codex",
+    "computer" : "测试机",
+    "cwd" : "/tmp/项目代码/样例",
+    "end" : "2026-11-20T02:00:00.000Z",
+    "gitBranch" : "main",
+    "id" : "cx-1",
+    "start" : "2026-09-01T02:00:00.000Z",
+    "title" : "把补丁装一下，密码 password=Ab3dEf9hIjKl"
+  },
+  "turns" : [
+    {
+      "role" : "system",
+      "text" : "<environment_context>\n  <cwd>/tmp</cwd>\n</environment_context>\n\n# Files mentioned by the user:\n\n## a.zip: /tmp/a.zip",
+      "ts" : "2026-09-01T02:00:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "把补丁装一下，密码 password=Ab3dEf9hIjKl",
+      "ts" : "2026-09-01T02:00:00.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "kind" : "thinking",
+          "text" : "先看看目录"
+        },
+        {
+          "kind" : "text",
+          "text" : "我先看看补丁目录。"
+        },
+        {
+          "input" : {
+            "cmd" : "ls /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/als /tmp/a"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "exec_command",
+          "result" : "a.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\na.txt\nb.txt\n"
+        },
+        {
+          "input" : {
+            "input" : "text(await tools.exec_command({cmd:\"git add -A && git commit -m 'v0.1.0 装好补丁'\"}))"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "exec",
+          "result" : "[main 1a2b3c4] v0.1.0 装好补丁\n 1 file changed"
+        },
+        {
+          "input" : {
+            "query" : "swiftui layout",
+            "type" : "search"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "web_search",
+          "result" : null
+        },
+        {
+          "kind" : "text",
+          "text" : "装好了，token: sk-abcdefghijklmnopqrstuvwx1234"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-09-01T02:00:00.000Z"
+    },
+    {
+      "role" : "summary",
+      "text" : "之前装了补丁 v0.1.0。",
+      "trigger" : "auto",
+      "ts" : "2026-09-01T02:00:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "再截个图看看",
+      "ts" : "2026-11-20T02:00:00.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "input" : {
+            "input" : "await cua.screenshot()"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "js",
+          "result" : "截好了\n[图片]"
+        },
+        {
+          "kind" : "text",
+          "text" : "截图里补丁已经生效。"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T02:00:00.000Z"
+    },
+    {
+      "role" : "system",
+      "text" : "<turn_aborted>\n用户中断\n</turn_aborted>",
+      "ts" : "2026-11-20T02:00:00.000Z"
+    }
+  ]
+}

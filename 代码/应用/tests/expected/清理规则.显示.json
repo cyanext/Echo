@@ -1,0 +1,86 @@
+{
+  "meta" : {
+    "aiTitle" : "",
+    "computer" : "测试机",
+    "cwd" : "",
+    "end" : "2026-11-20T00:00:03.000Z",
+    "gitBranch" : "",
+    "id" : "清理规则",
+    "start" : "2026-09-01T00:00:00.000Z",
+    "title" : "旧的一条消息，密码 password=Abc12345xyz 和 token: "
+  },
+  "turns" : [
+    {
+      "role" : "user",
+      "text" : "旧的一条消息，密码 password=Abc12345xyz 和 token: \"ghp_abcdefghijklmnopqrstuvwxyz0123456789AB\"",
+      "ts" : "2026-09-01T00:00:00.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "kind" : "thinking",
+          "text" : "旧的思考"
+        },
+        {
+          "kind" : "text",
+          "text" : "旧回复"
+        },
+        {
+          "input" : {
+            "command" : "curl -H \"Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456\" https://x"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Bash",
+          "result" : "很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n很长的旧结果\n"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-09-01T00:00:01.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "input" : {
+            "command" : "cd x && git commit -qm \"v0.1.0 发版\""
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Bash",
+          "result" : "[main abc] v0.1.0 发版"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-09-01T00:00:04.000Z"
+    },
+    {
+      "blocks" : [
+        {
+          "kind" : "thinking",
+          "text" : "新的思考"
+        },
+        {
+          "input" : {
+            "file_path" : "/tmp/a.txt"
+          },
+          "isError" : false,
+          "kind" : "tool",
+          "name" : "Read",
+          "result" : "新结果，留着；里面有 sk-ant-api03-abcdefghijklmnopqrstuvwxyz 和 AKIAABCDEFGHIJKLMNOP"
+        }
+      ],
+      "role" : "assistant",
+      "ts" : "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "示例写法不打码：api_key=\"your_api_key_here\"，token=${TOKEN}，password=xxxxxxxx",
+      "ts" : "2026-11-20T00:00:02.000Z"
+    },
+    {
+      "role" : "user",
+      "text" : "私钥 -----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdefghijklmnopqrstuvwxyzABCDEF\n-----END RSA PRIVATE KEY----- 结束；只有开头的 -----BEGIN PRIVATE KEY----- 不动",
+      "ts" : "2026-11-20T00:00:03.000Z"
+    }
+  ]
+}

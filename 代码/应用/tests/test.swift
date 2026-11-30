@@ -1,5 +1,5 @@
-// 回归测试：瘦身、消息显示和原型（代码/原型/slim.py、export.py）的结果一致，备份挑文件的规则。
-// 由 tests/run.sh 编译运行：test <会话.jsonl> <原型瘦身结果> <原型 data.js>；test --rules <假会话>
+// 回归测试：备份、改名、删除、移动、ech、总览这些规则（test --rules），瘦身和消息显示对照预期文件（test --expect）。
+// 由 tests/run.sh 编译运行
 // 手动验收全量备份：test --backup <临时目录>（把本机会话备份到临时目录，跑两遍看耗时）
 import Foundation
 import AppKit
@@ -140,10 +140,8 @@ enum EchoTests {
             }
             for s in list where s.url.lastPathComponent.hasPrefix(a[3]) { print("  \(s.url.lastPathComponent)：标题「\(s.meta.title)」，项目 \(s.projectPath)，开始 \(s.meta.start)") }
         }
-        else if a.count == 4, a[1] == "--slim-compare" { try compare(URL(fileURLWithPath: a[2]), slimmed: URL(fileURLWithPath: a[3]), dataJS: nil) }   // 只比瘦身（Codex 会话等）
-        else if a.count == 4, a[1] == "--export" { try compareExport(URL(fileURLWithPath: a[2]), dataJS: URL(fileURLWithPath: a[3])) }
-        else if a.count == 4 { try compare(URL(fileURLWithPath: a[1]), slimmed: URL(fileURLWithPath: a[2]), dataJS: URL(fileURLWithPath: a[3])) }
-        else { print("用法：test <会话.jsonl> <原型瘦身结果> <原型 data.js> 或 test --rules"); exit(2) }
+        else if a.count >= 4, a[1] == "--expect" { try expectTest(URL(fileURLWithPath: a[2]), URL(fileURLWithPath: a[3]), update: a.contains("--update")) }
+        else { print("用法：test --rules <假会话> [组名…] 或 test --expect <样例目录> <预期目录> [--update]"); exit(2) }
         if failed > 0 { print("失败 \(failed) 项"); exit(1) }
     }
 
@@ -1665,50 +1663,39 @@ enum EchoTests {
         print("  截图 \(out.lastPathComponent)")
     }
 
-    static func lines(_ url: URL) throws -> [Data] {
-        var out: [Data] = []
-        try EchoLines.each(url) { out.append(Data(buffer: $0)) }
-        return out
-    }
-
-    static func compare(_ src: URL, slimmed: URL, dataJS: URL?) throws {
-        let name = src.lastPathComponent
-        // 瘦身：行数一样；原型原样写出的行逐字节一样，改写过的行解析后一样
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("echo-test-\(getpid()).jsonl")
-        defer { try? FileManager.default.removeItem(at: tmp) }
+    /// 瘦身和消息显示对照预期文件（tests/expected/）：每个样例瘦身的结果逐字节一样，整理出的对话（原会话和瘦身后的各一份）一样。
+    /// 规则只在 Swift 里写，改了规则用 --update 重新生成，预期文件的改动就是规则的变化，提交前看一遍
+    static func expectTest(_ fixtures: URL, _ expected: URL, update: Bool) throws {
+        let fm = FileManager.default
         var policy = EchoPolicy()
         if let n = ProcessInfo.processInfo.environment["ECHO_NOW"], let d = EchoTime.parse(n) { policy.now = d }
-        let stats = try EchoSlim.slimFile(src, to: tmp, policy: policy)
-        let mine = try lines(tmp), theirs = try lines(slimmed), orig = try lines(src)
-        check(mine.count == theirs.count, "\(name) 瘦身后行数 \(mine.count)，原型 \(theirs.count)")
-        for (n, (m, t)) in zip(mine, theirs).enumerated() where m != t {
-            let pm = try? JSONSerialization.jsonObject(with: m) as? NSDictionary
-            let pt = try? JSONSerialization.jsonObject(with: t) as? NSDictionary
-            check(pm != nil && pm == pt, "\(name) 瘦身第 \(n + 1) 行和原型不一致")
+        try fm.createDirectory(at: expected, withIntermediateDirectories: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent("echo-expect-\(getpid())")   // 瘦身结果用样例的文件名（会话 ID 取文件名）
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        func shown(_ u: URL) throws -> Data {
+            try JSONSerialization.data(withJSONObject: try EchoExport.conversation(u, computer: "测试机").json(), options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         }
-        let origSet = Set(orig)
-        let kept = mine.filter { origSet.contains($0) }.count
-        let raw = theirs.filter { origSet.contains($0) }.count
-        check(kept >= raw, "\(name) 原样保留的行 \(kept)，原型 \(raw)")
-        print("  瘦身 \(name)：\(orig.count) 行 → \(mine.count) 行，去掉请求记录 \(stats.droppedLines) 行，改写 \(stats.changedLines) 行")
-
-        if let dataJS { try compareExport(src, dataJS: dataJS) }
-    }
-
-    /// 消息显示：整理结果和原型完全一样
-    static func compareExport(_ src: URL, dataJS: URL) throws {
-        let name = src.lastPathComponent
-        var js = try String(contentsOf: dataJS, encoding: .utf8)
-        js = String(js.dropFirst("window.SESSION = ".count))
-        js = String(js.dropLast(2))
-        let expect = try JSONSerialization.jsonObject(with: Data(js.utf8)) as! NSDictionary
-        let got = try EchoExport.conversation(src, computer: "测试机").json() as NSDictionary
-        if got != expect {
-            let gt = (got["turns"] as! [NSDictionary]), et = (expect["turns"] as! [NSDictionary])
-            check(false, "\(name) 整理结果和原型不一致：meta 一致 \(got["meta"] as! NSDictionary == expect["meta"] as! NSDictionary)，消息 \(gt.count) / \(et.count)")
-            for (n, (g, e)) in zip(gt, et).enumerated() where g != e { print("    第 \(n + 1) 条：\(g)\n    原型：\(e)"); break }
+        /// 和预期一样吗；不一样时写出第几行开始不同。update 时直接换成这次的
+        func same(_ got: Data, _ name: String) {
+            let f = expected.appendingPathComponent(name)
+            if update { try? got.write(to: f); return }
+            guard let want = try? Data(contentsOf: f) else { check(false, "没有预期文件 \(name)，先用 --update 生成"); return }
+            guard got != want else { return }
+            let g = String(decoding: got, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            let w = String(decoding: want, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            let n = (0..<min(g.count, w.count)).first { g[$0] != w[$0] } ?? min(g.count, w.count)
+            check(false, "\(name) 和预期不一样，从第 \(n + 1) 行起：\(n < g.count ? String(g[n].prefix(160)) : "（没有了）")\n    预期：\(n < w.count ? String(w[n].prefix(160)) : "（没有了）")")
         }
-        print("  显示 \(name)：\((got["turns"] as! [Any]).count) 条消息，标题「\((got["meta"] as! NSDictionary)["title"]!)」")
+        let files = ((try? fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jsonl" }.sorted { $0.path < $1.path }
+        for f in files {
+            let base = f.deletingPathExtension().lastPathComponent, tmp = dir.appendingPathComponent(f.lastPathComponent)
+            try EchoSlim.slimFile(f, to: tmp, policy: policy)
+            same(try Data(contentsOf: tmp), base + ".瘦身.jsonl")
+            same(try shown(f), base + ".显示.json")
+            same(try shown(tmp), base + ".瘦身后显示.json")   // 备份里的样子（占位）也要整理得对
+        }
+        print("  对照预期 \(files.count) 个样例" + (update ? "，已重新生成" : ""))
     }
 
     static func backup(_ dir: URL) throws {
