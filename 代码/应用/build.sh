@@ -63,6 +63,17 @@ echo "已生成 $D/dist/回响.app（$VERSION，build $BUILD）"
 if [[ "$1" == release ]]; then
   # 发版必须用固定证书签：自动更新只装签名要求和当前版本一致的包，换了签名，装了旧版的电脑就更新不了
   [[ -n "$FIXED" ]] || { echo "发版要用固定的「Echo Local Signing」证书签名，这次签出来的对不上（证书换过？）" >&2; exit 1; }
+  # 发版说明：CHANGELOG 里这一版那一节，末尾带上这一版删掉了第几步以前的升级转换（自动更新按它找不能跳过的版本，见 EchoUpdate），gh release create 用它
+  NOTES="$D/dist/Echo-$VERSION.md"
+  awk -v h="## v$VERSION（" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' "$D/../../CHANGELOG.md" > "$NOTES"
+  if [[ ! -s "$NOTES" ]]; then
+    [[ -n "$ECHO_TEST_VERSION" ]] || { echo "CHANGELOG.md 里还没有「## v$VERSION（日期）」这一节，先写更新记录" >&2; exit 1; }
+    echo "测试自动更新用的版本" > "$NOTES"
+  fi
+  FLOOR=$(sed -nE 's/.*static let removedUpTo = ([0-9]+).*/\1/p' "$D/App/EchoMigrate.swift")
+  [[ -n "$FLOOR" ]] || { echo "EchoMigrate.swift 里找不到 removedUpTo" >&2; exit 1; }
+  printf '\n<!-- echo-migrate-floor: %s -->\n' "$FLOOR" >> "$NOTES"
+  echo "已写发版说明 $NOTES（删掉了第 $FLOOR 步以前的升级转换）"
   ditto -c -k --keepParent "$D/dist/回响.app" "$D/dist/Echo-$VERSION.zip"
   echo "已打包 $D/dist/Echo-$VERSION.zip"
   # DMG：打开后左边回响、右边「应用程序」的替身，拖过去就装好
