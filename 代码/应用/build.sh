@@ -72,7 +72,8 @@ if [[ "$1" == release ]]; then
   fi
   FLOOR=$(sed -nE 's/.*static let removedUpTo = ([0-9]+).*/\1/p' "$D/App/EchoMigrate.swift")
   [[ -n "$FLOOR" ]] || { echo "EchoMigrate.swift 里找不到 removedUpTo" >&2; exit 1; }
-  printf '\n<!-- echo-migrate-floor: %s -->\n' "$FLOOR" >> "$NOTES"
+  # 删过转换才写这一行（没写的当 0）：0.17.0 以前的版本更新时把发版说明原样显示，这一行会露在提示框里
+  if (( FLOOR > 0 )); then printf '\n<!-- echo-migrate-floor: %s -->\n' "$FLOOR" >> "$NOTES"; fi
   echo "已写发版说明 $NOTES（删掉了第 $FLOOR 步以前的升级转换）"
   ditto -c -k --keepParent "$D/dist/回响.app" "$D/dist/Echo-$VERSION.zip"
   echo "已打包 $D/dist/Echo-$VERSION.zip"
