@@ -20,7 +20,7 @@ enum EchoTests {
         [("备份规则", { rules() }), ("改名合集删除移动", { try renameTest(fixture: fixture) }), ("总览统计", { try statsTest() }),
          ("提交挂会话", { try commitMatchTest() }), ("时间解析", { timeTest() }), ("清理", { try cleanTest() }), ("备份布局", { try layoutTest() }),
          ("备份位置", { try backupRootTest() }), ("目录路径", { try pathTest() }), ("ech mv 软链", { try mvLinkTest() }), ("ech", { try echTest() }),
-         ("ech list", { try listTest() }), ("上次备份之后的新内容", { try pendingTest() }), ("写操作的保护", { try guardTest() }),
+         ("ech list", { try listTest() }), ("提交记录进备份", { try gitLogTest() }), ("上次备份之后的新内容", { try pendingTest() }), ("写操作的保护", { try guardTest() }),
          ("移动 Codex 会话", { try codexMoveTest() }), ("Codex 备份", { try codexBackupTest() }), ("自动删除", { try autoDeleteTest() }),
          ("改 Claude 设置", { try claudeSettingsTest() }), ("检查更新和默认位置", { try updateTest() }), ("空会话", { try emptySessionTest() }),
          ("菜单栏", { menuBarTest() }), ("恢复命令", { resumeTest() }), ("同步到本机", { try restoreTest() }), ("交给另一台电脑", { try handoffTest() }),
@@ -1001,8 +1001,70 @@ enum EchoTests {
         check(EchoSearchModel.matches("回响 日期筛选", "筛选 回响") && !EchoSearchModel.matches("回响 日期筛选", "回响 搜索"), "会话名应几个词都有才算")
     }
 
-    /// ech list：另一台电脑上提交的（本机没有这个仓库）按会话里的记录补上，带项目名和版本；本机仓库里有的、后来改写掉的不重复算；
+    /// ech list：另一台电脑上提交的（本机没有这个仓库）从那台的提交记录里来，带项目名和版本；本机仓库里有的不重复算，会话里提交、哪台的仓库里都没有的（后来改写掉的）不算；
     /// --detail 带上各段；JSON 里的时间是北京时间。时间都从昨天算起（总览只看最近半年的提交）
+    /// 提交记录进备份：写记录（相对路径、说明打码、不记远端、仓库不动），半年内按仓库重写、半年以前的留着，两台电脑的记录按提交号合并
+    static func gitLogTest() throws {
+        let fm = FileManager.default
+        let r = fm.temporaryDirectory.appendingPathComponent("回响提交记录-\(UUID().uuidString)").standardizedFileURL
+        defer { try? fm.removeItem(at: r) }
+        let repo = r.appendingPathComponent("仓库").path, comp = r.appendingPathComponent("备份/本机")
+        try fm.createDirectory(atPath: repo + "/子", withIntermediateDirectories: true)
+        @discardableResult func git(_ args: [String], date: Date? = nil) throws -> String {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", repo, "-c", "user.name=测试", "-c", "user.email=test@example.com"] + args
+            var env = ProcessInfo.processInfo.environment
+            if let date { let s = ISO8601DateFormatter().string(from: date); env["GIT_AUTHOR_DATE"] = s; env["GIT_COMMITTER_DATE"] = s }
+            p.environment = env
+            p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            try p.run(); let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            return String(decoding: d, as: UTF8.self)
+        }
+        let now = Date()
+        try git(["init", "-q"])
+        try git(["remote", "add", "origin", "https://example.com/秘密的远端.git"])
+        try "1".write(toFile: repo + "/a.txt", atomically: true, encoding: .utf8)
+        try git(["add", "-A"]); try git(["commit", "-qm", "很早的一次"], date: now.addingTimeInterval(-86400 * 250))
+        try "2\n3".write(toFile: repo + "/子/b.txt", atomically: true, encoding: .utf8)
+        try git(["add", "-A"]); try git(["commit", "-qm", "带密钥 token=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"], date: now.addingTimeInterval(-86400))
+        let status = try git(["status", "--porcelain"]), head = try git(["rev-parse", "HEAD"])
+        check(EchoGitLog.write([repo + "/子"], computerDir: comp, now: now, keepTemp: true) == 1, "提交记录：应写一个仓库")
+        let root = EchoGitLog.root(repo) ?? ""
+        let url = EchoGitLog.file(comp, root: root)
+        let raw = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let rec = try JSONDecoder().decode(EchoGitLog.Record.self, from: Data(raw.utf8))
+        check(rec.root == root && rec.path.hasSuffix(repo) && rec.commits.count == 1 && rec.commits[0].f == ["子/b.txt"] && rec.commits[0].a == 2,
+              "提交记录：只记半年内的，文件写相对仓库根的路径：\(rec.path) \(rec.commits)")
+        check(!raw.contains("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789") && !raw.contains("example.com"), "提交记录：说明应打码，不记远端地址：\(raw)")
+        check(try git(["status", "--porcelain"]) == status && (try git(["rev-parse", "HEAD"])) == head, "提交记录：仓库不该有变化")
+        check(EchoGitLog.write([repo], computerDir: comp, now: now, keepTemp: true) == 0, "提交记录：仓库没变时不重写")
+        // 同一个仓库克隆了几处：合起来写一个文件；临时文件夹里的不记
+        let copy = r.appendingPathComponent("克隆").path
+        let cl = Process(); cl.executableURL = URL(fileURLWithPath: "/usr/bin/git"); cl.arguments = ["clone", "-q", repo, copy]
+        cl.standardError = FileHandle.nullDevice; try cl.run(); cl.waitUntilExit()
+        try? fm.removeItem(at: url)
+        check(EchoGitLog.write([repo, copy], computerDir: comp, now: now, keepTemp: true) == 1 && (try? fm.contentsOfDirectory(atPath: EchoGitLog.dir(comp).path))?.count == 1, "提交记录：同一个仓库的几份应合成一个文件")
+        check(EchoGitLog.isTemp("/private/tmp/x/y") && EchoGitLog.isTemp("/tmp/a") && !EchoGitLog.isTemp(NSHomeDirectory() + "/code/a"), "提交记录：临时文件夹的判断不对")
+        // 半年以前的留着；半年内按仓库重写，改写掉的去掉
+        var old = rec
+        old.commits.append(EchoGitLog.Item(h: String(repeating: "9", count: 40), d: "2020-01-01T00:00:00+08:00", s: "仓库里早就没了", a: 1, r: 0, f: []))
+        try JSONEncoder().encode(old).write(to: url)
+        try git(["commit", "-q", "--amend", "-m", "改写过的"], date: now.addingTimeInterval(-3600))
+        EchoGitLog.write([repo], computerDir: comp, now: now, keepTemp: true)
+        let rec2 = try JSONDecoder().decode(EchoGitLog.Record.self, from: Data(contentsOf: url))
+        check(rec2.commits.map(\.s) == ["改写过的", "仓库里早就没了"], "提交记录：半年内按仓库重写、半年以前的留着：\(rec2.commits.map(\.s))")
+        // 两台电脑的记录合并：同一个提交只算一次，本机仓库里有的不再加
+        let a = EchoGitLog.Item(h: String(repeating: "a", count: 40), d: "2026-11-20T10:00:00+08:00", s: "两台都有", a: 1, r: 1, f: ["x"])
+        let b = EchoGitLog.Item(h: String(repeating: "b", count: 40), d: "2026-11-20T11:00:00+08:00", s: "只在另一台", a: 1, r: 0, f: ["y"])
+        let rA = EchoGitLog.Record(root: "r1", project: "甲", path: "/Users/其他/甲", updated: "", commits: [a])
+        let rB = EchoGitLog.Record(root: "r1", project: "甲", path: "/Users/别人/甲", updated: "", commits: [a, b])
+        let local = [EchoStats.Commit(h: String(repeating: "a", count: 40), p: "本机甲", d: a.d, s: a.s, a: 1, r: 1, f: ["r1/x"])]
+        let m = EchoStats.merged(local, roots: ["r1": repo], records: [("一台", rA), ("另一台", rB)], since: "2026-11-01")
+        check(m.map(\.s) == ["两台都有", "只在另一台"] && m[1].p == EchoStats.project(repo) && m[1].f == ["r1/y"], "提交记录：合并应按提交号去重，本机有这个仓库时按本机的项目：\(m.map { "\($0.s) \($0.p) \($0.f)" })")
+        check(EchoStats.merged([], roots: [:], records: [("一台", rA)], since: "2026-11-21").isEmpty, "提交记录：起始日期以前的不算")
+    }
+
     static func listTest() throws {
         let fm = FileManager.default
         let r = fm.temporaryDirectory.appendingPathComponent("回响列会话-\(UUID().uuidString)").standardizedFileURL
@@ -1063,6 +1125,11 @@ enum EchoTests {
         }
         EchoPrefs.backupRoot = r
         EchoPrefs.computerName = "本机"
+        // 另一台电脑备份时写下的提交记录：演示项目只在那台有；本机仓库里那次发版那台也拉到了，只算一次
+        let farRec = EchoGitLog.Record(root: "f00d" + String(repeating: "0", count: 36), project: "演示项目", path: far, updated: ts(0), commits: [
+            EchoGitLog.Item(h: "abc1234" + String(repeating: "e", count: 33), d: ts(60), s: "演示 v0.2.0：改版", a: 2, r: 0, f: ["a.txt"])])
+        try fm.createDirectory(at: r.appendingPathComponent("另一台/git"), withIntermediateDirectories: true)
+        try JSONEncoder().encode(farRec).write(to: EchoGitLog.file(r.appendingPathComponent("另一台"), root: farRec.root))
         let sessions = EchoLibrary.scan(backupRoot: r)
         try EchoIndex.update(backupRoot: r, sessions: sessions)
         _ = EchoStats.build(sessions)
@@ -1070,11 +1137,11 @@ enum EchoTests {
         let plain = try EchoCLI.list(EchoCLI.Args(range))
         func row(_ id: String, in text: String) -> String { text.split(separator: "\n").first { $0.hasSuffix(" · " + id) }.map(String.init) ?? "" }
         check(row("s9", in: plain).contains(" 子目录/演示项目 · "), "ech list：另一台电脑上的会话项目应按本机的规则取：\(plain)")
-        check(row("s9", in: plain).contains("提交 1（演示项目） · 版本 演示 0.2.0"), "ech list：本机没有的仓库里的提交应按会话里的记录补上，带项目和版本：\(plain)")
+        check(row("s9", in: plain).contains("提交 1（演示项目） · 版本 演示 0.2.0"), "ech list：本机没有的仓库里的提交应从另一台的提交记录里来，带项目和版本：\(plain)")
         let here = EchoStats.project(repo)
-        check(row("s8", in: plain).contains("提交 2（\(here)） · 版本 本机 1.0.0"), "ech list：仓库里有的不重复算，后来合掉的不算，比仓库里最后一次提交晚的照算：\(plain)")
+        check(row("s8", in: plain).contains("提交 1（\(here)） · 版本 本机 1.0.0"), "ech list：仓库里有的照算，会话里提交、哪台的仓库里都没有的不算：\(plain)")
         check(!row("sa", in: plain).contains("· 提交 "), "ech list：复制出来的会话带着的提交不该再算一遍：\(plain)")
-        check(plain.contains("提交 3 次（其中 2 次本机仓库里没有"), "ech list：合计应写明几次是按会话里的记录算的：\(plain)")
+        check(plain.contains("提交 2 次。"), "ech list：合计的提交次数不对：\(plain)")
         check(!plain.contains("s9#1"), "ech list：不加 --detail 不列各段")
         let detail = try EchoCLI.list(EchoCLI.Args(range + ["--detail"]))
         check(detail.contains("s9#1") && detail.contains("版本 演示 0.2.0") && detail.contains("把演示项目改版做完并提交") && detail.contains("s9#2") && detail.contains("改版提交好了。"), "ech list --detail：应带上各段的引用、版本和做了什么：\(detail)")
@@ -1084,10 +1151,10 @@ enum EchoTests {
         let seg1 = (one?["segs"] as? [[String: Any]])?.first
         check(one?["versions"] as? [String] == ["演示 0.2.0"] && one?["repos"] == nil && (one?["segs"] as? [[String: Any]])?.count == 2, "ech list --json --detail：应有版本和各段，项目只写在每次提交上：\(String(describing: one))")
         check(seg1?["ref"] as? String == "s9#1" && seg1?["versions"] as? [String] == ["演示 0.2.0"] && (seg1?["t0"] as? String ?? "").hasSuffix("+08:00"), "ech list --json --detail：每段带引用、版本（和会话那行同一套写法）、北京时间：\(String(describing: seg1))")
-        // 总览数据和 ech 用同一份：补上的提交在总览数据里，带 x
+        // 总览数据和 ech 用同一份：另一台记录里的提交在总览数据里，改到的文件按仓库第一次提交加相对路径写
         let ov = (try? JSONSerialization.jsonObject(with: EchoStats.loadLast() ?? Data())) as? [String: Any]
-        let extra = (ov?["commits"] as? [[String: Any]] ?? []).filter { $0["x"] != nil }
-        check(Set(extra.map { $0["s"] as? String ?? "" }) == ["演示 v0.2.0：改版", "还没拉到的"], "总览数据：本机仓库里没有的提交应补进去，ech 和总览用同一份：\(extra.map { $0["s"] as? String ?? "" })")
+        let demo = (ov?["commits"] as? [[String: Any]] ?? []).first { $0["s"] as? String == "演示 v0.2.0：改版" }
+        check(demo?["f"] as? [String] == ["f00d00000000/a.txt"] && demo?["a"] as? Int == 2 && demo?["o"] as? String != nil, "总览数据：另一台记录里的提交应带增删行和文件，归到会话：\(String(describing: demo))")
         check(plain.contains("总览数据更新于 ") && detail.contains("索引更新于 "), "ech list：第一行应写数据是什么时候的")
         // --project：会话文件夹的路径和项目的写法都能比上，find 和 list 同一个比法
         func listed(_ word: String) throws -> Bool { !row("s9", in: try EchoCLI.list(EchoCLI.Args(range + ["--project", word]))).isEmpty }

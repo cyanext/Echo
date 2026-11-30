@@ -478,8 +478,8 @@ enum EchoCLI {
 
     // MARK: list
 
-    /// 一次提交：提交号前 7 位（会话里提交时没有输出的为空）、时间、说明第一行、在哪个项目里、是不是只在会话里有（本机仓库里没有）
-    struct ListCommit { var hash: String; var time: Double; var subject: String; var repo: String; var sessionOnly = false }
+    /// 一次提交：提交号前 7 位、时间、说明第一行、在哪个项目里
+    struct ListCommit { var hash: String; var time: Double; var subject: String; var repo: String }
 
     static func list(_ a: Args) throws -> String {
         guard let data = EchoStats.loadLast(), let d = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -493,11 +493,11 @@ enum EchoCLI {
         let sessions = d["sessions"] as? [[String: Any]] ?? [], commits = d["commits"] as? [[String: Any]] ?? []
         var offsets: [Int: Int] = [:]
         func day(_ t: Double) -> String { EchoStats.localDay(t, &offsets) }
-        // 提交归到哪个会话、本机仓库里没有的提交怎么补，都在生成总览数据时算好（EchoStats.owner、sessionOnly），和总览一致
+        // 提交归到哪个会话、各台电脑的提交记录怎么合并，都在生成总览数据时算好（EchoStats.owner、merged），和总览一致
         var byS: [String: [ListCommit]] = [:]
         for c in commits {
             guard let o = c["o"] as? String, let t = EchoStats.epoch(c["d"] as? String ?? ""), day(t) >= from, day(t) <= to else { continue }
-            byS[o, default: []].append(ListCommit(hash: String((c["h"] as? String ?? "").prefix(7)), time: t, subject: c["s"] as? String ?? "", repo: c["p"] as? String ?? "", sessionOnly: c["x"] != nil))
+            byS[o, default: []].append(ListCommit(hash: String((c["h"] as? String ?? "").prefix(7)), time: t, subject: c["s"] as? String ?? "", repo: c["p"] as? String ?? ""))
         }
         struct Row { var last: String; var proj: String; var title: String; var m: Int; var tok: Double; var commits: [ListCommit]; var sid: String; var app: String; var computer: String; var path: String }
         var rows: [Row] = []
@@ -537,10 +537,9 @@ enum EchoCLI {
             }])
         }
         let tm = rows.reduce(0) { $0 + $1.m }, tt = rows.reduce(0.0) { $0 + $1.tok }, tc = rows.reduce(0) { $0 + $1.commits.count }
-        let only = rows.reduce(0) { $0 + $1.commits.filter(\.sessionOnly).count }
         var fresh = EchoStats.lastUpdated.map { "总览数据更新于 " + bj($0, "M月d日 HH:mm") } ?? ""
         if detail, let db { fresh += (fresh.isEmpty ? "" : "，") + indexHead(db) }
-        var out = ["\(from) 至 \(to)：\(rows.count) 个会话，我的消息 \(tm) 条，Token \(fmtTok(tt))，提交 \(tc) 次" + (only > 0 ? "（其中 \(only) 次本机仓库里没有，按会话里的记录算）" : "") + (fresh.isEmpty ? "" : "。" + fresh)]
+        var out = ["\(from) 至 \(to)：\(rows.count) 个会话，我的消息 \(tm) 条，Token \(fmtTok(tt))，提交 \(tc) 次" + (fresh.isEmpty ? "" : "。" + fresh)]
         for r in rows {
             let v = vers(r.commits)
             var line = "\(r.last.dropFirst(5)) \(r.proj) · \(r.title) · \(r.m) 条 · \(fmtTok(r.tok))"
@@ -663,6 +662,8 @@ enum EchoCLI {
         let sessions = EchoLibrary.scan(backupRoot: root)
         let ix = try EchoIndex.update(backupRoot: root, sessions: sessions)
         out.append(String(format: "索引：%d 个会话，更新 %d 个，%.1f 秒", ix.total, ix.changed, ix.seconds))
+        let t0 = Date(), n = EchoGitLog.write(EchoGitLog.dirs(sessions))
+        out.append(String(format: "提交记录：写了 %d 个仓库，%.1f 秒", n, Date().timeIntervalSince(t0)))
         _ = EchoStats.build(sessions, deleted: EchoDeleted.loadAll(root))
         out.append("总览数据已更新")
         return out.joined(separator: "\n")
@@ -751,7 +752,7 @@ enum EchoCLI {
              "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
              "options": [["name": "--app", "arg": "claude|codex"], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
                          ["name": "--limit", "arg": "20", "default": 20], ["name": "--tools", "flag": true, "desc": "连工具调用和命令一起找"], page, json]],
-            ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据，和总览一致；默认最近 7 天）。本机仓库里没有的提交按会话里的记录补，第一行写有几次；JSON 里每次提交带项目 repo",
+            ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据，和总览一致；默认最近 7 天）。提交是各台电脑备份时记下的，本机没拉取的仓库也有；JSON 里每次提交带项目 repo",
              "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--app", "arg": "claude|codex"],
                          ["name": "--detail", "flag": true, "desc": "每个会话带上日期范围里的各段，写法和 ech segs 一样"], page, json]],
             ["command": "segs", "summary": "列一个会话的全部分段：引用（如 ce57ce36#3）、起止行、时间、版本、这一段做了什么（回顾，没有时取第一句话；只读）。要一段时间里多个会话的分段用 ech list --detail",
@@ -766,7 +767,7 @@ enum EchoCLI {
             ["command": "mv", "summary": "改名或移动文件夹，本机的会话和 Claude 记忆随之移动（会写：访达里的文件夹、~/.claude 的会话和记忆位置、~/.codex/state_5.sqlite 的会话文件夹、备份）；旧路径已不存在时，或是指向新路径的软链时，只移动会话",
              "args": [["name": "旧路径", "required": true], ["name": "新路径", "required": true, "desc": "是已有的文件夹时移入其中，和 mv 一样"]],
              "options": [["name": "--dry-run", "flag": true, "desc": "只说会做什么，不动文件"], json]],
-            ["command": "backup", "summary": "备份、更新索引和总览数据（和回响的「立即备份」一样，会写备份目录）"],
+            ["command": "backup", "summary": "备份、写本机仓库的提交记录、更新索引和总览数据（和回响的「立即备份」一样，会写备份目录；仓库只读）"],
             ["command": "index", "summary": "只更新索引和总览数据，不备份"],
             ["command": "schema", "summary": "各命令的参数（JSON）", "args": [["name": "命令", "required": false]]],
             ["command": "install-skill", "summary": "装 ech skill 到 ~/.claude/skills/ech，本机有 Codex 时也装到 ~/.codex/skills/ech（同名的先删再装）"],
