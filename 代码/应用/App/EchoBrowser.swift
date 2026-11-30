@@ -608,7 +608,10 @@ struct EchoBrowserView: View {
             if restorable {
                 Button("同步到本机…") { startSync(s) }
             } else {
-                Button(local ? "复制恢复命令" : "复制恢复命令（在 \(s.computer) 上）") { EchoResume.copy(s) }
+                Button(local ? "复制恢复命令" : "复制恢复命令（在 \(s.computer) 上）") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(EchoResume.command(s.app, cwd: s.meta.cwd, id: s.sessionId), forType: .string)
+                }
                     .disabled(!local || s.meta.cwd.isEmpty)
             }
             // 换电脑接着聊：本机还在的 Claude 会话
