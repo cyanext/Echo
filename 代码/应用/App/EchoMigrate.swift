@@ -29,7 +29,8 @@ enum EchoMigrate {
         return usedBefore ? (true, migrated) : (false, removedUpTo)
     }
 
-    /// 应用启动时调：没做过的按顺序做，有一步没做完就停下。版本太旧、跳过了已删掉的转换时返回给用户看的提示
+    /// 应用启动时调：没做过的按顺序做，有一步没做完就停下。版本太旧、跳过了已删掉的转换时返回给用户看的提示。
+    /// 在启动时同步做完，不要挪到后台：自动更新经过中间版后接着升，靠的是检查更新时转换已经做完
     static func runPending() -> String? {
         let g = gate(migrated: EchoPrefs.migrated, usedBefore: EchoPrefs.lastSuccess != nil)
         if g.blocked { return "这台电脑上的回响版本太旧，直接升到这一版会少几步数据转换：请先安装回响 \(bridge) 打开一次，再升到最新版" }

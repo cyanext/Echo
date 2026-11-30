@@ -1,7 +1,7 @@
 // 检查更新（照 PicBox 的 Updater）：启动 5 秒后查一次，之后每 24 小时一次，读 GitHub 上回响的发版列表，只发一个 GET，不带本机信息。
-// 有新版弹提示：更新、稍后、跳过这个版本。点更新：下载安装包、解压，核对包标识、签名和版本号，退出后用脚本换掉程序包再打开。
+// 有新版弹提示：更新、稍后、跳过这个版本。点更新：下载安装包、解压，核对包标识、签名和版本号，等正在跑的备份（连同更新索引）跑完，退出后用脚本换掉程序包再打开。
 // 不能跳过的版本：发版说明里写着这一版已经删掉了第几步以前的升级转换（<!-- echo-migrate-floor: N -->，build.sh release 按 EchoMigrate.removedUpTo 生成）。
-// 本机转换做到第 m 步：比本机新的发版里，挑删到的不超过 m 的最新那一版（它还带着本机要做的转换），打开时做完转换，再自动接着升到最新。
+// 本机转换做到第 m 步：比本机新的发版里，挑删到的不超过 m 的最新那一版（它还带着本机要做的转换），打开时做完转换、等启动时的那次备份跑完，再自动接着升到最新。
 // 不能跳过的只有「删掉转换之前的最后一版」：没删过转换时直接升到最新，删一批就多一个中间版。这样新版本可以放心删掉旧的转换（EchoMigrate）。
 // 设置里关掉「自动检查更新」后只在手动点「检查更新」时查（经过中间版后接着升照样自动）。测试时 ECHO_UPDATE_URL 指向本地的发版列表（file://）。
 import AppKit
@@ -182,7 +182,14 @@ final class EchoUpdate: NSObject {
         return SecStaticCodeCheckValidity(other, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), req) == errSecSuccess
     }
 
-    /// 退出回响，等它退干净后用一段脚本换程序包：旧的先挪开，新的拷进去，失败就换回旧的；最后重新打开
+    /// 备份跑到一半不退出（清理、自动清理是先挪走旧的再放新的，中途退出会少一份）：等这次备份和之后的更新索引跑完，等的时候不开始新的。
+    /// 经过中间版接着升时，也就等到了它打开后的转换（启动时同步做完）和启动时的那次备份
+    private func whenIdle(_ then: @escaping () -> Void) {
+        guard EchoState.shared.running else { then(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.whenIdle(then) }
+    }
+
+    /// 等备份跑完、退出回响，退干净后用一段脚本换程序包：旧的先挪开，新的拷进去，失败就换回旧的；最后重新打开
     private func install(_ app: URL) {
         let dest = Bundle.main.bundlePath
         guard FileManager.default.isWritableFile(atPath: (dest as NSString).deletingLastPathComponent) else {
@@ -191,6 +198,12 @@ final class EchoUpdate: NSObject {
             }
             return
         }
+        EchoState.shared.updating = true
+        if EchoState.shared.running { NSLog("回响更新：等这次备份跑完再安装") }
+        whenIdle { self.replace(app, dest) }
+    }
+
+    private func replace(_ app: URL, _ dest: String) {
         let script = """
         while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
         rm -rf "$DEST.old"
@@ -203,7 +216,7 @@ final class EchoUpdate: NSObject {
         t.executableURL = URL(fileURLWithPath: "/bin/sh")
         t.arguments = ["-c", "nohup /bin/sh -c '\(script.replacingOccurrences(of: "'", with: "'\\''"))' >/dev/null 2>&1 &"]
         t.environment = ["DEST": dest, "NEW": app.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-        do { try t.run(); t.waitUntilExit() } catch { alert("更新失败", error.localizedDescription); return }
+        do { try t.run(); t.waitUntilExit() } catch { EchoState.shared.updating = false; alert("更新失败", error.localizedDescription); return }
         NSApp.terminate(nil)
     }
 

@@ -12,6 +12,8 @@ final class EchoState: ObservableObject {
     static let shared = EchoState()
 
     @Published var running = false
+    /// 下好了更新、等这次备份跑完就退出换程序包：不再开始新的备份
+    var updating = false
     @Published var done = 0
     @Published var total = 0
     @Published var lastSuccess: Date?
@@ -77,7 +79,7 @@ final class EchoState: ObservableObject {
     }
 
     func backupNow() {
-        guard !running else { return }
+        guard !running, !updating else { return }
         running = true
         lastBackupRun = Date()
         error = nil
