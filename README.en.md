@@ -129,6 +129,8 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 | `ech mv <old path> <new path>` | Rename or move a folder, and local sessions and Claude memory move along; `--dry-run` to preview |
 | `ech backup` / `ech index` | Back up now and update the index / update only the index and overview data |
 | `ech schema [command]` | Each command's parameters as JSON, for AI agents |
+| `ech install-skill` | Reinstall the matching skill |
+| `ech help` | All commands and their usage; plain `ech` does the same |
 
 Output is up to 8,000 characters per page, `--page` to page through, `--json` for scripts. The skill is installed to `~/.claude/skills/ech`, and to `~/.codex/skills/ech` when Codex is present.
 
