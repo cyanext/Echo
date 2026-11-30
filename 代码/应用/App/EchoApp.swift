@@ -61,6 +61,13 @@ final class EchoState: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in EchoState.shared.backupIfNeeded() }
         }
+        // ech backup 在终端里备份过：切回回响时重读上次备份的时间（只读两个备份记录文件）
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                let s = EchoState.shared
+                if !s.running { s.lastSuccess = EchoPrefs.lastSuccess }
+            }
+        }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(30))   // 刚唤醒时 iCloud 和网络还没就绪
@@ -170,6 +177,7 @@ final class EchoState: ObservableObject {
             await MainActor.run {
                 EchoState.shared.scanning = false
                 EchoState.shared.apply(scan, collections: cols)
+                if !EchoState.shared.running { EchoState.shared.lastSuccess = EchoPrefs.lastSuccess }
             }
             // 列表先出来，索引随后跟上：删掉的会话不再被 ech 搜到，改了名、移了文件夹的按新的写（文件没变时只是查一遍大小和时间）
             do { try EchoIndex.update(scan) } catch { NSLog("回响：更新索引失败：%@", error.localizedDescription) }

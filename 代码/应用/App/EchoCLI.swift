@@ -571,21 +571,28 @@ enum EchoCLI {
     /// 出现过的全部模块名：索引里各个会话做的提交，说明开头的版本前面那个名字
     static func modules(_ db: EchoDB?) -> Set<String> {
         var out = Set<String>()
-        try? db?.rows("SELECT DISTINCT subject FROM commits") { for k in EchoIndex.versionKeys($0.text(0)) { out.insert(module(k)) } }
+        try? db?.rows("SELECT DISTINCT subject FROM commits") { for v in EchoIndex.versions($0.text(0)) where !v.junk { out.insert(v.mod) } }
         return out
     }
 
-    /// 一组提交的版本，ech list、segs、find 都用这一套：说明开头并列的几个都算；只写了号码的（v0.8.1 左栏日期筛选）是这个项目的版本，
-    /// 前面写上项目名，免得几个项目的号码混在一起；模块名里带着别的模块名的归过去（canonical）；不重复
+    /// 一组提交的版本，ech list、segs、find 都用这一套：说明开头并列的几个都算；模块名里带着别的模块名的归过去（canonical）；
+    /// 号码前面写的是一段说明（「验收记录改为 2.5.4」「增加2.5.0全量」）、又归不到模块的，当只写了号码；冒号前是（或带着）出现过的模块的算冒号前的（「公共层：宽网页改记 v0.14.7」）；
+    /// 只写了号码的（v0.8.1 左栏日期筛选）是这个项目的版本，前面写上项目名，免得几个项目的号码混在一起；不重复
     static func versionNames(_ cs: [(subject: String, repo: String)], _ mods: Set<String>) -> [String] {
-        var v: [String] = []
+        var out: [String] = []
         for c in cs {
-            for k in EchoIndex.versionKeys(c.subject) {
+            for v in EchoIndex.versions(c.subject) {
+                var k = v.key
+                if v.junk, v.mod.isEmpty || canonical(k, mods) == k {
+                    k = v.num
+                    let p = canonical(v.prefix + " " + v.num, mods)
+                    if !v.prefix.isEmpty, mods.contains(module(p)) { k = p }
+                }
                 let x = module(k).isEmpty && !c.repo.isEmpty ? c.repo + " " + k : canonical(k, mods)
-                if !v.contains(x) { v.append(x) }
+                if !out.contains(x) { out.append(x) }
             }
         }
-        return v
+        return out
     }
 
     /// 模块名里带着另一个模块名的，归到那个模块：「记录文件管理 0.17.2」「下载页换成应用 0.13.1」「主页版本号改成 0.12.2」是在说文件管理、应用、主页的那一版，不是新模块。
