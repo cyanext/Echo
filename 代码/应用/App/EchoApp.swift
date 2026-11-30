@@ -116,8 +116,14 @@ enum EchoPrefs {
     static var autoDeleteCodex: Bool { get { d.object(forKey: "autoDeleteCodex") == nil ? true : d.bool(forKey: "autoDeleteCodex") } set { d.set(newValue, forKey: "autoDeleteCodex") } }
     static var autoDeleteCodexDays: Int { get { int("autoDeleteCodexDays", 30) } set { d.set(newValue, forKey: "autoDeleteCodexDays") } }
 
-    static let cleanRulesVersion = 1
+    static let cleanRulesVersion = 2   // 2：工具输出存成的文本文件也打码、也按期限到期，已有的备份全部过一遍
     static var cleanRules: Int { get { d.integer(forKey: "cleanRules") } set { d.set(newValue, forKey: "cleanRules") } }
+    /// 自动接手时看过的交接副本（电脑/会话 ID/修改时间），同一份只接一次。回响和 ech 都读写这一处：
+    /// 各记各的话，一边接过、用户又删掉的会话，会被另一边再写回 ~/.claude
+    static var handoffDone: Set<String> {
+        get { Set(d.stringArray(forKey: "接手过的交接副本") ?? []) }
+        set { d.set(newValue.sorted(), forKey: "接手过的交接副本") }
+    }
 }
 
 // MARK: - 状态
@@ -328,6 +334,8 @@ final class EchoState: ObservableObject {
                 EchoState.shared.scanning = false
                 EchoState.shared.apply(scan, collections: cols)
             }
+            // 列表先出来，索引随后跟上：删掉的会话不再被 ech 搜到，改了名、移了文件夹的按新的写（文件没变时只是查一遍大小和时间）
+            do { try EchoIndex.update(scan) } catch { NSLog("回响：更新索引失败：%@", error.localizedDescription) }
         }
     }
 
@@ -584,20 +592,20 @@ final class EchoAction: NSObject {
 }
 
 /// 回响的备份一次：勾选的应用一个个备份，成功后清理到期内容、自动清理非活跃会话，写备份日志。
-/// 应用的「立即备份」和 ech backup 共用；两边同时跑时，后来的等先来的跑完（备份.lock 文件锁）
+/// 应用的「立即备份」和 ech backup 共用；两边同时跑时，后来的等先来的跑完（EchoBackupLock）
 enum EchoBackupJob {
     static func run(progress: @escaping (Int, Int) -> Void = { _, _ in }) -> (result: Result<EchoBackupResult, Error>, logs: [[String: Any]]) {
-        let lock = open(EchoLibrary.supportDir.appendingPathComponent("备份.lock").path, O_CREAT | O_RDWR, 0o644)
-        if lock >= 0 { flock(lock, LOCK_EX) }
-        defer { if lock >= 0 { flock(lock, LOCK_UN); close(lock) } }
+        EchoBackupLock.hold { locked(progress: progress) }
+    }
+
+    private static func locked(progress: @escaping (Int, Int) -> Void) -> (result: Result<EchoBackupResult, Error>, logs: [[String: Any]]) {
         let dir = EchoPrefs.computerDir, claudeDir = EchoPrefs.claudeDir, sources = EchoPrefs.enabledSources
         let started = ISO8601DateFormatter().string(from: Date())
         var logs: [[String: Any]] = []
         // 另一台电脑交出的会话先自动接到本机，这次备份就带上它，那台下次备份时据此移走交接副本
         if sources.contains(where: { $0.0 == .claude }) {
-            let key = "接手过的交接副本"
-            let r = EchoHandoff.receive(done: Set(UserDefaults.standard.stringArray(forKey: key) ?? []))
-            UserDefaults.standard.set(Array(r.done), forKey: key)
+            let r = EchoHandoff.receive(done: EchoPrefs.handoffDone)
+            EchoPrefs.handoffDone = r.done
             if !r.got.isEmpty { NSLog("回响自动接手：%@", r.got.map { "\($0.title)（\($0.from)）" }.joined(separator: "、")) }
         }
         let r = Result { () -> EchoBackupResult in

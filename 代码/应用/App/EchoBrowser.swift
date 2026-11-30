@@ -415,13 +415,20 @@ struct EchoBrowserView: View {
         }
         syncing = EchoCloud.isPlaceholder(s.url.path) ? "正在从 iCloud 下载备份…" : "正在比对本机的会话…"
         Task { @MainActor in
-            let (src, st, guess) = await Task.detached(priority: .userInitiated) { () -> (URL, EchoRestore.State, String?) in
-                let src = EchoRestore.from(s)
-                let st = EchoRestore.state(s, from: src)
-                return (src, st, st == .missing ? EchoRestore.guessFolder(s.meta.cwd) : nil)
+            let r = await Task.detached(priority: .userInitiated) { () -> Result<(URL, EchoRestore.State, String?), Error> in
+                Result {
+                    let src = EchoRestore.from(s)
+                    let st = try EchoRestore.state(s, from: src)
+                    return (src, st, st == .missing ? EchoRestore.guessFolder(s.meta.cwd) : nil)
+                }
             }.value
             syncing = nil
-            askSync(s, src, st, guess)
+            switch r {
+            case .success(let (src, st, guess)): askSync(s, src, st, guess)
+            case .failure(let e):   // 两边有一份读不了：不拿读了一半的去比，这次不同步
+                errorTitle = "同步失败"
+                editError = "读不了要比对的会话，没有改动任何文件：\(e.localizedDescription)"
+            }
         }
     }
 

@@ -114,8 +114,15 @@ enum EchoHandoff {
             for u in [tmp, tmpSub, dest, destSub] { try? fm.removeItem(at: u) }
             throw error
         }
-        try trash(original)
-        if fm.fileExists(atPath: sub.path) { try trash(sub) }
+        // 本机这份移不走（权限、文件正被占用）：把刚写的交接副本撤掉，不然两台电脑都能接着聊，聊出分叉
+        do { try trash(original) } catch {
+            for u in [dest, destSub] { try? fm.removeItem(at: u) }
+            throw error
+        }
+        // 会话文件已经移走，这台接不下去了；同名目录移不走只记一笔，不算交出失败
+        if fm.fileExists(atPath: sub.path) {
+            do { try trash(sub) } catch { NSLog("回响交出：同名目录没移走：%@：%@", sub.path, error.localizedDescription) }
+        }
         return dest
     }
 
@@ -160,7 +167,7 @@ enum EchoHandoff {
                 let s = EchoSession(url: f, sessionId: sid, computer: c.lastPathComponent, size: 0, meta: meta)
                 let title = EchoSession.displayTitle(meta.title, id: sid)
                 do {
-                    switch EchoRestore.state(s, from: f, source: source) {
+                    switch try EchoRestore.state(s, from: f, source: source) {
                     case .upToDate, .diverged:
                         done.insert(key)   // 已包含的不用接；分叉的留给用户在「同步到本机」里选
                     case .newer(let local, _):
@@ -168,10 +175,9 @@ enum EchoHandoff {
                         try EchoRestore.replace(s, from: f, local: local, open: open, trash: trash)
                         done.insert(key); got.append((title, c.lastPathComponent))
                     case .missing:
-                        done.insert(key)
-                        guard let folder = guess(meta.cwd) else { continue }   // 找不到本机对应的文件夹：留给用户手动同步
+                        guard let folder = guess(meta.cwd) else { done.insert(key); continue }   // 找不到本机对应的文件夹：留给用户手动同步
                         try EchoRestore.restore(s, from: f, to: folder, source: source, claudeDir: claudeDir)
-                        got.append((title, c.lastPathComponent))
+                        done.insert(key); got.append((title, c.lastPathComponent))   // 写成了才记：没写成的下次备份再接
                     }
                 } catch { NSLog("回响自动接手失败：%@：%@", f.path, error.localizedDescription) }
             }
@@ -205,11 +211,14 @@ enum EchoHandoff {
             let sid = String(f.lastPathComponent.dropLast(6))
             let age = now.timeIntervalSince((try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now)
             var done = age > Double(keepDays) * 86400
-            if !done {
-                let ids = EchoRestore.messageIDs(f)
+            // 交接副本自己读不了（被 iCloud 收回成占位、读出错）、或一条对话都没读到时不判断：空集合会被当成「对方全有了」
+            if !done, !EchoCloud.isPlaceholder(f.path), let ids = try? EchoRestore.messageIDs(f), !ids.isEmpty {
                 var holders = others.flatMap { c in EchoLayout.sessionRoots(c).filter { $0.source == .claude }.compactMap { find(sid, in: $0.root) } }
                 if let mine = EchoRestore.existing(sid, source: source) { holders.append(mine) }
-                done = holders.contains { !EchoCloud.isPlaceholder($0.path) && ids.isSubset(of: EchoRestore.messageIDs($0)) }
+                done = holders.contains { h in
+                    guard !EchoCloud.isPlaceholder(h.path), let theirs = try? EchoRestore.messageIDs(h) else { return false }
+                    return ids.isSubset(of: theirs)
+                }
             }
             guard done else { continue }
             do {

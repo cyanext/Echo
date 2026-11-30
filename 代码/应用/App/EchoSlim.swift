@@ -755,6 +755,33 @@ enum EchoSecrets {
         return out
     }
 
+    /// 一个文本文件逐行打码写到 dst（工具输出存成的文件，见 EchoBackupRule.isToolText）；没有密钥的行原样写。返回有没有改动
+    @discardableResult
+    static func maskFile(_ src: URL, to dst: URL) throws -> Bool {
+        guard FileManager.default.createFile(atPath: dst.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: dst.path])
+        }
+        let fout = try FileHandle(forWritingTo: dst)
+        defer { try? fout.close() }
+        var out = [UInt8](), changed = false
+        try EchoLines.each(src) { line in
+            if let m = mask(Array(EchoLines.trim(line))) {
+                out.append(contentsOf: m)
+                out.append(0x0A)
+                changed = true
+            } else {
+                out.append(contentsOf: line)
+            }
+            if out.count >= 8 << 20 {
+                try fout.write(contentsOf: out)
+                out.removeAll(keepingCapacity: true)
+            }
+        }
+        try fout.write(contentsOf: out)
+        try fout.synchronize()
+        return changed
+    }
+
     /// 有密钥就返回打码后的一行，没有返回 nil
     static func mask(_ line: [UInt8]) -> [UInt8]? {
         var b = line, changed = false

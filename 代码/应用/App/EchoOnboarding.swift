@@ -90,7 +90,7 @@ enum EchoOnboarding {
             guard let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), v.isRegularFile == true else { return 0 }
             switch EchoBackupRule.action(for: String(u.standardizedFileURL.path.dropFirst(base.count))) {
             case .slim: return Int64((try? EchoSlim.slimFile(u, to: nil, policy: policy).bytesOut) ?? 0)
-            case .copy: return Int64(v.fileSize ?? 0)
+            case .copy, .mask: return Int64(v.fileSize ?? 0)
             case .skip: return 0
             }
         }.reduce(0, +)

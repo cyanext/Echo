@@ -26,10 +26,11 @@ enum EchoRestore {
         case diverged(local: URL, mine: Int, theirs: Int)   // 两边各有对方没有的：mine 条只在本机，theirs 条只在备份
     }
 
-    /// 一个会话文件里对话消息的 uuid（EchoStorage.kind 判断的「对话消息」：不含工具结果、系统记录、思考）
-    static func messageIDs(_ url: URL) -> Set<String> {
+    /// 一个会话文件里对话消息的 uuid（EchoStorage.kind 判断的「对话消息」：不含工具结果、系统记录、思考）。
+    /// 读不了、读到一半出错就抛出来，不拿半个集合去比：空集合是任何集合的子集，会被判成「对方已经全有了」
+    static func messageIDs(_ url: URL) throws -> Set<String> {
         var ids = Set<String>()
-        try? EchoLines.each(url) { line in
+        try EchoLines.each(url) { line in
             let b = EchoLines.trim(line)
             guard EchoStorage.kind(b).isMessage, let j = RawJSON.parse(b), let u = j[RawJSON.quoted("uuid")]?.stringRaw, let id = EchoSlim.decode(u) else { return }
             ids.insert(id)
@@ -39,20 +40,22 @@ enum EchoRestore {
 
     /// 同步用哪份：那台电脑交过来的交接副本（原样，EchoHandoff）包含备份里的全部对话时用它，不然用备份
     static func from(_ s: EchoSession, root: URL = EchoPrefs.backupRoot) -> URL {
-        guard let c = EchoHandoff.copy(for: s, root: root) else { return s.url }
-        return messageIDs(s.url).isSubset(of: messageIDs(c)) ? c : s.url
+        guard let c = EchoHandoff.copy(for: s, root: root), let mine = try? messageIDs(s.url), let theirs = try? messageIDs(c) else { return s.url }
+        return mine.isSubset(of: theirs) ? c : s.url
     }
 
-    static func state(_ s: EchoSession, from: URL? = nil, source: URL = EchoBackup.source) -> State {
+    /// 哪一份读不了就抛错，这次不判断
+    static func state(_ s: EchoSession, from: URL? = nil, source: URL = EchoBackup.source) throws -> State {
         guard let local = existing(s.sessionId, source: source) else { return .missing }
-        let mine = messageIDs(local), theirs = messageIDs(from ?? s.url)
+        let mine = try messageIDs(local), theirs = try messageIDs(from ?? s.url)
         let onlyMine = mine.subtracting(theirs).count, onlyTheirs = theirs.subtracting(mine).count
         if onlyTheirs == 0 { return .upToDate(local: local) }
         if onlyMine == 0 { return .newer(local: local, added: onlyTheirs) }
         return .diverged(local: local, mine: onlyMine, theirs: onlyTheirs)
     }
 
-    /// 用备份替换本机这份：本机的会话文件和同名目录先移到废纸篓（trash 测试时换成直接删），再写备份；位置不变，修改时间改成现在。
+    /// 用备份替换本机这份：先把备份复制到旁边的临时名字、核对大小（从 iCloud 取不下来、盘满了都在这一步失败，本机这份还没动），
+    /// 再把本机的会话文件和同名目录移到废纸篓（trash 测试时换成直接删），临时的改名到位；位置不变，修改时间改成现在。
     /// 正在 Claude 里开着、2 分钟内还在写的不换
     static func replace(_ s: EchoSession, from: URL? = nil, local: URL, open: (String) -> Bool = { EchoMove.isOpen($0) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }, now: Date = Date()) throws {
@@ -62,11 +65,37 @@ enum EchoRestore {
         let fm = FileManager.default
         let src = from ?? s.url
         let sub = local.deletingPathExtension(), srcSub = src.deletingPathExtension()
-        try trash(local)
-        if fm.fileExists(atPath: sub.path) { try trash(sub) }
-        if fm.fileExists(atPath: srcSub.path) { try fm.copyItem(at: srcSub, to: sub) }
-        try fm.copyItem(at: src, to: local)
+        let (tmp, tmpSub) = try stage(src, srcSub, beside: local, id: s.sessionId)
+        do {
+            try trash(local)
+            if fm.fileExists(atPath: sub.path) { try trash(sub) }
+            if let tmpSub { try fm.moveItem(at: tmpSub, to: sub) }
+            try fm.moveItem(at: tmp, to: local)
+        } catch {
+            for u in [tmp, tmpSub].compactMap({ $0 }) { try? fm.removeItem(at: u) }
+            throw error
+        }
         try fm.setAttributes([.modificationDate: now], ofItemAtPath: local.path)
+    }
+
+    /// 把要写回本机的会话文件和同名目录先复制成目的地旁边的临时名字（以「.」开头，Claude Code 不认），核对会话文件的大小。
+    /// 复制失败时清掉临时的再抛错。返回两个临时位置（没有同名目录时第二个是 nil）
+    private static func stage(_ src: URL, _ srcSub: URL, beside dest: URL, id: String) throws -> (URL, URL?) {
+        let fm = FileManager.default
+        let dir = dest.deletingLastPathComponent()
+        let tmp = dir.appendingPathComponent(".\(id).jsonl.echo-tmp"), tmpSub = dir.appendingPathComponent(".\(id).echo-tmp")
+        for u in [tmp, tmpSub] { try? fm.removeItem(at: u) }
+        do {
+            let hasSub = fm.fileExists(atPath: srcSub.path)
+            if hasSub { try fm.copyItem(at: srcSub, to: tmpSub) }
+            try fm.copyItem(at: src, to: tmp)
+            let a = try fm.attributesOfItem(atPath: src.path)[.size] as? Int64, b = try fm.attributesOfItem(atPath: tmp.path)[.size] as? Int64
+            guard a == b else { throw Fail(errorDescription: "复制会话没有完成，请重试") }
+            return (tmp, hasSub ? tmpSub : nil)
+        } catch {
+            for u in [tmp, tmpSub] { try? fm.removeItem(at: u) }
+            throw error
+        }
     }
 
     /// 本机对应的文件夹：原路径在本机就用它；把另一台电脑的主目录换成本机的再找；再按文件夹名找（EchoDirMove.guess）。都没有返回 nil，让用户选
@@ -91,13 +120,26 @@ enum EchoRestore {
             throw Fail(errorDescription: "本机已有此会话（\(u.deletingLastPathComponent().lastPathComponent)），不再新写一份")
         }
         let fm = FileManager.default
-        let dest = source.appendingPathComponent(EchoMove.projectDirName(dir))
+        let dir = EchoPath.resolve(dir)   // 按真实路径算目录名，和 Claude Code 一样（移动也是）
+        let name = EchoMove.projectDirName(dir)
+        guard name.count <= 200 else { throw Fail(errorDescription: "文件夹路径过长，Claude Code 无法识别") }
+        let dest = source.appendingPathComponent(name)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let file = dest.appendingPathComponent(s.sessionId + ".jsonl")
         let src = from ?? s.url
         let sub = src.deletingPathExtension(), subDest = dest.appendingPathComponent(s.sessionId)
-        if fm.fileExists(atPath: sub.path), !fm.fileExists(atPath: subDest.path) { try fm.copyItem(at: sub, to: subDest) }
-        try fm.copyItem(at: src, to: file)
+        // 先复制成临时名字再改名：复制到一半失败不会留下半个同名目录
+        let (tmp, tmpSub) = try stage(src, sub, beside: file, id: s.sessionId)
+        do {
+            if let tmpSub {
+                if fm.fileExists(atPath: subDest.path) { try fm.removeItem(at: tmpSub) }   // 本机还留着这个会话的同名目录（会话文件没了）：用本机的
+                else { try fm.moveItem(at: tmpSub, to: subDest) }
+            }
+            try fm.moveItem(at: tmp, to: file)
+        } catch {
+            for u in [tmp, tmpSub].compactMap({ $0 }) { try? fm.removeItem(at: u) }
+            throw error
+        }
         try fm.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
         try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)   // 新电脑还没备份过时没有这个文件夹
         try EchoMoved.add([s.sessionId: dir], claudeDir)

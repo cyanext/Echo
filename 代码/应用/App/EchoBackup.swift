@@ -2,8 +2,38 @@
 // 流程见立项方案（需求文档/归档/方案.md）第六节：比大小和修改时间，变了才写；先写到本机暂存目录再挪进备份目录；原文件被删时备份保留。
 import Foundation
 
+/// 备份、清理备份、交出前的单个会话备份改的是备份文件夹里的同一批文件：同一时刻只让一个做。
+/// 回响和 ech 之间靠文件锁（备份.lock），回响自己的几个线程之间靠进程里的锁；同一个线程里可以套着拿（一次备份里会接着清理）
+enum EchoBackupLock {
+    private static let gate = NSRecursiveLock()
+    nonisolated(unsafe) private static var depth = 0, fd: Int32 = -1
+
+    static func hold<T>(_ body: () throws -> T) rethrows -> T {
+        gate.lock()
+        defer { gate.unlock() }
+        if depth == 0 {
+            fd = open(EchoLibrary.supportDir.appendingPathComponent("备份.lock").path, O_CREAT | O_RDWR, 0o644)
+            if fd >= 0 { flock(fd, LOCK_EX) }
+        }
+        depth += 1
+        defer {
+            depth -= 1
+            if depth == 0, fd >= 0 { flock(fd, LOCK_UN); close(fd); fd = -1 }
+        }
+        return try body()
+    }
+}
+
 enum EchoBackupRule {
-    enum Action: Equatable { case slim, copy, skip }
+    /// slim：会话文件，瘦身加密钥打码；mask：工具输出存成的文本文件，逐行密钥打码；copy：原样复制
+    enum Action: Equatable { case slim, mask, copy, skip }
+
+    /// 工具输出太长时 Claude Code 存成的文件（<会话>/tool-results/ 下面，图片和 PDF 另算）：里面可能有读配置文件读出来的密钥，
+    /// 和会话文件里的工具结果一样打码、一样按「工具结果」的期限到期（清理时移到废纸篓）
+    static func isToolText(_ rel: String) -> Bool {
+        let name = (rel as NSString).lastPathComponent
+        return ("/" + rel).contains("/tool-results/") && !isMedia(name) && (name as NSString).pathExtension.lowercased() != "jsonl"
+    }
 
     /// 图片和 PDF（tool-results/pdf-*/ 里的页面截图等）：设置里「图片和文件」是不备份（默认）时跳过，否则照原样复制，到期由清理移到废纸篓
     static let skipExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "pdf"]
@@ -16,6 +46,7 @@ enum EchoBackupRule {
         let ext = (name as NSString).pathExtension.lowercased()
         if ext == "jsonl" { return .slim }
         if skipExtensions.contains(ext) { return EchoPrefs.keepMedia == 0 ? .skip : .copy }
+        if isToolText(rel) { return EchoPrefs.keepToolResult == 0 ? .skip : .mask }
         return .copy
     }
 }
@@ -176,12 +207,23 @@ enum EchoBackup {
 
     /// computerDir 是这个应用的备份文件夹（备份/<电脑名>/claude/ 或 codex/）。同步执行，放在后台线程调用。progress(已处理, 总数)
     static func run(items todo: [Item], computerDir: URL, policy: EchoPolicy = EchoPolicy(), progress: (Int, Int) -> Void = { _, _ in }) throws -> EchoBackupResult {
+        try EchoBackupLock.hold { try locked(items: todo, computerDir: computerDir, policy: policy, progress: progress) }
+    }
+
+    private static func locked(items todo: [Item], computerDir: URL, policy: EchoPolicy, progress: (Int, Int) -> Void) throws -> EchoBackupResult {
         let t0 = Date()
         let fm = FileManager.default
         let dest = computerDir
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let recordURL = computerDir.appendingPathComponent("备份记录.json")
-        var record = EchoBackupRecord.load(recordURL)
+        let record = EchoBackupRecord.load(recordURL)
+        var written: [String: EchoFileStamp] = [:]   // 这次备份了哪些文件：存的时候合进磁盘上最新的备份记录，不拿开头读的那份整个盖回去（期间删除、移动会改它）
+        func save(success: Bool) throws {
+            var now = EchoBackupRecord.load(recordURL)
+            for (k, v) in written { now.files[k] = v }
+            if success { now.lastSuccess = Date() }
+            try now.save(recordURL)
+        }
         var result = EchoBackupResult()
         result.total = todo.count
 
@@ -223,6 +265,11 @@ enum EchoBackup {
                 if f.action == .slim {
                     let s = try EchoSlim.slimFile(f.url, to: tmp, policy: policy)
                     bytesIn = Int64(s.bytesIn); bytesOut = Int64(s.bytesOut); stats = s
+                } else if f.action == .mask {
+                    try EchoSecrets.maskFile(f.url, to: tmp)
+                    // 修改时间照原文件的：清理按它算这份工具输出哪天到期
+                    try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: f.stamp.mtime)], ofItemAtPath: tmp.path)
+                    bytesOut = Int64((try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(f.stamp.size))
                 } else {
                     try fm.copyItem(at: f.url, to: tmp)
                 }
@@ -231,12 +278,12 @@ enum EchoBackup {
                 lock.lock()
                 result.bytesIn += bytesIn
                 result.bytesOut += bytesOut
-                record.files[f.rel] = f.stamp
+                written[f.rel] = f.stamp
                 if let entry { cleanEntries[out.path] = entry }
                 result.copied += 1
                 sinceSave += 1
                 if sinceSave >= 50 {   // 中途退出也不用全部重来
-                    try? record.save(recordURL)
+                    try? save(success: false)
                     sinceSave = 0
                 }
                 lock.unlock()
@@ -246,8 +293,7 @@ enum EchoBackup {
         }
         EchoCleanRecord.merge(cleanEntries)
         progress(todo.count, todo.count)
-        if result.failures.isEmpty { record.lastSuccess = Date() }
-        try record.save(recordURL)
+        try save(success: result.failures.isEmpty)
         result.seconds = Date().timeIntervalSince(t0)
         return result
     }
