@@ -265,11 +265,13 @@
     let span = "";
     if (s0 && s1) span = `${md0(s0)} ${hm(s0)} 至 ${dayKey(s0) === dayKey(s1) ? "" : md0(s1) + " "}${hm(s1)}`;
     const asks = S.turns.filter((t) => t.role === "user").length;
-    const meta = [span, m.kind === "collection" ? `合并查看 ${m.count} 个会话` : "", m.computer, m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
+    const meta = [span, m.kind === "collection" ? `合并查看 ${m.count} 个会话` : "", m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
+    // 标题后面一直写：应用图标、电脑、大小（第二行滚动时换成当前要点，这几项不跟着换）
+    const side = m.kind === "collection" ? "" : `<div class="c-side" data-tip="${esc(m.cwd + "\n" + m.id)}"><img class="c-app" src="app-${m.app || "claude"}.svg" alt="">${[m.computer, m.size].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
 
     root.innerHTML = `
       <header class="c-head"><div class="c-head-in">
-        <div class="c-tt"><h1 id="h-title">${esc(m.title)}</h1><div class="c-meta" id="h-meta" data-tip="${esc(m.cwd + "\n" + m.id)}">${m.kind === "collection" ? "" : `<img class="c-app" src="app-${m.app || "claude"}.svg" alt="">`}${meta.map((x) => `<span>${esc(x)}</span>`).join("")}</div></div>
+        <div class="c-tt"><div class="c-tt-row"><h1 id="h-title">${esc(m.title)}</h1>${side}</div><div class="c-meta" id="h-meta">${meta.map((x) => `<span>${esc(x)}</span>`).join("")}</div>${m.trash ? `<div class="c-trash">在废纸篓里，只能查看<button class="c-btn" id="purge" type="button">彻底删除</button><button class="c-btn pri" id="restore" type="button">恢复</button></div>` : ""}</div>
         <div class="c-actions">
           <label class="c-find" data-tip="查找（⌘F）">${ICON.find}<input id="search" type="search" placeholder="查找" autocomplete="off"><span class="hits" id="hits"></span></label>
           <div class="c-menu-wrap">
@@ -281,7 +283,7 @@
               <hr><button type="button" id="expand-all">全部展开</button>
             </div>
           </div>
-          <button class="c-btn icon${m.kind === "collection" ? " hidden" : ""}" id="copy-resume" type="button" data-tip="复制恢复命令">${ICON.copy}</button>
+          <button class="c-btn icon${m.kind === "collection" || m.trash ? " hidden" : ""}" id="copy-resume" type="button" data-tip="复制恢复命令">${ICON.copy}</button>
           <button class="c-btn hidden" id="utoggle" type="button" data-tip="展开我的消息（⌘⇧F）">${ICON.msgs}<span class="lbl">我的消息</span></button>
         </div>
       </div></header>
@@ -647,6 +649,13 @@
       el.classList.add("show");
       clearTimeout(toast.t);
       toast.t = setTimeout(() => el.classList.remove("show"), 1800);
+    }
+
+    // 废纸篓里那份：「恢复」交给回响放回原处，浏览窗口跟到放回的位置
+    const post = (x) => window.webkit && window.webkit.messageHandlers.echo && window.webkit.messageHandlers.echo.postMessage(x);
+    if (m.trash) {
+      $("restore").addEventListener("click", () => post({ restore: m.trash }));
+      $("purge").addEventListener("click", () => post({ purge: m.trash }));
     }
 
     // 只有本机的会话能恢复，另一台电脑的会话只提示在哪台电脑上

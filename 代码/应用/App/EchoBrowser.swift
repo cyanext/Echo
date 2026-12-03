@@ -24,7 +24,6 @@ struct EchoBrowserView: View {
     @State var moveCmd: String?
     @State var doneTitle = "已移动"                                // 移动、同步到本机完成后提示框的标题
     @State var syncing: String?                                // 同步到本机在后台做时盖住窗口的加载提示
-    @AppStorage("sidebarOrder") var orderRaw = ""              // 拖动排好的顺序（EchoOrder），JSON
     @State var drag = EchoDragState()                          // 拖动的状态：放在 @State 里不订阅，鼠标移动时左栏的树不重画
     @State var currentID: String?                              // 当前打开的会话；数据变了算一次，不在每行里找
     @State var multiComputer = false                           // 有几台电脑的会话，会话行才写电脑名
@@ -33,10 +32,7 @@ struct EchoBrowserView: View {
     @State var pendingDirs: Set<String> = []                   // 正在后台改名、移动的新位置：还没真的建好，不算「已不存在」
     @State var missingDirs: Set<String> = []                   // 访达里已经不存在的目录（改了名、挪走了），左栏标「已不存在」，数据变了算一次
     @State var recentLocalDirs: [String] = []                  // 本机最近用过的会话目录（「移动到」用），数据变了算一次
-    @State var baseTree: [EchoDir] = []                        // 按最近用过分好的树，会话数据变了才重建；排序只在它上面套顺序
-    @State var orderMap: [String: [String]] = [:]              // orderRaw 解析好的顺序
-    @State var orderSaving = false                             // 拖完排序时界面已先改好，存顺序那次 onChange 不再重排
-    @State var tree: [EchoDir] = []                            // 会话列表变了才重新分组，不在每次刷新时算
+    @State var tree: [EchoDir] = []                            // 按最近用过分好的树，会话列表变了才重新分组，不在每次刷新时算
     @State var showAll: Set<String> = []                       // 点过「再显示」的项目
     @State var showOverview = true                             // 打开窗口默认停在总览
     @State var jumpAt: Double?                                 // 从总览点版本或提交进来：打开后跳到这个时间
@@ -44,6 +40,17 @@ struct EchoBrowserView: View {
     @State var jumpVer: String?                                // 从总览点版本号进来：先按版本号找要点
     @State var jumpSeq = 0                                     // 同一处再点一次也要跳回去
     @StateObject var search = EchoSearchModel()
+    @Environment(\.undoManager) var undoManager
+    @State var trashMode = false                                 // 左栏换成「最近删除」列表（菜单里点了最近删除）
+    @State var trashPicked: Set<String> = []                    // 最近删除里 ⌘、⇧ 点选的
+    @State var trashAnchor: String?                             // ⇧ 连选的起点
+    @State var trashTip: UUID?
+    @State var logoMenu = EchoMenuAnchor {   // 底栏右下角回响 logo 的菜单
+        [EchoAction.item("最近删除", "", enabled: { !EchoState.shared.recent.isEmpty }) { EchoWindows.showRecentDeleted() },
+         .separator(),
+         EchoAction.item("设置…", "") { EchoWindows.showSettings() },
+         EchoAction.item("检查更新…", "") { EchoUpdate.shared.check(manual: true) }]
+    }                                  // 底部「已移到废纸篓 撤销」提示条对应的那次删除，过 8 秒收起
     @State var query = ProcessInfo.processInfo.environment["ECHO_SHOT_QUERY"] ?? ""   // 左栏搜索框；有字时目录树换成搜索结果（环境变量只给截图用）
     @FocusState var searchFocus: Bool
     @State var shown: [EchoSession] = []                       // 按电脑、应用筛过的会话，搜索在这些里找；不管日期（默认只看近 30 天，搜索要找全部）
@@ -58,10 +65,15 @@ struct EchoBrowserView: View {
             let f = l.split(separator: "\t"); return f.count == 2 ? (String(f[0]), f[1] == "1") : nil
         }, uniquingKeysWith: { _, b in b })
     }
-    /// 没选过会话时打开最近的一个，右栏不空着。左栏按日期筛过，搜索不管日期：点了筛选范围外的搜索结果，到全部会话里找
+    /// 没选过会话时打开最近的一个，右栏不空着。左栏按日期筛过，搜索不管日期：点了筛选范围外的搜索结果，到全部会话里找；
+    /// 「最近删除」里点开的，读废纸篓里的备份
     var session: EchoSession? {
-        tree.lazy.flatMap(\.all).first { $0.id == sessionID } ?? sessionID.flatMap { id in state.sessions.first { $0.id == id } }
-            ?? tree.lazy.flatMap(\.all).max { ($0.endDate ?? .distantPast) < ($1.endDate ?? .distantPast) }
+        if let id = sessionID {
+            if let s = tree.lazy.flatMap(\.all).first(where: { $0.id == id }) { return s }
+            if let s = state.sessions.first(where: { $0.id == id }) { return s }
+            if let s = state.recent.lazy.compactMap(\.session).first(where: { $0.id == id }) { return s }
+        }
+        return tree.lazy.flatMap(\.all).max { ($0.endDate ?? .distantPast) < ($1.endDate ?? .distantPast) }
     }
     var target: EchoTarget? {
         if let id = collectionID, let c = state.collections.first(where: { $0.id == id }) {
@@ -73,6 +85,18 @@ struct EchoBrowserView: View {
     var body: some View {
         layout
         .overlay(alignment: .bottom) { EchoDropTip(drag: drag) }
+        .overlay(alignment: .bottom) { trashBar }
+        .animation(EchoMotion.show, value: trashTip)
+        .onChange(of: state.lastTrash?.id) { _, id in
+            trashTip = id
+            guard let id, let t = state.lastTrash else { return }
+            // ⌘Z（编辑 > 撤销删除）也能撤销，撤销过了或又删了别的就不再管用
+            undoManager?.registerUndo(withTarget: state) { s in
+                MainActor.assumeIsolated { if s.lastTrash?.id == id { undoTrash() } }
+            }
+            undoManager?.setActionName(t.items.count > 1 ? "删除 \(t.items.count) 个会话" : "删除会话")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if trashTip == id { trashTip = nil } }
+        }
         .overlay { if let t = syncing { EchoBusy(text: t) } }
         .overlay(alignment: .topLeading) {
             // 筛选菜单：盖在最上层，左栏右上角按钮下面；点外面任何地方收起。出现、收起淡入淡出 0.15 秒（规范「动效」）
@@ -86,6 +110,14 @@ struct EchoBrowserView: View {
             .animation(EchoMotion.show, value: pickMenu)
         }
         .onChange(of: state.focusSearch) { _, _ in searchFocus = true }
+        .onChange(of: state.showTrash) { _, _ in
+            query = ""
+            pickMenu = nil
+            withAnimation(EchoMotion.show) { trashMode = true }
+        }
+        .onChange(of: state.restored) { _, m in   // 开着的废纸篓里那份恢复了：跟到放回的位置
+            if let id = sessionID, let to = m[id] { sessionID = to }
+        }
         .onChange(of: state.openSessionID) { _, id in
             guard let id else { return }
             state.openSessionID = nil
@@ -146,15 +178,11 @@ struct EchoBrowserView: View {
         .foregroundStyle(EchoColor.fg)
         .ignoresSafeArea()
         .frame(minWidth: 860, minHeight: 560)
-        .onAppear { orderMap = decodeOrder(); regroup() }
+        .onAppear { regroup() }
         .onChange(of: state.sessions) { _, _ in regroup() }
         .onChange(of: computer) { _, _ in regroup() }
         .onChange(of: appFilter) { _, _ in regroup() }
         .onChange(of: dateFilter) { _, _ in regroup() }
-        .onChange(of: orderRaw) { _, _ in
-            orderMap = decodeOrder()
-            if orderSaving { orderSaving = false } else { tree = EchoOrder.arrange(baseTree, orderMap) }   // 别处改了顺序：只套顺序，不重建树
-        }
         .onChange(of: sessionID) { _, _ in currentID = session?.id }
         .onChange(of: dirStateRaw) { _, _ in openState = dirState }
         .onChange(of: query) { _, q in searchPick = nil; searchMore = []; search.run(q, in: shown) }
@@ -191,6 +219,37 @@ struct EchoBrowserView: View {
         }
     }
 
+    /// 删完后底部的提示条：深底浅字（和拖动的提示条一样），写删了什么，右边「撤销」
+    @ViewBuilder
+    var trashBar: some View {
+        if let id = trashTip, let t = state.lastTrash, t.id == id {
+            HStack(spacing: 14) {
+                Text(t.items.count > 1 ? "已将 \(t.items.count) 个会话移到废纸篓" : "已将「\(EchoSession.displayTitle(t.items[0].meta.title, id: t.items[0].sid))」移到废纸篓")
+                    .lineLimit(1).truncationMode(.middle)
+                Button("撤销") { undoTrash() }
+                    .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(EchoColor.tipFg)
+                    .keyboardShortcut("z", modifiers: .command)
+            }
+            .font(.system(size: 12))
+            .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(EchoColor.tipBg).shadow(color: .black.opacity(0.18), radius: 6, y: 2))
+            .foregroundStyle(EchoColor.tipFg.opacity(0.85))
+            .frame(maxWidth: 420)
+            .padding(.bottom, 24)
+            .transition(.opacity.combined(with: .offset(y: 6)))
+        }
+    }
+
+    func undoTrash() {
+        trashTip = nil
+        guard let t = state.lastTrash else { return }
+        restoreTrashed(t.items)
+    }
+
+    func restoreTrashed(_ list: [EchoTrashed]) {
+        state.restoreUI(list)
+    }
+
     /// 左下角：备份状态和立即备份
     var footer: some View {
         HStack(spacing: 8) {
@@ -204,15 +263,22 @@ struct EchoBrowserView: View {
             }
             Text(statusText).font(.system(size: 12)).foregroundStyle(EchoColor.fg3).lineLimit(1)
                 .help(state.cleanupDays != nil ? "在 ~/.claude/settings.json 把 cleanupPeriodDays 设成 36500 可永久保留" : state.failures.joined(separator: "\n"))
-            Spacer()
+            // 立即备份紧跟在状态后面，右下角是回响菜单（设计稿 设计/底栏/）
             Button { state.backupNow() } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .medium)).frame(width: 26, height: 26)
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 12)).foregroundStyle(EchoColor.fg2).frame(width: 26, height: 26)
             }
             .buttonStyle(EchoIconButton())
             .disabled(state.running)
-            .help("立即备份")
+            .echoTip { ["立即备份"] }
+            .padding(.leading, -2)
+            Spacer(minLength: 4)
+            // 点了往上弹原生菜单（底栏在窗口最下面，往下弹会贴着屏幕边）
+            Button { logoMenu.popUp(above: true) } label: { EchoLogoMark().frame(width: 26, height: 26) }
+                .buttonStyle(EchoIconButton())
+                .background(EchoMenuAnchorView(anchor: logoMenu))
+                .echoTip { ["回响"] }
         }
-        .padding(.leading, 26).padding(.trailing, 18)
+        .padding(.leading, 26).padding(.trailing, 14)
         .frame(height: 44)
     }
 

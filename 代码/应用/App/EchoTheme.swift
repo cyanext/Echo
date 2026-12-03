@@ -39,8 +39,11 @@ enum EchoColor {
     static let mute = dyn(0xd3dbdb, 0x364042)
     static let mute2 = dyn(0xe6ebeb, 0x2c3536)
     static let media = dyn(0xa9dcdc, 0x21494a)          // 存储里「图片和文件」：主色最浅一档，和保留的几类一家、又和灰色的「不备份」两类分开
+    static let tipBg = dyn(0x1f2a2b, 0xe9eeee)          // 悬停提示：深底浅字，深色模式反过来（和网页 --tip-bg、--tip-fg 一样）
+    static let tipFg = dyn(0xf2f5f5, 0x1c2223)
     static let good = dyn(0x12a150, 0x3ccf7e)
     static let warn = dyn(0xe08a00, 0xf0a63a)
+    static let bad = dyn(0xd4383e, 0xf0686d)            // 删不能恢复的：红，和网页 --bad 一样
 }
 
 /// 左栏右边缘的拖动条，照 NAS 网站 .ui-split：平时看不见，悬停或拖动时在右边缘显示 2 宽的竖线（上下各缩 20）；
@@ -115,14 +118,54 @@ struct EchoRow<Content: View>: View {
     }
 }
 
+/// 回响 logo 的三根竖条（照 icon/AppIcon.svg 的比例），淡灰，由深到浅；底栏右下角的菜单按钮用
+struct EchoLogoMark: View {
+    var height: CGFloat = 14
+    var body: some View {
+        let k = height / 440, w = 100 * k
+        HStack(alignment: .center, spacing: 46 * k) {
+            Capsule().frame(width: w, height: 440 * k)
+            Capsule().opacity(0.75).frame(width: w, height: 300 * k)
+            Capsule().opacity(0.5).frame(width: w, height: 170 * k)
+        }
+        .foregroundStyle(EchoColor.fg3)
+    }
+}
+
+/// SwiftUI 按钮点了弹原生菜单，能往上弹（SwiftUI 的 Menu 只往下弹）：按钮背后垫一个 EchoMenuAnchorView 记下位置。
+/// 菜单第一次弹时才建，之后复用；能不能点由 EchoAction 的 enabled 每次弹前问
+@MainActor final class EchoMenuAnchor {
+    weak var view: NSView?
+    private let build: @MainActor () -> [NSMenuItem]
+    private var menu: NSMenu?
+    init(_ build: @escaping @MainActor () -> [NSMenuItem]) { self.build = build }
+
+    func popUp(above: Bool) {
+        guard let v = view else { return }
+        let m = menu ?? { let m = NSMenu(); build().forEach(m.addItem); menu = m; return m }()
+        m.update()
+        let gap: CGFloat = 4
+        let y = v.isFlipped ? (above ? -gap - m.size.height : v.bounds.height + gap) : (above ? v.bounds.height + gap + m.size.height : -gap)
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: v)
+    }
+}
+
+struct EchoMenuAnchorView: NSViewRepresentable {
+    let anchor: EchoMenuAnchor
+    func makeNSView(context: Context) -> NSView { let v = NSView(); anchor.view = v; return v }
+    func updateNSView(_ v: NSView, context: Context) { anchor.view = v }
+}
+
 struct EchoIconButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
     private struct Styled: View {
         let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
         @State private var hover = false
         var body: some View {
             configuration.label
-                .foregroundStyle(hover ? EchoColor.fg : EchoColor.fg2)
+                .foregroundStyle(EchoColor.fg)
+                .opacity(enabled ? 1 : 0.4)
                 .background(RoundedRectangle(cornerRadius: 6).fill(hover || configuration.isPressed ? EchoColor.hover : .clear))
                 .onHover { hover = $0 }
         }
@@ -281,5 +324,110 @@ struct EchoAppLogo: View {
         Image(nsImage: image).resizable().frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
             .scaleEffect(scale)
+    }
+}
+
+// MARK: 悬停提示
+
+/// 自绘的悬停提示（代替系统 .help，照网页的 .ui-tip）：深底浅字圆角 8，最宽 320，多行时第一行加粗、后面几行淡一点。
+/// 停 0.5 秒出现在鼠标上方，上面放不下放下方；刚收起又移到下一行时马上出。点击、右键、滚动、按键都收起
+extension View {
+    func echoTip(_ lines: @escaping () -> [String]) -> some View {
+        onHover { $0 ? EchoTip.shared.schedule(lines()) : EchoTip.shared.hide() }
+    }
+}
+
+struct EchoTipCard: View {
+    let lines: [String]
+    init(lines: [String]) { self.lines = lines.enumerated().map { EchoTipCard.wrap($1, bold: $0 == 0 && lines.count > 1) } }
+
+    static func font(_ bold: Bool) -> NSFont { NSFont.systemFont(ofSize: 12, weight: bold ? .semibold : .regular) }
+
+    /// 路径太长时在「/」后面换行，不把一级文件夹的名字拆到两行
+    static func wrap(_ t: String, bold: Bool) -> String {
+        let f = font(bold), room: CGFloat = 300
+        func w(_ x: String) -> CGFloat { (x as NSString).size(withAttributes: [.font: f]).width }
+        guard t.contains("/"), w(t) > room else { return t }
+        var rows: [String] = [], cur = ""
+        for (i, seg) in t.split(separator: "/", omittingEmptySubsequences: false).enumerated() {
+            let piece = (i == 0 ? "" : "/") + seg
+            if !cur.isEmpty, w(cur + piece) > room { rows.append(cur); cur = String(piece) } else { cur += piece }
+        }
+        rows.append(cur)
+        return rows.joined(separator: "\n")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(lines.indices, id: \.self) { i in
+                let head = i == 0 && lines.count > 1
+                Text(lines[i]).font(.system(size: 12, weight: head ? .semibold : .regular))
+                    .foregroundStyle(EchoColor.tipFg.opacity(i == 0 ? 1 : 0.72))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .frame(width: EchoTipCard.width(lines), alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(EchoColor.tipBg))
+    }
+
+    /// 宽度：最长一行的宽，最宽 320（长路径折行）
+    static func width(_ lines: [String]) -> CGFloat {
+        let w = lines.enumerated().flatMap { i, t in
+            t.split(separator: "\n").map { (String($0) as NSString).size(withAttributes: [.font: font(i == 0 && lines.count > 1)]).width }
+        }.max() ?? 0
+        return min(ceil(w) + 21, 320)
+    }
+}
+
+@MainActor final class EchoTip {
+    static let shared = EchoTip()
+    private var panel: NSPanel?
+    private var work: DispatchWorkItem?
+    private var monitor: Any?
+    private var hiddenAt = Date.distantPast
+
+    func schedule(_ lines: [String]) {
+        work?.cancel()
+        guard !lines.isEmpty else { hide(); return }
+        let warm = panel?.isVisible == true || Date().timeIntervalSince(hiddenAt) < 0.4
+        let w = DispatchWorkItem { [weak self] in self?.show(lines) }
+        work = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + (warm ? 0.05 : 0.5), execute: w)
+    }
+
+    func hide() {
+        work?.cancel(); work = nil
+        if panel?.isVisible == true { panel?.orderOut(nil); hiddenAt = Date() }
+        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+    }
+
+    private func show(_ lines: [String]) {
+        guard NSApp.isActive else { return }
+        let p = panel ?? {
+            let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+            p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
+            p.level = .popUpMenu; p.ignoresMouseEvents = true; p.hidesOnDeactivate = true
+            panel = p
+            return p
+        }()
+        p.appearance = NSApp.keyWindow?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let host = NSHostingView(rootView: EchoTipCard(lines: lines))
+        let size = host.fittingSize
+        p.contentView = host
+        let m = NSEvent.mouseLocation
+        let screen = (NSScreen.screens.first { $0.frame.contains(m) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        var y = m.y + 12                                                   // 鼠标上方
+        if y + size.height > screen.maxY { y = m.y - 22 - size.height }   // 上面放不下：鼠标下方
+        let x = min(max(m.x - 14, screen.minX + 4), screen.maxX - size.width - 4)
+        p.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        p.orderFront(nil)
+        p.invalidateShadow()
+        if monitor == nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { e in
+                MainActor.assumeIsolated { EchoTip.shared.hide() }; return e
+            }
+        }
     }
 }
