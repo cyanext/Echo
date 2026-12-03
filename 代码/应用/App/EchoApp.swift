@@ -33,6 +33,10 @@ final class EchoState: ObservableObject {
     private var cloudTimer: Timer?
     private var refreshing = false
     @Published var collections: [EchoCollection] = []
+    @Published var recent: [EchoTrashed] = EchoRecentDeleted.load()   // 最近删除（还在废纸篓里的），浏览窗口左栏点「最近删除」后显示
+    @Published var showTrash = 0                                       // 点了菜单里的「最近删除」：浏览窗口左栏换成最近删除列表
+    @Published var restored: [String: String] = [:]                    // 恢复了的：废纸篓里那份的路径 → 放回的路径，浏览窗口开着那份时跟过去
+    @Published var lastTrash: (id: UUID, items: [EchoTrashed])?        // 刚删的一批：底部提示条带「撤销」，⌘Z 也能撤销
     /// 总览的数据（EchoStats 整理好的 JSON），会话列表变了重新整理
     @Published var overview: Data?
     /// 总览里点了某个会话：浏览窗口打开它
@@ -179,6 +183,7 @@ final class EchoState: ObservableObject {
             await MainActor.run {
                 EchoState.shared.scanning = false
                 EchoState.shared.apply(scan, collections: cols)
+                EchoState.shared.recent = EchoRecentDeleted.load()   // 废纸篓清倒了的去掉
                 if !EchoState.shared.running { EchoState.shared.lastSuccess = EchoPrefs.lastSuccess }
             }
             // 列表先出来，索引随后跟上：删掉的会话不再被 ech 搜到，改了名、移了文件夹的按新的写（文件没变时只是查一遍大小和时间）
@@ -219,15 +224,84 @@ final class EchoState: ObservableObject {
 
     /// 删会话：原会话在就和备份一起移到废纸篓，不在（清理了、在另一台电脑上）就只移备份。
     /// keepStats：先把按天的数记进「已删除统计」，总览照算（记不下来就不删）；不保留时连统计一起删。一个个删，出错的跳过，最后报第一个错
-    func delete(_ list: [EchoSession], keepStats: Bool = true) throws {
+    /// purge：移完再从废纸篓里删掉（删除确认框里点了「彻底删除」），不进最近删除、不能撤销
+    func delete(_ list: [EchoSession], keepStats: Bool = true, purge: Bool = false) throws {
         if keepStats { try EchoDeleted.add(list.map { try EchoDeleted.make($0) }, EchoPrefs.computerDir) }
         else { EchoDeleted.forget(Set(list.map { $0.computer + "/" + $0.sessionId }), EchoPrefs.backupRoot) }
-        var firstError: Error?
+        var firstError: Error?, done: [EchoTrashed] = []
         for s in list {
-            do { try EchoDelete.trash(EchoDelete.paths(for: s)) } catch { firstError = firstError ?? error }
+            do { done.append(EchoTrashed(s, undo: try EchoDelete.trash(EchoDelete.paths(for: s)))) } catch { firstError = firstError ?? error }
+        }
+        if purge {
+            for t in done { do { try EchoDelete.purge(t.undo) } catch { firstError = firstError ?? error } }
+        } else if !done.isEmpty {
+            EchoRecentDeleted.add(done)
+            recent = EchoRecentDeleted.load()
+            lastTrash = (UUID(), done)
         }
         reloadSessions()
         if let e = firstError { throw e }
+    }
+
+    /// 恢复（「最近删除」右键、删完提示条的「撤销」）：放回原处、补回备份记录，「已删除统计」里去掉（会话回来了，照常统计）。
+    /// 废纸篓里已一项不剩的从最近删除里去掉；放回一部分的留着，能再试
+    func restore(_ list: [EchoTrashed]) throws {
+        if let l = lastTrash, l.items.contains(where: { t in list.contains { $0.id == t.id } }) { lastTrash = nil }
+        var firstError: Error?
+        for t in list {
+            do {
+                try EchoDelete.undo(t.undo)
+                if let v = t.view, let m = t.undo.moves.first(where: { $0.to == v }) { restored[v] = m.from }
+            } catch { firstError = firstError ?? error }
+        }
+        EchoDeleted.forget(Set(list.map { $0.computer + "/" + $0.sid }), EchoPrefs.backupRoot)
+        EchoRecentDeleted.remove(Set(list.filter { !$0.alive }.map(\.id)))
+        recent = EchoRecentDeleted.load()
+        reloadSessions()
+        if let e = firstError { throw e }
+    }
+
+    /// 恢复，出错弹窗说明（最近删除列表、对话页的「恢复」、删完的「撤销」都走这里）
+    func restoreUI(_ list: [EchoTrashed]) {
+        do { try restore(list) } catch {
+            let a = NSAlert()
+            a.messageText = "没有全部恢复"
+            a.informativeText = error.localizedDescription
+            a.runModal()
+        }
+    }
+
+    /// 对话页里「在废纸篓里，只能查看」的「恢复」「彻底删除」：path 是废纸篓里那份
+    func restoreViewed(_ path: String) {
+        if let t = recent.first(where: { $0.view == path }) { restoreUI([t]) }
+    }
+    func purgeViewed(_ path: String) {
+        if let t = recent.first(where: { $0.view == path }) { purgeUI([t]) }
+    }
+
+    /// 彻底删除（最近删除右键、「全部删除」、对话页的按钮）：先确认，再从废纸篓里删掉，最近删除里去掉；总览的已删除统计不动
+    func purgeUI(_ list: [EchoTrashed]) {
+        guard !list.isEmpty else { return }
+        let a = NSAlert()
+        a.messageText = list.count == 1 ? "彻底删除「\(EchoSession.displayTitle(list[0].meta.title, id: list[0].sid))」？" : "彻底删除 \(list.count) 个会话？"
+        a.informativeText = "会话文件和回响的备份从废纸篓里删掉，无法恢复。"
+        let b = a.addButton(withTitle: "彻底删除")
+        b.hasDestructiveAction = true
+        a.addButton(withTitle: "取消")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        var firstError: Error?
+        for t in list {
+            do { try EchoDelete.purge(t.undo) } catch { firstError = firstError ?? error }
+        }
+        if let l = lastTrash, l.items.contains(where: { t in list.contains { $0.id == t.id } }) { lastTrash = nil }
+        EchoRecentDeleted.remove(Set(list.filter { !$0.alive }.map(\.id)))
+        recent = EchoRecentDeleted.load()
+        if let e = firstError {
+            let w = NSAlert()
+            w.messageText = "没有全部删掉"
+            w.informativeText = e.localizedDescription
+            w.runModal()
+        }
     }
 
     /// 总览里点了已删除会话的「删除统计」：先确认（网页里的 confirm 在 WKWebView 弹不出来，由这里弹）
@@ -308,7 +382,25 @@ enum EchoWindows {
     }
 
     /// 菜单栏「全局搜索…」：打开浏览窗口，等窗口出来再聚焦搜索框
+    /// 菜单里的「最近删除」：打开浏览窗口，左栏换成最近删除列表
+    static func showRecentDeleted() {
+        if let w = browser, w.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+        } else {
+            showBrowser()
+        }
+        EchoState.shared.recent = EchoRecentDeleted.load()   // 废纸篓清倒了的去掉
+        EchoState.shared.showTrash += 1
+    }
+
     static func showSearch() {
+        if let w = browser, w.isVisible {   // 窗口开着：拿到前面聚焦搜索框，不顺手备份
+            NSApp.activate(ignoringOtherApps: true)
+            w.makeKeyAndOrderFront(nil)
+            EchoState.shared.focusSearch += 1
+            return
+        }
         showBrowser()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { EchoState.shared.focusSearch += 1 }
     }
@@ -408,8 +500,13 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        edit.addItem(EchoMenuBar.searchItem())
         let window = NSMenu(title: "窗口")
         window.addItem(EchoAction.item("浏览会话", "0") { EchoWindows.showBrowser() })
+        window.addItem(EchoMenuBar.recentSessionsItem())
+        window.addItem(EchoAction.item("最近删除", "", enabled: { !EchoState.shared.recent.isEmpty }) { EchoWindows.showRecentDeleted() })
+        window.delegate = EchoMenuBar.shared   // 打开前填最近会话
         window.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         for m in [app, edit, window] {
@@ -423,14 +520,18 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// 菜单项直接带一个闭包
-final class EchoAction: NSObject {
+final class EchoAction: NSObject, NSMenuItemValidation {
     private static var keep: [EchoAction] = []
     private let run: () -> Void
+    /// 能不能点：自动启用的菜单（顶部菜单栏）每次打开前问一次
+    var enabled: (@MainActor () -> Bool)?
     private init(_ run: @escaping () -> Void) { self.run = run }
     @objc private func fire() { run() }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool { MainActor.assumeIsolated { enabled?() ?? true } }
 
-    @MainActor static func item(_ title: String, _ key: String, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
+    @MainActor static func item(_ title: String, _ key: String, enabled: (@MainActor () -> Bool)? = nil, _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
         let a = EchoAction { MainActor.assumeIsolated { run() } }
+        a.enabled = enabled
         keep.append(a)
         let i = NSMenuItem(title: title, action: #selector(fire), keyEquivalent: key)
         i.target = a

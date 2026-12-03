@@ -1251,8 +1251,35 @@ enum EchoTests {
 
         // 手动删除：开着的不删；自动清理：轮到时又开着了、又写了的跳过
         let del = EchoDelete.Paths(original: orig, backup: claudeA.appendingPathComponent("projects/-Users-a-p/h9.jsonl"), record: nil, rel: "-Users-a-p/h9.jsonl")
-        do { try EchoDelete.trash(del, open: { $0 == "h9" }, remove: rm); check(false, "删除：正在 Claude 里开着的不该删") } catch {}
+        do { try EchoDelete.trash(del, open: { $0 == "h9" }, remove: { try rm($0); return nil }); check(false, "删除：正在 Claude 里开着的不该删") } catch {}
         check(fm.fileExists(atPath: orig.path), "删除：开着的会话还在")
+        // 撤销删除：会话文件和同名目录放回原处，备份记录补回；原位置又有了同名的不覆盖
+        let ubak = t.appendingPathComponent("撤销/备份/-p/u1.jsonl"), urec = t.appendingPathComponent("撤销/备份记录.json"), ubin = t.appendingPathComponent("撤销/废纸篓")
+        try put(ubak, msg("u1", "u1", "要删的"))
+        try fm.createDirectory(at: ubak.deletingPathExtension().appendingPathComponent("subagents"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: ubin, withIntermediateDirectories: true)
+        var urecord = EchoBackupRecord(); urecord.files = ["-p/u1.jsonl": EchoFileStamp(size: 1, mtime: 1), "-p/u1/subagents/a.jsonl": EchoFileStamp(size: 2, mtime: 2), "-p/别的.jsonl": EchoFileStamp(size: 3, mtime: 3)]
+        try urecord.save(urec)
+        let undoBin: (URL) throws -> URL? = { u in let d = ubin.appendingPathComponent(u.lastPathComponent); try fm.moveItem(at: u, to: d); return d }
+        let un = try EchoDelete.trash(EchoDelete.Paths(original: nil, backup: ubak, record: urec, rel: "-p/u1.jsonl"), open: { _ in false }, remove: undoBin)
+        check(!fm.fileExists(atPath: ubak.path) && EchoBackupRecord.load(urec).files.keys.sorted() == ["-p/别的.jsonl"], "撤销删除：删的时候没移走或备份记录没去掉")
+        try EchoDelete.undo(un)
+        check(fm.fileExists(atPath: ubak.path) && fm.fileExists(atPath: ubak.deletingPathExtension().appendingPathComponent("subagents").path) && EchoBackupRecord.load(urec).files.count == 3,
+              "撤销删除：会话文件、同名目录、备份记录没放回")
+        let un2 = try EchoDelete.trash(EchoDelete.Paths(original: nil, backup: ubak, record: urec, rel: "-p/u1.jsonl"), open: { _ in false }, remove: undoBin)
+        try put(ubak, msg("u1", "u1", "又有了"))
+        do { try EchoDelete.undo(un2); check(false, "撤销删除：原位置又有了同名的应报错") } catch {}
+        check((try? String(contentsOf: ubak, encoding: .utf8))?.contains("又有了") == true, "撤销删除：原位置又有了同名的不该被覆盖")
+        // 彻底删除：只删废纸篓里的；不在废纸篓的不动
+        let left = un2.moves.filter { fm.fileExists(atPath: $0.to) }   // 上面撤销时放回了一部分
+        do { try EchoDelete.purge(un2); check(false, "彻底删除：不在废纸篓里的应报错") } catch {}
+        check(!left.isEmpty && left.allSatisfy { fm.fileExists(atPath: $0.to) }, "彻底删除：不在废纸篓里的不该删")
+        let pbin = t.appendingPathComponent("撤销/.Trash")
+        try fm.createDirectory(at: pbin, withIntermediateDirectories: true)
+        let un3 = try EchoDelete.trash(EchoDelete.Paths(original: nil, backup: ubak, record: urec, rel: "-p/u1.jsonl"), open: { _ in false },
+                                       remove: { u in let d = pbin.appendingPathComponent(u.lastPathComponent); try fm.moveItem(at: u, to: d); return d })
+        try EchoDelete.purge(un3)
+        check(!un3.moves.isEmpty && un3.moves.allSatisfy { !fm.fileExists(atPath: $0.to) }, "彻底删除：废纸篓里的没删掉")
         let cand = [EchoAutoDelete.Candidate(original: orig, rel: "-Users-a-p/h9.jsonl", bytes: 1)]
         check(EchoAutoDelete.run(cand, open: { _ in true }, remove: rm).count == 0 && fm.fileExists(atPath: orig.path), "自动清理：轮到时会话开着应跳过")
         try fm.setAttributes([.modificationDate: Date()], ofItemAtPath: orig.path)
@@ -1830,19 +1857,19 @@ enum EchoTests {
         try EchoBackupRecord(lastSuccess: nil, files: ["-p/x1.jsonl": stamp, "-p/x1/subagents/a.jsonl": stamp, "-p/x2.jsonl": stamp]).save(rec)
         var n = 0
         let mv: (URL) throws -> Void = { u in n += 1; try FileManager.default.moveItem(at: u, to: bin.appendingPathComponent("\(n)-\(u.lastPathComponent)")) }
-        try EchoDelete.trash(.init(original: home.appendingPathComponent("x1.jsonl"), backup: bak.appendingPathComponent("x1.jsonl"), record: rec, rel: "-p/x1.jsonl"), remove: mv)
+        try EchoDelete.trash(.init(original: home.appendingPathComponent("x1.jsonl"), backup: bak.appendingPathComponent("x1.jsonl"), record: rec, rel: "-p/x1.jsonl"), remove: { try mv($0); return nil })
         let fm = FileManager.default
         check(!fm.fileExists(atPath: home.appendingPathComponent("x1.jsonl").path) && !fm.fileExists(atPath: home.appendingPathComponent("x1").path), "原会话和目录没移走")
         check(!fm.fileExists(atPath: bak.appendingPathComponent("x1.jsonl").path) && !fm.fileExists(atPath: bak.appendingPathComponent("x1").path), "备份和目录没移走")
         check(fm.fileExists(atPath: home.appendingPathComponent("x2.jsonl").path) && fm.fileExists(atPath: bak.appendingPathComponent("x2.jsonl").path), "别的会话被误删")
         check(n == 4, "移走的项数 \(n)，应为 4")
         check(EchoBackupRecord.load(rec).files.keys.sorted() == ["-p/x2.jsonl"], "备份记录没去掉")
-        check((try? EchoDelete.trash(.init(original: home.appendingPathComponent("x2.jsonl"), backup: bak.appendingPathComponent("x2.jsonl"), record: rec, rel: "-p/x2.jsonl"), remove: mv)) == nil
+        check((try? EchoDelete.trash(.init(original: home.appendingPathComponent("x2.jsonl"), backup: bak.appendingPathComponent("x2.jsonl"), record: rec, rel: "-p/x2.jsonl"), remove: { try mv($0); return nil })) == nil
               && fm.fileExists(atPath: home.appendingPathComponent("x2.jsonl").path), "还在写的会话不应该删")
         // 原会话已不在（清理了、在另一台电脑上）：只移备份；另一台电脑的（record 为 nil）不改备份记录
         try fm.removeItem(at: home.appendingPathComponent("x2.jsonl"))
         let movedBefore = n
-        try EchoDelete.trash(.init(original: nil, backup: bak.appendingPathComponent("x2.jsonl"), record: nil, rel: "-p/x2.jsonl"), remove: mv)
+        try EchoDelete.trash(.init(original: nil, backup: bak.appendingPathComponent("x2.jsonl"), record: nil, rel: "-p/x2.jsonl"), remove: { try mv($0); return nil })
         check(n == movedBefore + 1 && !fm.fileExists(atPath: bak.appendingPathComponent("x2.jsonl").path) && EchoBackupRecord.load(rec).files.keys.sorted() == ["-p/x2.jsonl"],
               "原会话不在时应只移备份、不改另一台电脑的备份记录")
 
@@ -1884,18 +1911,27 @@ enum EchoTests {
         let listed = EchoLibrary.scan(backupRoot: dir.appendingPathComponent("mv/备份")).first { $0.sessionId == "y1" }
         check(listed?.projectPath == target, "挪过的会话没按新文件夹显示：\(listed?.projectPath ?? "无")")
 
-        // 手动顺序：新出现的在前，排过的按记的顺序；挪到前、后；拖的是自己不动
-        check(EchoOrder.move(["a", "b", "c", "d"], moving: ["d"], to: "b", after: false) == ["a", "d", "b", "c"], "插到前面不对")
-        check(EchoOrder.move(["a", "b", "c", "d"], moving: ["a", "c"], to: "d", after: true) == ["b", "d", "a", "c"], "几项一起插到后面不对")
-        check(EchoOrder.move(["a", "b"], moving: ["a"], to: "a", after: true) == ["a", "b"], "拖到自己身上不该变")
-        check(EchoOrder.sorted(["new", "b", "a"], ["a", "b"], key: { $0 }) == ["new", "a", "b"], "新出现的应该排在前面")
-        let od = EchoDir(path: "/p", name: "p", children: [EchoDir(path: "/p/x", name: "x", children: [], sessions: []), EchoDir(path: "/p/y", name: "y", children: [], sessions: [])],
-                         sessions: [mvSess, EchoSession(url: mvSess.url, sessionId: "y2", computer: "机", size: 1, meta: mvSess.meta)])
-        let arranged = EchoOrder.arrange([od], ["/p": ["/p/y", "/p/x"], "s:/p": ["y2", "y1"]])
-        check(arranged[0].children.map(\.name) == ["y", "x"] && arranged[0].sessions.map(\.sessionId) == ["y1", "y2"], "子目录没按记的顺序，或会话被排了（会话只按时间）")
-        let deep = EchoOrder.apply([od, EchoDir(path: "/q", name: "q", children: [], sessions: [])], group: "/p", keys: ["/p/y", "/p/x"])
-        check(deep[0].children.map(\.name) == ["y", "x"] && deep[1].path == "/q", "只重排一级时别的动了")
-        check(EchoOrder.apply([od, EchoDir(path: "/q", name: "q", children: [], sessions: [])], group: "/", keys: ["/q", "/p"]).map(\.path) == ["/q", "/p"], "顶层没重排")
+        // 目录树：自己没有会话、只有一个子文件夹的不占一行，名字接到下一级前面（顶层也一样），有两个以上子文件夹的照旧占一行；
+        // 两台电脑的同一个文件夹合成一个；子目录和会话混排，按最近用过
+        let h = NSHomeDirectory()
+        func ts(_ cwd: String, _ id: String, _ end: String, _ c: String = "机") -> EchoSession {
+            EchoSession(url: URL(fileURLWithPath: "/x/\(id).jsonl"), sessionId: id, computer: c, size: 1, meta: EchoSessionMeta(title: id, cwd: cwd, start: end, end: end))
+        }
+        let tr = EchoLibrary.dirTree([
+            ts(h + "/zz测试/项目/甲", "a1", "2026-01-03T00:00:00Z"),
+            ts("/Users/另一个人/zz测试/项目/甲", "a2", "2026-01-05T00:00:00Z", "另一台"),
+            ts(h + "/zz测试/项目/甲/中间/深处", "a3", "2026-01-04T00:00:00Z"),
+            ts(h + "/zz测试/项目/甲", "a4", "2026-01-01T00:00:00Z"),
+            ts(h + "/zz测试/项目/乙", "b1", "2026-01-02T00:00:00Z"),
+            ts(h + "/zz测试/单线/丙", "c1", "2026-01-02T00:00:00Z"),
+        ])
+        check(tr.map(\.name) == ["项目", "单线/丙"], "顶层该压缩的没压缩、不该压缩的压缩了：\(tr.map(\.name))")
+        check(tr.first?.children.map(\.name) == ["甲", "乙"], "两台电脑的同一个文件夹没合成一个：\(tr.first?.children.map(\.name) ?? [])")
+        let ka = tr.first?.children.first
+        check(ka?.sessions.map(\.sessionId) == ["a2", "a1", "a4"], "两台电脑的同一个文件夹没合成一个")
+        check(ka?.children.map(\.name) == ["中间/深处"], "没会话的中间层没接起来")
+        check(ka?.entries(limit: 5).map(\.id) == ["s:/x/a2.jsonl", "d:" + h + "/zz测试/项目/甲/中间/深处", "s:/x/a1.jsonl", "s:/x/a4.jsonl"], "子目录和会话没按最近用过混排")
+        check(ka?.entries(limit: 1).count == 2, "会话只列前几个时子目录也该在")
 
         // 带隐藏标记的会话文件也要列出来；名字以「.」开头的临时文件不列
         let lib = dir.appendingPathComponent("库/机/claude/projects/-p")

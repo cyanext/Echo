@@ -74,6 +74,8 @@ enum EchoTarget: Hashable {
             var d = try EchoExport.export(EchoRename.originalURL(for: s) ?? s.url, computer: s.computer)
             var meta = d["meta"] as! [String: Any]
             meta["local"] = s.computer == EchoPrefs.computerName
+            meta["size"] = ByteCountFormatter.string(fromByteCount: s.size, countStyle: .file)   // 标题栏写电脑和大小（左栏会话行不写）
+            if s.url.path.contains("/.Trash/") { meta["trash"] = s.url.path }   // 最近删除里打开的：标题下面写「在废纸篓里，只能查看」加「恢复」
             if !s.meta.cwd.isEmpty { meta["cwd"] = s.meta.cwd }   // 挪过文件夹的，恢复命令用新文件夹
             meta["resume"] = EchoResume.command(s.app, cwd: meta["cwd"] as? String ?? "", id: meta["id"] as? String ?? s.sessionId)
             d["meta"] = meta
@@ -242,9 +244,12 @@ struct EchoWebView: NSViewRepresentable {
             (try? JSONSerialization.data(withJSONObject: [s])).flatMap { String(data: $0, encoding: .utf8) }.map { String($0.dropFirst().dropLast()) } ?? "\"\""
         }
 
-        /// 网页里点「复制恢复命令」
+        /// 网页里点「复制恢复命令」：{copy: 命令}；废纸篓里那份点「恢复」：{restore: 路径}，点「彻底删除」：{purge: 路径}
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard EchoWebGuard.trusted(message), let body = message.body as? [String: Any], let cmd = body["copy"] as? String else { return }
+            guard EchoWebGuard.trusted(message), let body = message.body as? [String: Any] else { return }
+            if let p = body["restore"] as? String { EchoState.shared.restoreViewed(p); return }
+            if let p = body["purge"] as? String { EchoState.shared.purgeViewed(p); return }
+            guard let cmd = body["copy"] as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(cmd, forType: .string)
         }
