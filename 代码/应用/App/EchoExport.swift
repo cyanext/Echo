@@ -196,6 +196,24 @@ extension EchoExport {
         return codex
     }
 
+    /// 会话里我的第一条消息（只读到它为止）：Claude 的斜杠命令写成「/ech context …」，Codex 去掉系统注入的段落
+    static func firstUserText(_ url: URL) -> String? {
+        var text: String?
+        do {
+            try EchoLines.each(url) { line in
+                guard let d = (try? JSONSerialization.jsonObject(with: Data(buffer: EchoLines.trim(line)))) as? [String: Any] else { return }
+                if d["type"] as? String == "user", let r = userRole(d), r.role == "user" || r.role == "command" { text = r.text }
+                else if d["type"] as? String == "response_item", let p = d["payload"] as? [String: Any],
+                        p["type"] as? String == "message", p["role"] as? String == "user" {
+                    let h = codexUserParts(p).human
+                    if !h.isEmpty { text = h }
+                }
+                if text != nil { throw Stop() }
+            }
+        } catch {}
+        return text
+    }
+
     private static let codexSystemPrefixes = ["<", "# AGENTS.md", "Host notice:"]
     private static let codexRequest = try! NSRegularExpression(pattern: #"\n## My request[^\n]*:\n"#)
     private static let cleanedText = try! NSRegularExpression(pattern: #"^\[已清理：(.+)\]$"#)

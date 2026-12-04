@@ -83,6 +83,16 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 <p align="center"><img src="docs/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
 
+**Start a new conversation from any turn**: for when you want to try another direction halfway through and keep what came before.
+
+1. Open the session in Echo, hover the reply of that turn and click the branch button below it. The command `/ech context <session> <turn>` is copied
+2. Start a new session in Claude Code or Codex, paste it, add what you want done, and send
+3. Your AI reads up to that turn and carries on from there; the original session stays as it was. When it looks up the original session later, nothing after that turn shows up. The original turn shows "1 branch", click it to open the new session
+
+Click it on the last turn to continue in a fresh session: it starts from the compaction summary and recent turns, cheaper in tokens than rereading everything with `/resume`, and it works for sessions on another Mac or already cleaned up on this one.
+
+<p align="center"><img src="docs/how-branch.svg" width="100%" alt="A new session pastes /ech context 7c41e2a9 12 and asks to store folders in SQLite; the AI uses ech to read the original session up to turn 12 and carries on from there"></p>
+
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
 <p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
@@ -124,6 +134,7 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 | `ech segs <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |
+| `ech context <session> <turn>` | Start a new conversation from that turn: reads only up to it; the branch button under each turn in Echo copies this |
 | `ech list --since 7d` | Sessions, your messages, tokens, commits and versions by date, counting commits from every Mac; add `--detail` for what each segment of a session did in that range. Dates like `2026-11-16` or `11-16` also work |
 | `ech resume <session>` | The resume command for a session, to paste into Terminal or any app that runs commands and continue it |
 | `ech mv <old path> <new path>` | Rename or move a folder, and local sessions and Claude memory move along; `--dry-run` to preview |
