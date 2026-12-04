@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 编译 回响.app（Apple 芯片，macOS 14+），输出 dist/回响.app。
-# 用法：zsh 代码/应用/build.sh；装到 /Applications 并重新打开：zsh 代码/应用/build.sh install；
-# 打发版用的安装包 dist/Echo-<版本>.zip（自动更新和 install.sh 下载它）、dist/Echo-<版本>.dmg（给浏览器下载的人拖进应用程序）：zsh 代码/应用/build.sh release
+# 用法：zsh app/build.sh；装到 /Applications 并重新打开：zsh app/build.sh install；
+# 打发版用的安装包 dist/Echo-<版本>.zip（自动更新和 install.sh 下载它）、dist/Echo-<版本>.dmg（给浏览器下载的人拖进应用程序）：zsh app/build.sh release
 set -e
 VERSION=0.19.0; BUILD=52                           # 版本号只改这里
 [[ -n "$ECHO_TEST_VERSION" ]] && VERSION=$ECHO_TEST_VERSION   # 测试自动更新时临时打一个别的版本号
@@ -65,7 +65,7 @@ if [[ "$1" == release ]]; then
   [[ -n "$FIXED" ]] || { echo "发版要用固定的「Echo Local Signing」证书签名，这次签出来的对不上（证书换过？）" >&2; exit 1; }
   # 发版说明：CHANGELOG 里这一版那一节，末尾带上这一版删掉了第几步以前的升级转换（自动更新按它找不能跳过的版本，见 EchoUpdate），gh release create 用它
   NOTES="$D/dist/Echo-$VERSION.md"
-  awk -v h="## v$VERSION（" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' "$D/../../CHANGELOG.md" > "$NOTES" 2>/dev/null || true
+  awk -v h="## v$VERSION（" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' "$D/../CHANGELOG.md" > "$NOTES" 2>/dev/null || true
   if [[ ! -s "$NOTES" ]]; then
     [[ -n "$ECHO_TEST_VERSION" ]] || { echo "CHANGELOG.md 里还没有「## v$VERSION（日期）」这一节，先写更新记录" >&2; exit 1; }
     echo "测试自动更新用的版本" > "$NOTES"

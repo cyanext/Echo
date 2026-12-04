@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 离屏截界面：和带界面的文件一起编测试程序（-D SHOT），再跑 test --shot。
-# 用法：zsh 代码/应用/tests/shot.sh <settings-general|settings-storage|onboarding-0…3|browser|menubar|tip> <输出.png> [dark] [等几秒]
-# 环境变量见 开发说明.md「测试程序的其他手动用法」（ECHO_WEB、ECHO_SHOT_ROOT、ECHO_SHOT_MENU……）
+# 用法：zsh app/tests/shot.sh <settings-general|settings-storage|onboarding-0…3|browser|menubar|tip> <输出.png> [dark] [等几秒]
+# 环境变量见 CONTRIBUTING.md「测试程序的其他手动用法」（ECHO_WEB、ECHO_SHOT_ROOT、ECHO_SHOT_MENU……）
 D="${0:A:h:h}"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export ECHO_TEST_DIR="${ECHO_TEST_DIR:-$T/support}"
 source "$D/tools/swift-env.sh" "$T" || exit 1

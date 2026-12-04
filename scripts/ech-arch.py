@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""生成 README 的 ech 架构图：ech-arch-{light,dark}.svg 和英文版 ech-arch-en-{light,dark}.svg，写在本脚本所在的 docs/。
-文字宽度是估算的，改了文案后在浏览器里看一遍，浅色、深色都看。用法：python3 docs/ech-arch.py"""
+"""生成 README 的 ech 架构图：ech-arch-{light,dark}.svg 和英文版 ech-arch-en-{light,dark}.svg，写在 docs/images/。
+文字宽度是估算的，改了文案后在浏览器里看一遍，浅色、深色都看。用法：python3 scripts/ech-arch.py"""
 import os, unicodedata
 from xml.sax.saxutils import escape
 
-OUT = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "images")
 
 THEMES = {
     "light": dict(card="#ffffff", line="#e2e6e7", mid="#f1f8f8", midline="#9fd1d1", ink="#1f2329",

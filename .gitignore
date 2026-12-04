@@ -2,8 +2,8 @@
 备份/
 样例/
 # 编译产物、模块缓存、分支工作区
-代码/应用/dist/
-代码/应用/.build/
+app/dist/
+app/.build/
 .worktrees/
 .DS_Store
 __pycache__/

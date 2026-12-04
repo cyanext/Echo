@@ -1,8 +1,8 @@
 #!/bin/zsh
 # 回归测试：备份规则、改名、合集、删除、移动、写操作的保护、ech、总览统计（--rules），网页里的要点规则（node），
 # 瘦身和消息显示对照预期文件（tests/expected/）。改了 App/、Web/app.js 必跑。
-# 用法：zsh 代码/应用/tests/run.sh；改了瘦身或显示规则，ECHO_UPDATE=1 重新生成预期文件，提交前看一遍它们的改动
-# 只跑几组规则：ECHO_ONLY="ech list 写操作的保护" zsh 代码/应用/tests/run.sh（组名见 test.swift 的 groups，跳过网页和预期文件）
+# 用法：zsh app/tests/run.sh；改了瘦身或显示规则，ECHO_UPDATE=1 重新生成预期文件，提交前看一遍它们的改动
+# 只跑几组规则：ECHO_ONLY="ech list 写操作的保护" zsh app/tests/run.sh（组名见 test.swift 的 groups，跳过网页和预期文件）
 # 每一段都跑完再汇总：前面有失败，后面照跑，最后列出哪几段没过
 D="${0:A:h:h}"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export ECHO_TEST_DIR="$T/support"   # 测试程序的缓存目录（EchoLibrary.supportDir），跑完一起删

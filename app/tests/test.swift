@@ -120,7 +120,7 @@ enum EchoTests {
             #if SHOT
             try MainActor.assumeIsolated { try shot(a[2], to: URL(fileURLWithPath: a[3]), dark: a.contains("dark"), wait: Double(a.last!) ?? 3) }
             #else
-            print("截图要带界面编译：zsh 代码/应用/tests/shot.sh " + a.dropFirst(2).joined(separator: " "))
+            print("截图要带界面编译：zsh app/tests/shot.sh " + a.dropFirst(2).joined(separator: " "))
             #endif
         }
         else if a.count == 4, a[1] == "--slim" {   // 手动排查：按默认保留期限瘦身一个文件，看用时和改了多少

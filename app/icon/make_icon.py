@@ -1,5 +1,5 @@
 # 生成 回响 的应用图标：白底圆角方形，三根青绿竖条由高到低、由深到浅，一声出去渐渐变弱，就是回声（对比过程见 设计/应用图标/）。
-# 用法：python3 代码/应用/icon/make_icon.py
+# 用法：python3 app/icon/make_icon.py
 #   → icon/AppIcon.svg（矢量原稿）、AppIcon-1024.png、AppIcon.iconset/（16～1024 各尺寸，build.sh 用它打 icns）
 # 照伙伴云NAS应用 mac/icon/make_icon.py：1024 画布，圆角方形在 (100,100)，边长 824，圆角 186，外面一圈投影；
 # 各尺寸都从矢量直接渲染（本机 Chrome 无头模式），小尺寸比从 1024 缩小更清楚。改图标只改这个文件，再跑一次，把生成的文件一起提交。

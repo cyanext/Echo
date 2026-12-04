@@ -4,14 +4,15 @@
 
 ```text
 文档/         需求文档和设计稿，是另一个私有仓库（cyanext/Echo-docs），本仓库不收：需求文档/版本需求/（一类事一篇，开工时叫「待定-<主题>」，发版时改成「v<号>-<主题>」）、需求文档/设计规范/、需求文档/归档/（立项方案）、设计/（一个主题一个文件夹，每个文件夹一份说明）
-docs/         README 用的图标和截图（截图用编的演示会话）；ech 架构图由 `ech-arch.py` 生成，改了跑一下
-代码/应用/    Mac 应用：App/ 源码（Echo*.swift，见下）、skill/ech/ 跟着应用发的 ech skill（打包时写上版本号）、Web/ 对话页面和总览页面（overview.*，单价表 prices.json，两页共用的 base.*、缺省插画 blank-*.svg）、icon/ 应用图标（改图标跑 make_icon.py）、tests/、tools/、build.sh
+app/          Mac 应用：App/ 源码（Echo*.swift，见下）、skill/ech/ 跟着应用发的 ech skill（打包时写上版本号）、Web/ 对话页面和总览页面（overview.*，单价表 prices.json，两页共用的 base.*、缺省插画 blank-*.svg）、icon/ 应用图标（改图标跑 make_icon.py）、tests/、tools/、build.sh
+docs/         使用教程；images/ 放 README 和教程的图标、截图（截图用编的演示会话）
+scripts/      仓库级脚本：ech-arch.py 生成 README 的 ech 架构图，改了跑一下
 样例/         真实会话，整个不进 git
 ```
 
 自动备份默认每小时一次（设置里能改成每 6 小时、每天），打开窗口、电脑唤醒后也会补一次。备份默认放在「iCloud 云盘/回响备份/<电脑名>/」（没有 iCloud 云盘时放「文稿/回响备份」，系统语言不是中文时文件夹叫「Echo Backup」），设置里能改。
 
-`代码/应用/App/` 各文件。不带界面的（只引入 Foundation：备份、瘦身、清理、列表、整理、索引、统计、存储、改名删除移动、同步、交接、设置项、备份任务、命令行）不引用界面的文件，界面的东西（剪贴板、窗口、主题）放在界面那边：
+`app/App/` 各文件。不带界面的（只引入 Foundation：备份、瘦身、清理、列表、整理、索引、统计、存储、改名删除移动、同步、交接、设置项、备份任务、命令行）不引用界面的文件，界面的东西（剪贴板、窗口、主题）放在界面那边：
 
 | 文件 | 管什么 |
 |---|---|
@@ -62,11 +63,11 @@ docs/         README 用的图标和截图（截图用编的演示会话）；ec
 
 ## 开发
 
-- 编译：`zsh 代码/应用/build.sh`，输出 `代码/应用/dist/回响.app`；有「Echo Local Signing」证书时用它签名，没有时临时签名。`zsh 代码/应用/build.sh install` 装到 `/Applications` 并重新打开（macOS 27 的菜单栏整理工具只认这里的应用）；`install`、`release` 签完按证书指纹核对，不是固定证书就停下，临时签名也要装时加 `ECHO_ADHOC=1`。系统框架的模块缓存放在 `代码/应用/.build/`（不进 git），第一次编译约 45 秒，之后约 15 秒。
-- 测试自动更新：`ECHO_TEST_VERSION=<号> zsh 代码/应用/build.sh release` 打一个别的版本号的安装包，写一份和 GitHub 发版列表同格式的 json（数组，每项 `tag_name`、`body`、`assets[].browser_download_url` 指向本地 zip；`body` 里的 `<!-- echo-migrate-floor: N -->` 决定要不要先停在前一版），用 `open -n --env ECHO_UPDATE_URL=file://<json> <旧版回响.app>` 打开旧版。
-- 测试：`zsh 代码/应用/tests/run.sh`，约 20 秒，只编不带界面的文件（界面里能单独测的规则放在不带界面的文件里：EchoRelease、EchoMenuText、EchoSearchText、EchoDateFilter）：规则（`test --rules`，按组跑，每组写项数和用时，断言没过写第几行）、要点栏（node）、瘦身和消息显示对照预期文件（`tests/expected/`，规则只在 Swift 里写；改了瘦身或显示规则用 `ECHO_UPDATE=1` 重新生成，提交前看一遍预期文件的改动）；各段跑完再汇总哪几段没过。只跑几组：`ECHO_ONLY="ech list 写操作的保护" zsh 代码/应用/tests/run.sh`（组名见 `test.swift` 的 `groups`）。测试程序用自己的设置（`com.cyanext.echo.tests`，每次清空）和自己的缓存目录（`ECHO_TEST_DIR`），不碰回响的。改了 `代码/应用/App/`、`Web/app.js` 必跑。看总览在真实备份上整理得对不对、要多久：测试程序带 `--overview <备份目录> <输出.json>`。
+- 编译：`zsh app/build.sh`，输出 `app/dist/回响.app`；有「Echo Local Signing」证书时用它签名，没有时临时签名。`zsh app/build.sh install` 装到 `/Applications` 并重新打开（macOS 27 的菜单栏整理工具只认这里的应用）；`install`、`release` 签完按证书指纹核对，不是固定证书就停下，临时签名也要装时加 `ECHO_ADHOC=1`。系统框架的模块缓存放在 `app/.build/`（不进 git），第一次编译约 45 秒，之后约 15 秒。
+- 测试自动更新：`ECHO_TEST_VERSION=<号> zsh app/build.sh release` 打一个别的版本号的安装包，写一份和 GitHub 发版列表同格式的 json（数组，每项 `tag_name`、`body`、`assets[].browser_download_url` 指向本地 zip；`body` 里的 `<!-- echo-migrate-floor: N -->` 决定要不要先停在前一版），用 `open -n --env ECHO_UPDATE_URL=file://<json> <旧版回响.app>` 打开旧版。
+- 测试：`zsh app/tests/run.sh`，约 20 秒，只编不带界面的文件（界面里能单独测的规则放在不带界面的文件里：EchoRelease、EchoMenuText、EchoSearchText、EchoDateFilter）：规则（`test --rules`，按组跑，每组写项数和用时，断言没过写第几行）、要点栏（node）、瘦身和消息显示对照预期文件（`tests/expected/`，规则只在 Swift 里写；改了瘦身或显示规则用 `ECHO_UPDATE=1` 重新生成，提交前看一遍预期文件的改动）；各段跑完再汇总哪几段没过。只跑几组：`ECHO_ONLY="ech list 写操作的保护" zsh app/tests/run.sh`（组名见 `test.swift` 的 `groups`）。测试程序用自己的设置（`com.cyanext.echo.tests`，每次清空）和自己的缓存目录（`ECHO_TEST_DIR`），不碰回响的。改了 `app/App/`、`Web/app.js` 必跑。看总览在真实备份上整理得对不对、要多久：测试程序带 `--overview <备份目录> <输出.json>`。
 - 验收全量备份：编出测试程序后运行 `test --backup <临时目录>`，跑两遍，看大小、文件数和耗时。
-- 测试程序的其他手动用法：`--backup-codex <目录>` 把本机 Codex 会话全量备份到临时目录（跑两遍）；`--cat <文件>` 按行读出（`.zst` 解压），和 `zstd -dc` 比对；`--prices <LiteLLM 价格表>` 看解析留下哪些模型；`--slim <会话> <输出>` 按默认期限瘦身一个文件看用时；`--clean-estimate <电脑备份目录>` 估算按默认期限能释放多少；`--autodelete-preview <电脑备份目录> <天数>` 列出会被自动删除的会话（只列不删）；离屏截界面用 `zsh 代码/应用/tests/shot.sh <settings-general|settings-storage|onboarding-0…3|browser> <输出.png> [dark] [等几秒]`（和界面一起编测试程序，不弹窗口、不装应用，图标要设 `ECHO_WEB=代码/应用/Web`；`browser` 读 `ECHO_SHOT_ROOT` 这个备份目录，`ECHO_SHOT_TRASH=1` 时左栏换成最近删除，`ECHO_SHOT_MENU=computer|app` 时展开那个筛选菜单）。
+- 测试程序的其他手动用法：`--backup-codex <目录>` 把本机 Codex 会话全量备份到临时目录（跑两遍）；`--cat <文件>` 按行读出（`.zst` 解压），和 `zstd -dc` 比对；`--prices <LiteLLM 价格表>` 看解析留下哪些模型；`--slim <会话> <输出>` 按默认期限瘦身一个文件看用时；`--clean-estimate <电脑备份目录>` 估算按默认期限能释放多少；`--autodelete-preview <电脑备份目录> <天数>` 列出会被自动删除的会话（只列不删）；离屏截界面用 `zsh app/tests/shot.sh <settings-general|settings-storage|onboarding-0…3|browser> <输出.png> [dark] [等几秒]`（和界面一起编测试程序，不弹窗口、不装应用，图标要设 `ECHO_WEB=app/Web`；`browser` 读 `ECHO_SHOT_ROOT` 这个备份目录，`ECHO_SHOT_TRASH=1` 时左栏换成最近删除，`ECHO_SHOT_MENU=computer|app` 时展开那个筛选菜单）。
 - 编译要先装 zstd：`brew install zstd`（静态链接进应用，装好的回响不依赖 Homebrew）。
 
 ## 升级时的转换
@@ -91,9 +92,9 @@ docs/         README 用的图标和截图（截图用编的演示会话）；ec
 - 发版步骤：
   1. 给号，`build.sh` 改 `VERSION`、`BUILD` 加一；这次发的需求改名「v<号>-<主题>」，页头写「已发布」和日期（需求在 `文档/` 里，单独提交、推送）。
   2. `CHANGELOG.md` 最上面写一节 `## v<号>（日期）`，这次发的每篇需求一条；修已发版本的小问题写现象、原因、改法。
-  3. 跑测试，`zsh 代码/应用/build.sh install` 装到本机。
+  3. 跑测试，`zsh app/build.sh install` 装到本机。
   4. 合进 main，打 tag `app-v<号>`，删掉分支工作区，推远端（`git push origin main --tags`）。
-  5. `zsh 代码/应用/build.sh release` 打包 `代码/应用/dist/Echo-<号>.zip` 和 `Echo-<号>.dmg`（必须用「Echo Local Signing」签名，装了旧版的电脑只装签名一致的包；zip 给自动更新和一行命令安装用，dmg 给浏览器下载的人用），建 GitHub 发版：`gh release create app-v<号> 代码/应用/dist/Echo-<号>.zip 代码/应用/dist/Echo-<号>.dmg --title "回响 v<号>" --notes-file 代码/应用/dist/Echo-<号>.md`（`release` 从 CHANGELOG 取这一版那一节，删过转换时末尾带上这一版删掉了第几步以前的转换，自动更新按它找不能跳过的版本，不要手改这一行）。
+  5. `zsh app/build.sh release` 打包 `app/dist/Echo-<号>.zip` 和 `Echo-<号>.dmg`（必须用「Echo Local Signing」签名，装了旧版的电脑只装签名一致的包；zip 给自动更新和一行命令安装用，dmg 给浏览器下载的人用），建 GitHub 发版：`gh release create app-v<号> app/dist/Echo-<号>.zip app/dist/Echo-<号>.dmg --title "回响 v<号>" --notes-file app/dist/Echo-<号>.md`（`release` 从 CHANGELOG 取这一版那一节，删过转换时末尾带上这一版删掉了第几步以前的转换，自动更新按它找不能跳过的版本，不要手改这一行）。
 
 ## 待做
 

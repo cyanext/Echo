@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="Echo icon"></p>
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Echo icon"></p>
 
 <h1 align="center">Echo（回响）</h1>
 
@@ -21,7 +21,7 @@ Echo keeps these sessions in the background, so both you and your AI can pick th
 - **ech**: your AI looks up past sessions itself and picks up where you left off; weekly reports take one sentence
 - **Folder management**: rename or move a folder and its sessions follow, so `/resume` still finds them
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/session-dark.png"><img src="docs/session-light.png" width="100%" alt="A session: the keypoint rail splits it by version, recap and compaction; hovering a recap shows its full text"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png"><img src="docs/images/session-light.png" width="100%" alt="A session: the keypoint rail splits it by version, recap and compaction; hovering a recap shows its full text"></picture></p>
 
 ## Automatic backup
 
@@ -38,7 +38,7 @@ Echo runs in the background and backs up your Claude Code and Codex sessions eve
 - Sessions from your other Mac, or ones already cleaned up here, can be synced to this Mac with a right-click and continued
 - For a session you haven't finished, right-click and choose "Hand off to another Mac"; that Mac picks it up on its next backup. Syncing and handing off work with Claude Code sessions for now
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/storage-dark.png"><img src="docs/storage-light.png" width="49%" alt="Storage settings: 1.1 GB of backups split by conversation, tool calls, tool results, thinking and system records, each with its own retention"></picture> <img src="docs/finder.svg" width="49%" alt="Finder showing iCloud Drive › 回响备份 with one folder per Mac"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/storage-dark.png"><img src="docs/images/storage-light.png" width="49%" alt="Storage settings: 1.1 GB of backups split by conversation, tool calls, tool results, thinking and system records, each with its own retention"></picture> <img src="docs/images/finder.svg" width="49%" alt="Finder showing iCloud Drive › 回响备份 with one folder per Mac"></p>
 
 ## Review by version
 
@@ -49,7 +49,7 @@ A project's session easily runs thousands of turns with several compactions. Rea
 - The "my messages" panel on the right lists everything you sent, by day
 - Thinking and tool calls collapse into one line until you open them
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/timeline-dark.png"><img src="docs/timeline-light.png" width="100%" alt="A session at version 0.3.0: the keypoint rail on the left, the conversation in the middle, your messages by day on the right"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.png"><img src="docs/images/timeline-light.png" width="100%" alt="A session at version 0.3.0: the keypoint rail on the left, the conversation in the middle, your messages by day on the right"></picture></p>
 
 ## Global search
 
@@ -59,7 +59,7 @@ You remember discussing it but not which session: press ⌥⌘F and find it.
 - Results are grouped by session; click a hit to land on that exact line, highlighted
 - The full-text index is local and updated after each backup, milliseconds even across thousands of sessions
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png"><img src="docs/search-light.png" width="100%" alt="Searching the sidebar for duplicate ledger entries: hits from 4 sessions in two projects, grouped by session and highlighted in the conversation"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.png"><img src="docs/images/search-light.png" width="100%" alt="Searching the sidebar for duplicate ledger entries: hits from 4 sessions in two projects, grouped by session and highlighted in the conversation"></picture></p>
 
 ## Overview
 
@@ -71,29 +71,29 @@ How many tokens you used each day and what they cost, how long the AI worked, wh
 - Stats are kept for deleted sessions
 - The Backup tab shows how many sessions are backed up, how much space was saved, and a daily backup log
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png"><img src="docs/overview-light.png" width="100%" alt="Overview: tokens, cost, messages, AI time and commits per day, with a calendar and sessions by day"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png"><img src="docs/images/overview-light.png" width="100%" alt="Overview: tokens, cost, messages, AI time and commits per day, with a calendar and sessions by day"></picture></p>
 
 ## ech: your AI looks up past sessions itself
 
 Installing Echo gives Claude Code and Codex the `ech` command and a matching skill. Your AI uses it to look up sessions, commits and versions from all your Macs. The output is tidy plain text, much faster and cheaper in tokens than reading raw session files.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/ech-arch-en-dark.svg"><img src="docs/ech-arch-en-light.svg" width="100%" alt="How ech works: Claude Code and Codex use the ech command and its skill to query, read-only, the sessions, commits and versions from every Mac in Echo's backup"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ech-arch-en-dark.svg"><img src="docs/images/ech-arch-en-light.svg" width="100%" alt="How ech works: Claude Code and Codex use the ech command and its skill to query, read-only, the sessions, commits and versions from every Mac in Echo's backup"></picture></p>
 
 **Pick up where you left off**: start a new session and say "continue the last one". Your AI finds where you stopped, so you don't have to brief it again.
 
-<p align="center"><img src="docs/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
+<p align="center"><img src="docs/images/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
 
-**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/分支到新聊天.md) (in Chinese).
+**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/branch-to-new-chat.md) (in Chinese).
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/branch-shots/2-copied-dark.png"><img src="docs/branch-shots/2-copied-light.png" width="100%" alt="After clicking the branch button under a reply, the row shows Copied and the command /ech context 7c41e2a9 1; paste it into a new session to carry on from there"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/branch/2-copied-dark.png"><img src="docs/images/branch/2-copied-light.png" width="100%" alt="After clicking the branch button under a reply, the row shows Copied and the command /ech context 7c41e2a9 1; paste it into a new session to carry on from there"></picture></p>
 
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
-<p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
+<p align="center"><img src="docs/images/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
 
 **Write a weekly report**: say "write last week's report", and your AI uses `ech list --detail` to get a week of sessions, commits, versions and what each segment did, across your Macs and AI tools, then writes it up by project.
 
-<p align="center"><img src="docs/how-weekly.svg" width="100%" alt="Ask for last week's report; the AI runs ech list for a week of sessions, commits and versions across Macs and AI tools, and writes it up by project"></p>
+<p align="center"><img src="docs/images/how-weekly.svg" width="100%" alt="Ask for last week's report; the AI runs ech list for a week of sessions, commits and versions across Macs and AI tools, and writes it up by project"></p>
 
 See [ech commands](#ech-commands) for the full list.
 
@@ -106,7 +106,7 @@ Claude Code finds sessions by folder, so after you rename or move a folder, `/re
 - Codex sessions can be moved too; `ech mv` lets your AI bring sessions and Claude memory along when it reorganizes folders
 - Rename or delete sessions; deletions go to the Trash and can be put back
 
-<p align="center"><img src="docs/folders.png" width="100%" alt="A folder renamed in Finder is marked missing; Find new location matches the renamed folder and moves its 2 sessions"></p>
+<p align="center"><img src="docs/images/folders.png" width="100%" alt="A folder renamed in Finder is marked missing; Find new location matches the renamed folder and moves its 2 sessions"></p>
 
 ## Install
 
@@ -151,10 +151,10 @@ Output is up to 8,000 characters per page, `--page` to page through, `--json` fo
 Requires the Xcode command line tools and zstd (`brew install zstd`):
 
 ```bash
-zsh 代码/应用/build.sh install
+zsh app/build.sh install
 ```
 
-Without a signing certificate, the build is ad-hoc signed. See [开发说明.md](开发说明.md) (Chinese) for development notes.
+Without a signing certificate, the build is ad-hoc signed. See [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese) for development notes.
 
 ## License
 

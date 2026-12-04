@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="回响图标"></p>
+<p align="center"><img src="docs/images/icon.png" width="128" alt="回响图标"></p>
 
 <h1 align="center">回响 Echo</h1>
 
@@ -19,7 +19,7 @@
 - **ech**：AI 能自己查以前的会话，接着上次的进度做，写周报也只要一句话
 - **目录管理**：给文件夹改名或挪位置，会话跟着过去，`/resume` 照样能找到
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/session-dark.png"><img src="docs/session-light.png" width="100%" alt="会话「回响 1.0」：左边要点栏按版本、回顾、压缩分段，悬停浮出回顾全文；标题栏下写当前所在的版本"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png"><img src="docs/images/session-light.png" width="100%" alt="会话「回响 1.0」：左边要点栏按版本、回顾、压缩分段，悬停浮出回顾全文；标题栏下写当前所在的版本"></picture></p>
 
 ## 自动备份
 
@@ -36,7 +36,7 @@
 - 另一台电脑上的会话，或本机已经清理掉的会话，右键「同步到本机」就能接着聊
 - 这台电脑上没做完的会话，右键「交给另一台电脑…」，那台电脑下次备份时自动接手。同步和交接目前只支持 Claude Code 的会话
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/storage-dark.png"><img src="docs/storage-light.png" width="49%" alt="设置里的存储页：备份共 1.1 GB，按对话消息、工具调用、工具结果、思考过程、系统记录分开统计，各自设保留期限"></picture> <img src="docs/finder.svg" width="49%" alt="访达里的 iCloud 云盘 › 回响备份：每台电脑一个文件夹，里面按应用分 claude、codex"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/storage-dark.png"><img src="docs/images/storage-light.png" width="49%" alt="设置里的存储页：备份共 1.1 GB，按对话消息、工具调用、工具结果、思考过程、系统记录分开统计，各自设保留期限"></picture> <img src="docs/images/finder.svg" width="49%" alt="访达里的 iCloud 云盘 › 回响备份：每台电脑一个文件夹，里面按应用分 claude、codex"></p>
 
 ## 按版本回看
 
@@ -47,7 +47,7 @@
 - 右边「我的消息」按天列出你发过的每一条，点一下就定位过去
 - 思考过程和工具调用默认收成一行，要看再点开
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/timeline-dark.png"><img src="docs/timeline-light.png" width="100%" alt="会话停在 0.3.0 浏览窗口改版：左边要点栏按版本列出，中间是那一版的对话，右边「我的消息」按天列出你发过的每一条"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/timeline-dark.png"><img src="docs/images/timeline-light.png" width="100%" alt="会话停在 0.3.0 浏览窗口改版：左边要点栏按版本列出，中间是那一版的对话，右边「我的消息」按天列出你发过的每一条"></picture></p>
 
 ## 全局搜索
 
@@ -57,7 +57,7 @@
 - 结果按会话分组，点一条就停在那句话上，关键词会标亮
 - 索引存在本机，备份完自动更新，几千个会话也是几毫秒出结果
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/search-dark.png"><img src="docs/search-light.png" width="100%" alt="左栏搜索「重复入账」，订单服务和数据看板的 4 个会话按会话列出命中处，正文里标亮"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.png"><img src="docs/images/search-light.png" width="100%" alt="左栏搜索「重复入账」，订单服务和数据看板的 4 个会话按会话列出命中处，正文里标亮"></picture></p>
 
 ## 总览
 
@@ -69,29 +69,29 @@
 - 删掉的会话，统计仍然保留
 - 切到「备份」，可以看到备份了多少会话、节省了多少空间，以及每天的备份记录
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png"><img src="docs/overview-light.png" width="100%" alt="总览：每天的 Token、费用、消息数、AI 时长和提交，日历和每天的会话"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png"><img src="docs/images/overview-light.png" width="100%" alt="总览：每天的 Token、费用、消息数、AI 时长和提交，日历和每天的会话"></picture></p>
 
 ## ech：让 AI 自己查以前的会话
 
 装好回响，Claude Code 和 Codex 就能用上命令行工具 `ech` 和配套的 skill。AI 用它查回响里各台电脑的会话、提交和版本，输出是整理过的纯文本，比直接读原会话快得多，也省 Token。
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/ech-arch-dark.svg"><img src="docs/ech-arch-light.svg" width="100%" alt="ech 的架构：Claude Code、Codex 用 ech 命令和配套的 skill，只读查询回响备份里各台电脑的会话、提交和版本"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/ech-arch-dark.svg"><img src="docs/images/ech-arch-light.svg" width="100%" alt="ech 的架构：Claude Code、Codex 用 ech 命令和配套的 skill，只读查询回响备份里各台电脑的会话、提交和版本"></picture></p>
 
 **接着上次的进度做**：新开一个会话，说一句「接着上次那个做」，AI 会自己查到上次做到哪，不用你再讲一遍背景。
 
-<p align="center"><img src="docs/how-ech.svg" width="100%" alt="你说接着上次那个做，AI 用 ech 在回响里查到上次的回顾，接着往下做"></p>
+<p align="center"><img src="docs/images/how-ech.svg" width="100%" alt="你说接着上次那个做，AI 用 ech 在回响里查到上次的回顾，接着往下做"></p>
 
-**分支到新聊天**：在会话的任意一条回复上分支出一个新聊天，用于聊到一半换个方向，或换个新会话接着聊。新聊天只读到这条回复为止，原会话不受影响。见[使用教程](docs/分支到新聊天.md)。
+**分支到新聊天**：在会话的任意一条回复上分支出一个新聊天，用于聊到一半换个方向，或换个新会话接着聊。新聊天只读到这条回复为止，原会话不受影响。见[使用教程](docs/branch-to-new-chat.md)。
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/branch-shots/2-copied-dark.png"><img src="docs/branch-shots/2-copied-light.png" width="100%" alt="点了回复下面的分支按钮，这一行显示已复制和命令 /ech context 7c41e2a9 1，粘贴到新会话发送就从这里接着聊"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/branch/2-copied-dark.png"><img src="docs/images/branch/2-copied-light.png" width="100%" alt="点了回复下面的分支按钮，这一行显示已复制和命令 /ech context 7c41e2a9 1，粘贴到新会话发送就从这里接着聊"></picture></p>
 
 **查以前的决定和办法**：问「当时为什么这么定」，AI 会找到当时那段对话。又碰到以前遇到过的问题，AI 会先查你当时试过哪些办法、结果怎么样，再给建议。
 
-<p align="center"><img src="docs/how-tried.svg" width="100%" alt="订单服务又出现重复入账，AI 用 ech find 查到两次排查的会话，对照 git 记录发现当时说好的唯一索引一直没加，接着补上"></p>
+<p align="center"><img src="docs/images/how-tried.svg" width="100%" alt="订单服务又出现重复入账，AI 用 ech find 查到两次排查的会话，对照 git 记录发现当时说好的唯一索引一直没加，接着补上"></p>
 
 **写周报**：说一句「写一下上周的周报」，AI 用 `ech list --detail` 拿到一周里各台电脑、各个 AI 的会话、提交、版本和每段做了什么，按项目整理出来。
 
-<p align="center"><img src="docs/how-weekly.svg" width="100%" alt="在 Claude Code 里说写一下上周的周报，AI 用 ech list 拿到两台电脑上 Claude Code、Codex 一周的会话、提交和版本，按项目写成周报"></p>
+<p align="center"><img src="docs/images/how-weekly.svg" width="100%" alt="在 Claude Code 里说写一下上周的周报，AI 用 ech list 拿到两台电脑上 Claude Code、Codex 一周的会话、提交和版本，按项目写成周报"></p>
 
 全部命令见 [ech 命令](#ech-命令)。
 
@@ -104,7 +104,7 @@ Claude Code 按文件夹找会话，文件夹改名或挪走以后，`/resume` �
 - Codex 的会话也能移动。AI 整理目录时用 `ech mv`，会把会话和 Claude 的记忆一起带走
 - 会话可以改名、删除，删掉的会话进废纸篓，随时能放回
 
-<p align="center"><img src="docs/folders.png" width="100%" alt="「旧官网」在访达里改了名，左栏标出已不存在；右键「找到新位置…」匹配到「官网改版」，确认后把 2 个会话移过去"></p>
+<p align="center"><img src="docs/images/folders.png" width="100%" alt="「旧官网」在访达里改了名，左栏标出已不存在；右键「找到新位置…」匹配到「官网改版」，确认后把 2 个会话移过去"></p>
 
 ## 安装
 
@@ -149,10 +149,10 @@ curl -fsSL https://raw.githubusercontent.com/cyanext/Echo/main/install.sh | zsh
 需要 Xcode 命令行工具和 zstd（`brew install zstd`）：
 
 ```bash
-zsh 代码/应用/build.sh install
+zsh app/build.sh install
 ```
 
-没有签名证书时用临时签名。开发说明见 [开发说明.md](开发说明.md)。
+没有签名证书时用临时签名。开发说明见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可
 
