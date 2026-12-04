@@ -75,7 +75,12 @@ enum EchoTarget: Hashable {
             var meta = d["meta"] as! [String: Any]
             meta["local"] = s.computer == EchoPrefs.computerName
             meta["size"] = ByteCountFormatter.string(fromByteCount: s.size, countStyle: .file)   // 标题栏写电脑和大小（左栏会话行不写）
-            if s.url.path.contains("/.Trash/") { meta["trash"] = s.url.path }   // 最近删除里打开的：标题下面写「在废纸篓里，只能查看」加「恢复」
+            if s.url.path.contains("/.Trash/") { meta["trash"] = s.url.path }
+            // 从这里分支：这个会话从哪一轮分出来的、从它分出去了哪些（对话页标题下面、每一轮的分支按钮旁边写）
+            let first = (d["turns"] as? [[String: Any]])?.first { $0["role"] as? String == "user" }?["text"] as? String
+            let rel = EchoBranch.relations(sid: s.sessionId, firstUser: first)
+            if let of = rel.of { meta["branchOf"] = of }
+            if !rel.branches.isEmpty { meta["branches"] = rel.branches }   // 最近删除里打开的：标题下面写「在废纸篓里，只能查看」加「恢复」
             if !s.meta.cwd.isEmpty { meta["cwd"] = s.meta.cwd }   // 挪过文件夹的，恢复命令用新文件夹
             meta["resume"] = EchoResume.command(s.app, cwd: meta["cwd"] as? String ?? "", id: meta["id"] as? String ?? s.sessionId)
             d["meta"] = meta
@@ -249,6 +254,19 @@ struct EchoWebView: NSViewRepresentable {
             guard EchoWebGuard.trusted(message), let body = message.body as? [String: Any] else { return }
             if let p = body["restore"] as? String { EchoState.shared.restoreViewed(p); return }
             if let p = body["purge"] as? String { EchoState.shared.purgeViewed(p); return }
+            if let n = (body["branch"] as? NSNumber)?.intValue, let sid = body["sid"] as? String {   // 每一轮下面的分支按钮
+                let p = EchoBranch.prompt(app: EchoSource(rawValue: body["app"] as? String ?? "") ?? .claude, sid: sid, turn: n)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(p + " ", forType: .string)   // 末尾留空格，粘贴后接着打字不会粘到轮次上
+                if !EchoState.shared.running { EchoState.shared.backupNow() }   // 刚聊完的这一轮也进备份，新会话的 ech 读得到
+                web?.evaluateJavaScript("window.echoBranched && window.echoBranched(\(n), \(Self.js(p)))")
+                return
+            }
+            if let path = body["open"] as? String {   // 「分支自…」、分支列表：打开那个会话，跳到那一轮
+                EchoState.shared.openAt = (body["at"] as? NSNumber)?.doubleValue
+                EchoState.shared.openSessionID = path
+                return
+            }
             guard let cmd = body["copy"] as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(cmd, forType: .string)

@@ -10,6 +10,8 @@
     copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>',
     chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
     cmd: '<svg viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7"/></svg>',
+    branch: '<svg viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="8.5" r="2"/><path d="M6.5 7.5v9M17.5 10.5c0 4-5 3.5-9.6 6.6"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
     sys: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>',
     panel: '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg>',
@@ -215,13 +217,25 @@
 
   const tsMark = (ts) => (ts ? `<i class="ts" data-ts="${esc(ts)}"></i>` : "");
 
+  // 从这里分支（设计稿 设计/从这里分支/）：每一轮回答下面一行，分支按钮和这一轮的时间；悬停这一轮时出现，最后一轮一直在。
+  // 轮次按我的消息数，和标题栏「N 次提问」同一个数法；从这一轮分出去过的，后面写几个分支，点了列出来
+  let BR = { ok: false, total: 0, branches: [] };
+  function branchRow(k, ts) {
+    const d = ts ? new Date(ts) : null;
+    const bs = BR.branches.filter((b) => b.turn === k);
+    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="从这里分支">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
+      + (bs.length ? `<span class="br-wrap"><button class="br-n" type="button">${bs.length} 个分支</button><span class="br-menu" hidden>${bs.map((b) => `<button type="button" data-open="${esc(b.path)}">${esc(b.title)}</button>`).join("")}</span></span>` : "")
+      + `</div>`;
+  }
+
   // 每段一个 HTML 片段：日期线、一条消息、一段回复
   // 每段是一个函数，画到它时才生成 HTML（长会话打开时不用先把全部消息排一遍版）
   function render(turns, partOf) {
     const out = [];
-    let lastDay = "";
+    let lastDay = "", userNo = 0;
     for (let i = 0; i < turns.length; i++) {
       const t = turns[i];
+      if (t.role === "user") userNo++;
       const d = t.ts ? new Date(t.ts) : null;
       if (d && dayKey(d) !== lastDay) {
         lastDay = dayKey(d);
@@ -238,7 +252,11 @@
           n.blocks.forEach((b) => { b._ts = n.ts; });
           blocks = blocks.concat(n.blocks); partOf[i] = out.length;
         }
-        out.push(() => renderAI(blocks));
+        // 这一轮最后一段回复下面放分支按钮（到下一条我的消息之前还有回复的，放在那一段下面）
+        let later = false;
+        for (let j = i + 1; j < turns.length && turns[j].role !== "user"; j++) if (turns[j].role === "assistant") { later = true; break; }
+        const k = userNo, ts = turns[i].ts;
+        out.push(() => renderAI(blocks) + (BR.ok && k > 0 && !later ? branchRow(k, ts) : ""));
       } else if (t.role === "user") {
         const long = t.text.length > 1200 || t.text.split("\n").length > 16;
         out.push(() => tsMark(t.ts) + `<div class="msg user${long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}><div class="bubble">${esc(t.text)}</div>${long ? '<button class="more" type="button">展开全部</button>' : ""}<div class="stamp">${d ? hm(d) : ""}</div></div>`);
@@ -265,13 +283,15 @@
     let span = "";
     if (s0 && s1) span = `${md0(s0)} ${hm(s0)} 至 ${dayKey(s0) === dayKey(s1) ? "" : md0(s1) + " "}${hm(s1)}`;
     const asks = S.turns.filter((t) => t.role === "user").length;
+    BR = { ok: m.kind !== "collection" && !m.trash, total: asks, branches: m.branches || [] };
+    const from = m.branchOf ? `<span class="c-branch" data-open="${esc(m.branchOf.path)}" data-at="${m.branchOf.at || ""}">分支自「${esc(m.branchOf.title)}」第 ${m.branchOf.turn} 轮</span>` : "";
     const meta = [span, m.kind === "collection" ? `合并查看 ${m.count} 个会话` : "", m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
     // 标题后面一直写：应用图标、电脑、大小（第二行滚动时换成当前要点，这几项不跟着换）
     const side = m.kind === "collection" ? "" : `<div class="c-side" data-tip="${esc(m.cwd + "\n" + m.id)}"><img class="c-app" src="app-${m.app || "claude"}.svg" alt="">${[m.computer, m.size].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
 
     root.innerHTML = `
       <header class="c-head"><div class="c-head-in">
-        <div class="c-tt"><div class="c-tt-row"><h1 id="h-title">${esc(m.title)}</h1>${side}</div><div class="c-meta" id="h-meta">${meta.map((x) => `<span>${esc(x)}</span>`).join("")}</div>${m.trash ? `<div class="c-trash">在废纸篓里，只能查看<button class="c-btn" id="purge" type="button">彻底删除</button><button class="c-btn pri" id="restore" type="button">恢复</button></div>` : ""}</div>
+        <div class="c-tt"><div class="c-tt-row"><h1 id="h-title">${esc(m.title)}</h1>${side}</div><div class="c-meta" id="h-meta">${meta.map((x) => `<span>${esc(x)}</span>`).join("")}${from}</div>${m.trash ? `<div class="c-trash">在废纸篓里，只能查看<button class="c-btn" id="purge" type="button">彻底删除</button><button class="c-btn pri" id="restore" type="button">恢复</button></div>` : ""}</div>
         <div class="c-actions">
           <label class="c-find" data-tip="查找（⌘F）">${ICON.find}<input id="search" type="search" placeholder="查找" autocomplete="off"><span class="hits" id="hits"></span></label>
           <div class="c-menu-wrap">
@@ -653,6 +673,31 @@
 
     // 废纸篓里那份：「恢复」交给回响放回原处，浏览窗口跟到放回的位置
     const post = (x) => window.webkit && window.webkit.messageHandlers.echo && window.webkit.messageHandlers.echo.postMessage(x);
+
+    // 从这里分支：点分支按钮交给回响复制提示词（顺手备份一次），复制好后这一行显示「✓ 已复制」和提示词，3 秒后或鼠标离开后恢复
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest(".br-btn");
+      if (b) { post({ branch: +b.closest(".br-row").dataset.turn, sid: m.id, app: m.app || "claude" }); return; }
+      const n = e.target.closest(".br-n");
+      if (n) { e.stopPropagation(); const menu = n.nextElementSibling; menu.hidden = !menu.hidden; n.closest(".br-row").classList.toggle("open", !menu.hidden); return; }
+      const o = e.target.closest("[data-open]");
+      if (o) post({ open: o.dataset.open, at: +(o.dataset.at || 0) || undefined });
+    });
+    document.addEventListener("click", (e) => {
+      if (e.target.closest(".br-wrap")) return;
+      root.querySelectorAll(".br-row.open").forEach((r) => { r.classList.remove("open"); r.querySelector(".br-menu").hidden = true; });
+    });
+    window.echoBranched = (k, prompt) => {
+      const row = root.querySelector(`.br-row[data-turn="${k}"]`);
+      if (!row) return;
+      const keep = row.innerHTML;
+      row.classList.add("done");
+      row.innerHTML = `<span class="br-ok">${ICON.check}已复制</span><code class="br-cmd">${esc(prompt)}</code><span class="br-hint">新开会话粘贴发送</span>`;
+      let t;
+      const back = () => { clearTimeout(t); row.removeEventListener("mouseleave", back); row.classList.remove("done"); row.innerHTML = keep; };
+      t = setTimeout(back, 3000);
+      setTimeout(() => row.addEventListener("mouseleave", back), 400);
+    };
     if (m.trash) {
       $("restore").addEventListener("click", () => post({ restore: m.trash }));
       $("purge").addEventListener("click", () => post({ purge: m.trash }));

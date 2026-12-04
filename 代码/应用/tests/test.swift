@@ -929,6 +929,18 @@ enum EchoTests {
         check(EchoIndex.versionKey("合并「目录筛选」分支：v0.8.2") == nil, "合并提交不算版本")
         check(EchoIndex.versionKey("总览：提交按会话挂") == nil, "没有版本号的说明不该认出版本")
         check(segs[1].head == "提交好了。", "没有回顾、我也没说话的段应取最后一句回复：\(segs[1].head)")
+        // 从这里分支：轮次按我的消息数；读到第 2 轮时没有第 3 轮的字，第 2 轮当中的压缩不算；读到第 3 轮时压缩前的只在摘要里
+        check(EchoBranch.turnRange(turns, 1)! == (1, 4) && EchoBranch.turnRange(turns, 2)! == (5, 7) && EchoBranch.turnRange(turns, 3)!.end == Int.max
+              && EchoBranch.turnRange(turns, 4) == nil, "分支的轮次范围不对")
+        let b2 = EchoBranch.context(turns, 2, sid8: "abcd1234", cwd: "", commit: nil) ?? ""
+        check(b2.hasPrefix("本会话接着之前的对话继续") && b2.contains("第二天接着做") && b2.contains("开始做") && !b2.contains("继续\n") && !b2.contains("压缩后的总结")
+              && !b2.contains("abcd1234 ·") && !b2.contains("截到"), "读到第 2 轮的内容不对：\(b2)")
+        let b3 = EchoBranch.context(turns, 3, sid8: "abcd1234", cwd: "", commit: ("0123456789", "/x/回响")) ?? ""
+        check(b3.contains("压缩后的总结") && b3.contains("   继续") && !b3.contains("开始做") && b3.contains("提交 0123456（回响）"), "读到第 3 轮的内容不对：\(b3)")
+        check(EchoBranch.parse("/ech context 7c41e2a9 12\n改用 SQLite 存")! == ("7c41e2a9", 12) && EchoBranch.parse("$ech context 7c41e2a9 3")?.turn == 3
+              && EchoBranch.parse("ech context 7c41e2a9 3") == nil && EchoBranch.parse("/ech context 7c41e2a9") == nil, "分支提示词没认对")
+        check(EchoBranch.prompt(app: .codex, sid: "7c41e2a9-0000", turn: 3) == "$ech context 7c41e2a9 3"
+              && EchoBranch.prompt(app: .claude, sid: "7c41e2a9-0000", turn: 3) == "/ech context 7c41e2a9 3", "分支提示词不对")
         check(segs[2].head == "第二天接着做", "我说的第一句够 6 个字时照旧用它：\(segs[2].head)")
         check(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表") == ["公共层 0.13.5", "文件管理 0.17.6", "会议 0.40.3"], "开头并列的几个版本应都认出：\(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表"))")
         check(EchoIndex.versionKeys("v0.8.1 左栏日期筛选，顺带提到 v0.8.0") == ["0.8.1"] && EchoIndex.versionKeys("总览：提交按会话挂").isEmpty, "说明中间提到的版本不算")
