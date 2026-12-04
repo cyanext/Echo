@@ -1,12 +1,12 @@
-// 从这里分支：对话页某一轮回答下面点分支，复制 /ech context <会话> <轮次>（Codex 是 $ech）；新会话运行它，只读到这一轮为止，
+// 从这里分支：对话页某一轮回答下面点分支，复制 /ech context <会话> <轮次>；新会话运行它，只读到这一轮为止，
 // 写成 Claude Code 压缩后摘要的样子，看不出被截过。运行时记下「哪个会话是从哪个会话第几轮分出来的」，
 // 之后这个会话再用 ech 查原会话，这一轮之后的内容不出现（只认得出 Claude Code：它把会话 ID 放在环境变量里）
 import Foundation
 
 enum EchoBranch {
-    /// 复制给新会话的提示词：Claude 用 /ech 调起 skill，Codex 用 $ech；会话 ID 写 8 位
-    static func prompt(app: EchoSource, sid: String, turn: Int) -> String {
-        "\(app == .codex ? "$" : "/")ech context \(String(sid.prefix(8))) \(turn)"
+    /// 复制给新会话的提示词：Claude、Codex 都认 /ech（Codex 按 skill 说明调起），同一条能粘到任一边；会话 ID 写 8 位
+    static func prompt(sid: String, turn: Int) -> String {
+        "/ech context \(String(sid.prefix(8))) \(turn)"
     }
 
     /// 会话第一条消息是分支提示词时：原会话 ID（前缀）和轮次。后面接着写的要求不管

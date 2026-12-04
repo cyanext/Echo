@@ -939,8 +939,7 @@ enum EchoTests {
         check(b3.contains("压缩后的总结") && b3.contains("   继续") && !b3.contains("开始做") && b3.contains("提交 0123456（回响）"), "读到第 3 轮的内容不对：\(b3)")
         check(EchoBranch.parse("/ech context 7c41e2a9 12\n改用 SQLite 存")! == ("7c41e2a9", 12) && EchoBranch.parse("$ech context 7c41e2a9 3")?.turn == 3
               && EchoBranch.parse("ech context 7c41e2a9 3") == nil && EchoBranch.parse("/ech context 7c41e2a9") == nil, "分支提示词没认对")
-        check(EchoBranch.prompt(app: .codex, sid: "7c41e2a9-0000", turn: 3) == "$ech context 7c41e2a9 3"
-              && EchoBranch.prompt(app: .claude, sid: "7c41e2a9-0000", turn: 3) == "/ech context 7c41e2a9 3", "分支提示词不对")
+        check(EchoBranch.prompt(sid: "7c41e2a9-0000", turn: 3) == "/ech context 7c41e2a9 3", "分支提示词不对")
         check(segs[2].head == "第二天接着做", "我说的第一句够 6 个字时照旧用它：\(segs[2].head)")
         check(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表") == ["公共层 0.13.5", "文件管理 0.17.6", "会议 0.40.3"], "开头并列的几个版本应都认出：\(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表"))")
         check(EchoIndex.versionKeys("v0.8.1 左栏日期筛选，顺带提到 v0.8.0") == ["0.8.1"] && EchoIndex.versionKeys("总览：提交按会话挂").isEmpty, "说明中间提到的版本不算")
