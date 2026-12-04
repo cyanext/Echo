@@ -368,3 +368,28 @@ img[src="app-workbuddy.svg"] { transform: scale(.86); }   /* WorkBuddy 整块绿
 .c-skel .sk-a .sk:nth-child(4) { width: 52%; }
 @keyframes c-skel { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .c-skel { animation: none; } }
+
+/* 从这里分支（设计稿 设计/从这里分支/）：每一轮回答下面一行，分支按钮和时间；悬停这一轮时出现，最后一轮一直在。
+   点了这一行变成「✓ 已复制」、提示词（两块一样高 26、圆角 8）、灰字 */
+.br-row { display: flex; align-items: center; gap: 4px; height: 28px; margin: -18px 0 0 -6px; opacity: 0; transition: opacity .12s; }
+.msg.ai:hover + .br-row, .br-row:hover, .br-row.last, .br-row.has, .br-row.done, .br-row.open { opacity: 1; }   /* 分出去过的一直显示 */
+.br-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--fg-muted); cursor: pointer; }
+.br-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.br-btn svg, .br-ok svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.br-time { font-size: 12px; color: var(--fg-faint); margin-left: 2px; }
+.br-row.done { gap: 8px; margin-left: 0; white-space: nowrap; min-width: 0; }   /* 窗口窄时不折行，提示字先省略 */
+.br-ok { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; flex-shrink: 0; }
+.br-ok svg { width: 14px; height: 14px; stroke-width: 2; }
+.br-cmd { display: inline-flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--bg-subtle); font: 12px/1 var(--mono); color: var(--fg); flex-shrink: 0; }
+.br-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--fg-faint); }
+/* 从这一轮分出去的：「N 个分支」，点了往下弹一个小菜单列出来 */
+.br-wrap { position: relative; margin-left: 6px; }
+.br-n { height: 22px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--bg-hover); color: var(--fg-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.br-n:hover { color: var(--fg); }
+.br-menu { position: absolute; left: 0; top: 26px; z-index: 6; min-width: 200px; max-width: 360px; padding: 4px; border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
+.br-menu[hidden] { display: none; }
+.br-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-menu button:hover { background: var(--bg-hover); }
+/* 标题下面「分支自「…」第 N 轮」：主色字，点了回到原会话那一轮 */
+.c-branch { color: var(--accent-text); cursor: pointer; }
+.c-branch:hover { text-decoration: underline; }

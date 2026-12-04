@@ -233,9 +233,17 @@ enum EchoCLI {
             try db.rows("SELECT id, cwd FROM files") { if projectMatches($0.text(1), p) { ids.insert($0.int(0)) } }
             files = ids
         }
+        if let k = a.opt["session"] {   // 只在这个会话里搜
+            let f = try resolve(db, k)
+            files = (files ?? [f.fid]).intersection([f.fid])
+        }
         // 默认只找对话（我说的、回顾、阶段总结、AI 回的）；--tools 连工具调用和命令一起找
-        let hits = try EchoIndex.search(db, q, limit: limit, app: a.opt["app"], files: files, from: from, until: until,
+        var hits = try EchoIndex.search(db, q, limit: limit, app: a.opt["app"], files: files, from: from, until: until,
                                         roles: a.flags.contains("tools") ? nil : ["我", "回顾", "总结", "AI"])
+        // 从这里分出来的会话：原会话分支那一轮之后的不出现
+        let cut = hits.count
+        hits = hits.filter { h in EchoBranch.limit(for: h.sid).map { h.line <= $0 } ?? true }
+        let hidden = cut - hits.count
         let anchor = EchoIndex.anchor(q)
         typealias Hit = EchoIndex.Hit
         let mods = modules(db)
@@ -257,7 +265,7 @@ enum EchoCLI {
                 return ["ref": "\(short(h.sid))#\(n)", "session": h.sid, "title": h.title, "computer": h.computer, "app": h.app, "seg": n, "versions": v, "line": h.line, "role": h.role, "ts": iso(h.ts), "text": cutAt(h)]
             })
         }
-        guard !hits.isEmpty else { return indexHead(db) + "\n没有找到「\(q)」。今天刚聊的内容要先运行 ech backup。" }
+        guard !hits.isEmpty else { return indexHead(db) + "\n没有找到「\(q)」。今天刚聊的内容要先运行 ech backup。" + (hidden > 0 ? "（分支之后的内容不显示）" : "") }
         var out = [indexHead(db) + "，找到 \(hits.count) 处" + (hits.count == limit ? "（只列最近 \(limit) 处，加 --limit 看更多）" : "")]
         var order: [Int] = [], groups: [Int: [Hit]] = [:]
         for h in hits { if groups[h.fid] == nil { order.append(h.fid) }; groups[h.fid, default: []].append(h) }
@@ -272,6 +280,7 @@ enum EchoCLI {
                 if let b = try around(after, h) { out.append("    · " + b) }
             }
         }
+        if hidden > 0 { out.append("\n（分支之后的内容不显示）") }
         out.append("\n读某一段：ech read <会话>#<段号>，比如 ech read \(short(hits[0].sid))#\(try seg(hits[0]).0)")
         return paged(out.joined(separator: "\n"), a, shell(["ech", "find"] + a.pos))
     }
@@ -353,10 +362,13 @@ enum EchoCLI {
         guard let key = a.pos.first else { throw Fail(text: "用法：ech segs <会话>") }
         let db = try openIndex()
         let f = try resolve(db, key)
-        let list = try loadSegs(db, fid: f.fid, modules(db))
+        var list = try loadSegs(db, fid: f.fid, modules(db))
+        let lim = EchoBranch.limit(for: f.sid)
+        if let lim { list = list.filter { $0.l0 <= lim }.map { var s = $0; s.l1 = min(s.l1, lim); return s } }
         if a.flags.contains("json") { return json(["session": f.sid, "title": f.title, "segs": list.map { segJSON($0, sid: f.sid) }]) }
         var out = ["\(f.title) · \(f.computer) · \(short(f.sid))，\(list.count) 段（\(indexHead(db))）"]
         for s in list { out += segText(s, sid: f.sid, indent: "  ") }
+        if lim != nil { out.append("  （分支之后的内容不显示）") }
         out.append("\n读某一段：ech read \(short(f.sid))#<段号>")
         return paged(out.joined(separator: "\n"), a, shell(["ech", "segs", key]))
     }
@@ -409,24 +421,50 @@ enum EchoCLI {
 
     /// 续上一个会话：最近一次压缩的阶段总结和之后的全部对话，和 Claude Code 续这个会话时读进去的一样；没压缩过的从头读
     static func context(_ a: Args) throws -> String {
-        guard let key = a.pos.first else { throw Fail(text: "用法：ech context <会话>") }
+        guard let key = a.pos.first else { throw Fail(text: "用法：ech context <会话> [<轮次>]") }
         let db = try openIndex()
         let f = try resolve(db, key)
+        if a.pos.count > 1 { return try branchContext(db, f, a) }
+        let lim = EchoBranch.limit(for: f.sid) ?? Int.max
         var lo = 0, label = "从头"
-        try db.rows("SELECT n, l0 FROM segs WHERE fid=? AND kind='压缩' ORDER BY n DESC LIMIT 1", [f.fid]) { lo = $0.int(1); label = "第 \($0.int(0)) 段起（最近一次压缩之后）" }
+        try db.rows("SELECT n, l0 FROM segs WHERE fid=? AND kind='压缩' AND l0<=? ORDER BY n DESC LIMIT 1", [f.fid, lim]) { lo = $0.int(1); label = "第 \($0.int(0)) 段起（最近一次压缩之后）" }
         // 先给最近一条回顾：Claude 写的做到哪、下一步，最快接上
         var recap = ""
-        try db.rows("SELECT ts, text FROM lines WHERE fid=? AND role='回顾' ORDER BY line DESC LIMIT 1", [f.fid]) { recap = "最近一次回顾（\(hm($0.text(0)))）：" + $0.text(1) }
+        try db.rows("SELECT ts, text FROM lines WHERE fid=? AND role='回顾' AND line<=? ORDER BY line DESC LIMIT 1", [f.fid, lim]) { recap = "最近一次回顾（\(hm($0.text(0)))）：" + $0.text(1) }
         let body = try render(f, lo, Int.max, label, a, again: ["ech", "context"] + a.pos)
         if recap.isEmpty || a.flags.contains("json") || a.page > 1 { return body }
         let lines = body.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         return lines[0] + "\n" + recap + "\n" + (lines.count > 1 ? lines[1] : "")
     }
 
+    /// 从这里分支：ech context <会话> <轮次>，只读到这一轮为止，写成压缩后摘要的样子（EchoBranch.context）。
+    /// 调它的会话记下是从这一轮分出来的，之后再查原会话，这一轮之后的不出现
+    static func branchContext(_ db: EchoDB, _ f: (fid: Int, path: String, title: String, sid: String, computer: String), _ a: Args) throws -> String {
+        guard var n = Int(a.pos[1]), n > 0 else { throw Fail(text: "轮次写数字：ech context <会话> <轮次>") }
+        let c = try EchoExport.conversation(URL(fileURLWithPath: f.path), computer: f.computer)
+        let total = EchoBranch.userCount(c.turns)
+        guard n <= total else { throw Fail(text: "这个会话只有 \(total) 轮") }
+        // 自己就是分出来的、原会话又被问到更后面的轮次：最多到分支那一轮
+        if let lim = EchoBranch.limit(for: f.sid) { n = min(n, c.turns.filter { $0.role == .user && $0.line <= lim }.count) }
+        guard let r = EchoBranch.turnRange(c.turns, n) else { throw Fail(text: "这个会话只有 \(total) 轮") }
+        var cwd = "", commit: (hash: String, dir: String)?
+        try db.rows("SELECT cwd FROM files WHERE id=?", [f.fid]) { cwd = $0.text(0) }
+        try db.rows("SELECT hash, dir FROM commits WHERE fid=? AND line<=? ORDER BY line DESC LIMIT 1", [f.fid, min(r.end, Int(Int32.max))]) { commit = ($0.text(0), $0.text(1)) }
+        // 记下分支关系：只记刚开的会话（索引里还没有，或只有一条我的消息）；聊了一阵的会话顺手查一下别的会话某一轮，不当成分支
+        if let me = EchoBranch.caller, !f.sid.hasPrefix(me), !me.hasPrefix(f.sid) {
+            var asked = 0
+            try db.rows("SELECT COUNT(*) FROM lines l JOIN files f ON f.id = l.fid WHERE f.sid = ? AND l.role = '我'", [me]) { asked = $0.int(0) }
+            if asked <= 1 { EchoBranch.record(caller: me, .init(sid: f.sid, end: r.end)) }
+        }
+        return EchoBranch.context(c.turns, n, sid8: short(f.sid), cwd: cwd, commit: commit) ?? ""
+    }
+
     /// 把会话文件里 lo 到 hi 行的对话写成文字：我的消息、回复、阶段总结，工具调用一行概述（--tools 带输出）
     static func render(_ f: (fid: Int, path: String, title: String, sid: String, computer: String), _ lo: Int, _ hi: Int, _ label: String, _ a: Args, again: [String]) throws -> String {
         let c = try EchoExport.conversation(URL(fileURLWithPath: f.path), computer: f.computer)
         let tools = a.flags.contains("tools")
+        let lim = EchoBranch.limit(for: f.sid)   // 从这里分出来的会话读原会话：分支那一轮之后的不给
+        let hi = min(hi, lim ?? Int.max)
         var out = ["\(f.title) · \(f.computer) · \(short(f.sid)) · \(label)" + (lo > 0 ? "（第 \(lo) 行起）" : "")]
         var items: [[String: Any]] = []
         func inRange(_ l: Int) -> Bool { l >= lo && l <= hi }
@@ -473,6 +511,7 @@ enum EchoCLI {
             }])
         }
         if out.count == 1 { out.append("（这一段没有对话）") }
+        if lim != nil { out.append("\n（分支之后的内容不显示）") }
         return paged(out.joined(separator: "\n"), a, shell(again + (tools ? ["--tools"] : [])))
     }
 
@@ -752,6 +791,7 @@ enum EchoCLI {
             ["command": "find", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的",
              "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
              "options": [["name": "--app", "arg": "claude|codex"], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
+                         ["name": "--session", "arg": "会话", "desc": "只在这个会话里搜"],
                          ["name": "--limit", "arg": "20", "default": 20], ["name": "--tools", "flag": true, "desc": "连工具调用和命令一起找"], page, json]],
             ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据，和总览一致；默认最近 7 天）。提交是各台电脑备份时记下的，本机没拉取的仓库也有；JSON 里每次提交带项目 repo",
              "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--app", "arg": "claude|codex"],
@@ -761,8 +801,8 @@ enum EchoCLI {
             ["command": "read", "summary": "把一段读成对话文字（只读）：ce57ce36#3 第 3 段，ce57ce36#L1200-1500 这几行；只写会话读最后一段，要接着这个会话做用 ech context",
              "args": [["name": "引用", "required": true, "desc": "会话#段号、会话#L起-止，或只写会话"]],
              "options": [["name": "--tools", "flag": true, "desc": "带上工具输出，每条前 2000 字"], page, json]],
-            ["command": "context", "summary": "续上一个会话：最近一次压缩的阶段总结和之后的全部对话，新会话开头读它就能接着做（只读）",
-             "args": [["name": "会话", "required": true]], "options": [["name": "--tools", "flag": true], page, json]],
+            ["command": "context", "summary": "续上一个会话：最近一次压缩的阶段总结和之后的全部对话，新会话开头读它就能接着做（只读）。带轮次时从那一轮分支：只读到那一轮为止，写成压缩后摘要的样子，调它的会话之后再查原会话，那一轮之后的不出现",
+             "args": [["name": "会话", "required": true], ["name": "轮次", "desc": "第几轮（我的第几条消息，和对话页「N 次提问」同一个数法）"]], "options": [["name": "--tools", "flag": true], page, json]],
             ["command": "resume", "summary": "会话的恢复命令（cd <文件夹> && claude --resume <ID>，Codex 是 codex resume），贴到终端或其他能运行命令的应用里接着聊原会话；挪过文件夹的用新文件夹（只读）",
              "args": [["name": "会话", "required": true]], "options": [json]],
             ["command": "mv", "summary": "改名或移动文件夹，本机的会话和 Claude 记忆随之移动（会写：访达里的文件夹、~/.claude 的会话和记忆位置、~/.codex/state_5.sqlite 的会话文件夹、备份）；旧路径已不存在时，或是指向新路径的软链时，只移动会话",
