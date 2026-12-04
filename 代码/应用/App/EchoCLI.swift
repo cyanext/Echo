@@ -438,7 +438,6 @@ enum EchoCLI {
     }
 
     /// 从这里分支：ech context <会话> <轮次>，只读到这一轮为止，写成压缩后摘要的样子（EchoBranch.context）。
-    /// 调它的会话记下是从这一轮分出来的，之后再查原会话，这一轮之后的不出现
     static func branchContext(_ db: EchoDB, _ f: (fid: Int, path: String, title: String, sid: String, computer: String), _ a: Args) throws -> String {
         guard var n = Int(a.pos[1]), n > 0 else { throw Fail(text: "轮次写数字：ech context <会话> <轮次>") }
         let c = try EchoExport.conversation(URL(fileURLWithPath: f.path), computer: f.computer)
@@ -450,12 +449,6 @@ enum EchoCLI {
         var cwd = "", commit: (hash: String, dir: String)?
         try db.rows("SELECT cwd FROM files WHERE id=?", [f.fid]) { cwd = $0.text(0) }
         try db.rows("SELECT hash, dir FROM commits WHERE fid=? AND line<=? ORDER BY line DESC LIMIT 1", [f.fid, min(r.end, Int(Int32.max))]) { commit = ($0.text(0), $0.text(1)) }
-        // 记下分支关系：只记刚开的会话（索引里还没有，或只有一条我的消息）；聊了一阵的会话顺手查一下别的会话某一轮，不当成分支
-        if let me = EchoBranch.caller, !f.sid.hasPrefix(me), !me.hasPrefix(f.sid) {
-            var asked = 0
-            try db.rows("SELECT COUNT(*) FROM lines l JOIN files f ON f.id = l.fid WHERE f.sid = ? AND l.role = '我'", [me]) { asked = $0.int(0) }
-            if asked <= 1 { EchoBranch.record(caller: me, .init(sid: f.sid, end: r.end)) }
-        }
         return EchoBranch.context(c.turns, n, sid8: short(f.sid), cwd: cwd, commit: commit) ?? ""
     }
 

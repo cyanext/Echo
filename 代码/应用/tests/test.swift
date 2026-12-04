@@ -939,6 +939,17 @@ enum EchoTests {
         check(b3.contains("压缩后的总结") && b3.contains("   继续") && !b3.contains("开始做") && b3.contains("提交 0123456（回响）"), "读到第 3 轮的内容不对：\(b3)")
         check(EchoBranch.parse("/ech context 7c41e2a9 12\n改用 SQLite 存")! == ("7c41e2a9", 12) && EchoBranch.parse("$ech context 7c41e2a9 3")?.turn == 3
               && EchoBranch.parse("ech context 7c41e2a9 3") == nil && EchoBranch.parse("/ech context 7c41e2a9") == nil, "分支提示词没认对")
+        check(EchoBranch.parse("/ech context 7c41e2a9 2加 1")?.turn == 2, "轮次后面紧接着打字时没认出轮次")
+        // 新会话自己的第一条消息：Claude 的斜杠命令、Codex 去掉环境说明
+        let fb = FileManager.default.temporaryDirectory.appendingPathComponent("echo-branch-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: fb, withIntermediateDirectories: true)
+        let cl = fb.appendingPathComponent("a.jsonl"), cx = fb.appendingPathComponent("b.jsonl")
+        try? #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>ech</command-message>\n<command-name>/ech</command-name>\n<command-args>context 7c41e2a9 2</command-args>"}}"#.appending("\n").write(to: cl, atomically: true, encoding: .utf8)
+        try? [#"{"type":"session_meta","payload":{}}"#,
+              #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n</environment_context>"}]}}"#,
+              #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"/ech context 7c41e2a9 3  加 3\n"}]}}"#].joined(separator: "\n").appending("\n").write(to: cx, atomically: true, encoding: .utf8)
+        check(EchoExport.firstUserText(cl) == "/ech context 7c41e2a9 2" && EchoExport.firstUserText(cx).flatMap(EchoBranch.parse)?.turn == 3, "新会话的第一条消息没读对")
+        try? FileManager.default.removeItem(at: fb)
         check(EchoBranch.prompt(sid: "7c41e2a9-0000", turn: 3) == "/ech context 7c41e2a9 3", "分支提示词不对")
         check(segs[2].head == "第二天接着做", "我说的第一句够 6 个字时照旧用它：\(segs[2].head)")
         check(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表") == ["公共层 0.13.5", "文件管理 0.17.6", "会议 0.40.3"], "开头并列的几个版本应都认出：\(EchoIndex.versionKeys("公共层 v0.13.5、文件管理 v0.17.6、会议 v0.40.3：图标一张表"))")
