@@ -83,6 +83,8 @@
 
 **分支到新聊天**：在会话的任意一条回复上分支出一个新聊天，用于聊到一半换个方向，或换个新会话接着聊。新聊天只读到这条回复为止，原会话不受影响。见[使用教程](docs/分支到新聊天.md)。
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/branch/copied-dark.png"><img src="docs/branch/copied-light.png" width="100%" alt="点了回复下面的分支按钮，这一行显示已复制和命令 /ech context 7c41e2a9 1，粘贴到新会话发送就从这里接着聊"></picture></p>
+
 **查以前的决定和办法**：问「当时为什么这么定」，AI 会找到当时那段对话。又碰到以前遇到过的问题，AI 会先查你当时试过哪些办法、结果怎么样，再给建议。
 
 <p align="center"><img src="docs/how-tried.svg" width="100%" alt="订单服务又出现重复入账，AI 用 ech find 查到两次排查的会话，对照 git 记录发现当时说好的唯一索引一直没加，接着补上"></p>

@@ -85,6 +85,8 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 **Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/分支到新聊天.md) (in Chinese).
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/branch/copied-dark.png"><img src="docs/branch/copied-light.png" width="100%" alt="After clicking the branch button under a reply, the row shows Copied and the command /ech context 7c41e2a9 1; paste it into a new session to carry on from there"></picture></p>
+
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
 <p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
