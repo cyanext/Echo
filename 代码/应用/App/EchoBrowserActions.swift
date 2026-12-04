@@ -41,18 +41,21 @@ extension EchoBrowserView {
             : local == 0 ? "原会话已不在本机，仅移除备份，可从废纸篓恢复。"
             : "其中 \(local) 个原会话在本机，将与备份一起移到废纸篓，其余仅移除备份。可从废纸篓恢复。")
             + "点「彻底删除」直接删掉，无法恢复。"
-        a.addButton(withTitle: "移到废纸篓")
-        a.addButton(withTitle: "取消")
-        a.addButton(withTitle: "彻底删除").hasDestructiveAction = true
+        // 彻底删除放最上面，回车仍是「移到废纸篓」（不让回车直接删掉）
+        let purge = a.addButton(withTitle: "彻底删除")
+        purge.hasDestructiveAction = true
+        purge.keyEquivalent = ""
+        a.addButton(withTitle: "移到废纸篓").keyEquivalent = "\r"
+        a.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
         a.showsSuppressionButton = true
         a.suppressionButton?.title = "同时删除统计数据"
         a.suppressionButton?.state = .off
         let r = a.runModal()
-        guard r == .alertFirstButtonReturn || r == .alertThirdButtonReturn else { return }
+        guard r == .alertFirstButtonReturn || r == .alertSecondButtonReturn else { return }
         let keepStats = a.suppressionButton?.state != .on
         picked = []
         if list.contains(where: { $0.id == sessionID }) { sessionID = nil }
-        do { try state.delete(list, keepStats: keepStats, purge: r == .alertThirdButtonReturn) } catch { editError = error.localizedDescription }
+        do { try state.delete(list, keepStats: keepStats, purge: r == .alertFirstButtonReturn) } catch { editError = error.localizedDescription }
     }
 
     /// 挪会话：先算好新位置，挪完当前打开的会话跟过去；有错只报错（带上挪成了几个），全成了提示恢复命令
