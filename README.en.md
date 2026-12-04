@@ -83,6 +83,8 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 <p align="center"><img src="docs/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
 
+**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/分支到新聊天.md) (in Chinese).
+
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
 <p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
@@ -124,6 +126,7 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 | `ech segs <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |
+| `ech context <session> <turn>` | Branch to new chat: reads only up to that reply; "Branch to new chat" under each reply in Echo copies this |
 | `ech list --since 7d` | Sessions, your messages, tokens, commits and versions by date, counting commits from every Mac; add `--detail` for what each segment of a session did in that range. Dates like `2026-11-16` or `11-16` also work |
 | `ech resume <session>` | The resume command for a session, to paste into Terminal or any app that runs commands and continue it |
 | `ech mv <old path> <new path>` | Rename or move a folder, and local sessions and Claude memory move along; `--dry-run` to preview |

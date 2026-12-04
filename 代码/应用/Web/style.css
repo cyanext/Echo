@@ -64,7 +64,11 @@
 }
 .c-head-in { display: flex; align-items: flex-start; gap: 16px; max-width: 760px; min-height: 56px; margin: 0 auto; padding: 8px 32px; }
 .c-tt { flex: 1; min-width: 0; }
-.c-head h1 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 会话标题，只占一行 */
+/* 第一行：标题，后面灰色小字写应用图标、电脑、大小，一直在；放不下时先截标题，小字最多占 55% */
+.c-tt-row { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.c-head h1 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 会话标题，只占一行 */
+.c-side { flex: 0 0 auto; max-width: 55%; font-size: 12px; line-height: 18px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.c-side span + span::before { content: "·"; margin: 0 6px; color: var(--fg-faint); }
 .c-head h1 .ver { font-weight: 600; color: var(--accent-text); }
 /* 小字一行写当前要点：版本号主色，回顾、手动压缩前面一个主色标签；放不下时要点截断，时间留着。全文在要点栏悬停时看 */
 .c-meta.key { display: flex; }
@@ -72,8 +76,8 @@
 .c-meta.key .h-time { flex-shrink: 0; }
 .c-meta .ver { font-weight: 600; color: var(--accent-text); }
 .c-meta .h-tag { margin-right: 6px; color: var(--accent-text); }
-/* 会话来自哪个应用：小字那行最前面一个 14 的官方图标（目录树里不放） */
-.c-meta .c-app { width: 14px; height: 14px; margin-right: 5px; border-radius: 3px; vertical-align: -3px; }   /* 和 12 号字的中线对齐，不画线框 */
+/* 会话来自哪个应用：标题后小字最前面一个 14 的官方图标（目录树里不放） */
+.c-side .c-app { width: 14px; height: 14px; margin-right: 5px; border-radius: 3px; vertical-align: -3px; }   /* 和 12 号字的中线对齐，不画线框 */
 .c-meta { font-size: 12px; line-height: 18px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .c-meta span + span::before { content: "·"; margin: 0 6px; color: var(--fg-faint); }
 /* 切到关键点时标题换成它的内容，淡入一下 */
@@ -90,6 +94,14 @@
 .c-btn.icon { width: 28px; padding: 0; }
 .c-btn:hover { background: var(--bg-hover); color: var(--fg); }
 .c-btn.on { background: var(--accent-soft); color: var(--accent-text); }
+.c-btn.pri { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; background: var(--accent); color: var(--on-dark); }
+.c-btn.pri:hover { background: var(--accent); color: var(--on-dark); filter: brightness(1.06); }
+@media (prefers-color-scheme: dark) { .c-btn.pri, .c-btn.pri:hover { color: var(--on-light); } }
+:root.dark .c-btn.pri, :root.dark .c-btn.pri:hover { color: var(--on-light); }
+/* 最近删除里打开的：标题下面一条，右边「恢复」 */
+.c-trash { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; padding: 6px 8px 6px 12px; border-radius: 8px; background: var(--bg-hover); font-size: 12px; color: var(--fg-muted); }
+.c-trash #purge { margin-left: auto; height: 24px; font-size: 12px; }
+.c-trash .c-btn + .c-btn { margin-left: -4px; }
 
 /* 查找：平时是放大镜，点了或有字时展开成搜索框 */
 .c-find {
@@ -356,3 +368,28 @@ img[src="app-workbuddy.svg"] { transform: scale(.86); }   /* WorkBuddy 整块绿
 .c-skel .sk-a .sk:nth-child(4) { width: 52%; }
 @keyframes c-skel { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { .c-skel { animation: none; } }
+
+/* 从这里分支（设计稿 设计/从这里分支/）：每一轮回答下面一行，分支按钮和时间；悬停这一轮时出现，最后一轮一直在。
+   点了这一行变成「✓ 已复制」、提示词（两块一样高 26、圆角 8）、灰字 */
+.br-row { display: flex; align-items: center; gap: 4px; height: 28px; margin: -18px 0 0 -6px; opacity: 0; transition: opacity .12s; }
+.msg.ai:hover + .br-row, .br-row:hover, .br-row.last, .br-row.has, .br-row.done, .br-row.open { opacity: 1; }   /* 分出去过的一直显示 */
+.br-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: var(--fg-muted); cursor: pointer; }
+.br-btn:hover { background: var(--bg-hover); color: var(--fg); }
+.br-btn svg, .br-ok svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.br-time { font-size: 12px; line-height: 1; color: var(--fg-faint); margin-left: 2px; }
+.br-row.done { gap: 8px; margin-left: 0; white-space: nowrap; min-width: 0; }   /* 窗口窄时不折行，提示字先省略 */
+.br-ok { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; flex-shrink: 0; }
+.br-ok svg { width: 14px; height: 14px; stroke-width: 2; }
+.br-cmd { display: inline-flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--bg-subtle); font: 12px/1 var(--mono); color: var(--fg); flex-shrink: 0; }
+.br-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--fg-faint); }
+/* 从这一轮分出去的：「N 个分支对话」，点了往下弹一个小菜单列出来 */
+.br-wrap { position: relative; display: flex; align-items: center; margin-left: 4px; }
+.br-wrap .br-n { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; line-height: 1; border: 0; border-radius: 6px; background: none; color: var(--fg-muted); font-size: 12px; cursor: pointer; }   /* 和时间一样的小字，.conv button 的 font: inherit 压不过它 */
+.br-wrap .br-n:hover, .br-row.open .br-n { background: var(--bg-hover); color: var(--fg); }
+.br-menu { position: absolute; left: 0; top: 26px; z-index: 6; min-width: 200px; max-width: 360px; padding: 4px; border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
+.br-menu[hidden] { display: none; }
+.br-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-menu button:hover { background: var(--bg-hover); }
+/* 标题下面「接自「…」第 N 轮」：主色字，点了回到原会话那一轮 */
+.c-branch { color: var(--accent-text); cursor: pointer; }
+.c-branch:hover { text-decoration: underline; }

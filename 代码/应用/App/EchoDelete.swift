@@ -32,10 +32,19 @@ enum EchoDelete {
         }
     }
 
-    /// remove 默认移到废纸篓，测试时换成移到临时目录。原会话在就和备份一起移走，不在就只移备份。
+    /// 一次删除移走了什么：恢复时照原样放回，备份记录补回。路径都是完整路径
+    struct Undo: Codable {
+        struct Move: Codable { var from: String; var to: String }
+        var moves: [Move] = []
+        var record: String?
+        var entries: [String: EchoFileStamp] = [:]
+    }
+
+    /// remove 默认移到废纸篓，返回在废纸篓里的位置；测试时换成移到临时目录。原会话在就和备份一起移走，不在就只移备份。
     /// 原会话 2 分钟内还在写、正在 Claude 里开着的不删：开着的会话删掉后 Claude 再写，会在原位置生成一个只有后半段的文件
+    @discardableResult
     static func trash(_ p: Paths, open: (String) -> Bool = { EchoMove.isOpen($0) },
-                      remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+                      remove: (URL) throws -> URL? = EchoClean.trash) throws -> Undo {
         let fm = FileManager.default
         if let o = p.original, EchoRename.isActive(o) {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "会话仍在进行，请结束后再删除"])
@@ -43,18 +52,109 @@ enum EchoDelete {
         if let o = p.original, open(o.deletingPathExtension().lastPathComponent) {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "会话正在 Claude 中打开，请先退出再删除"])
         }
+        var undo = Undo()
         for f in [p.original, p.backup].compactMap({ $0 }) {
-            if fm.fileExists(atPath: f.path) { try remove(f) }
-            if let dir = sameNameDir(f) { try remove(dir) }
+            for u in [fm.fileExists(atPath: f.path) ? f : nil, sameNameDir(f)].compactMap({ $0 }) {
+                if let to = try remove(u) { undo.moves.append(.init(from: u.path, to: to.path)) }
+            }
         }
-        guard let rp = p.record else { return }
+        guard let rp = p.record else { return undo }
         var r = EchoBackupRecord.load(rp)
         let prefix = (p.rel as NSString).deletingPathExtension + "/"   // 同名目录里的文件（Claude 的子代理记录）
         let name = p.backup.lastPathComponent                           // Codex 原会话不在时，按文件名（去掉 .zst）对
-        r.files = r.files.filter { k, _ in
-            k != p.rel && !k.hasPrefix(prefix) && !(k.contains("rollout-") && (k as NSString).lastPathComponent.replacingOccurrences(of: ".zst", with: "") == name)
+        let gone: (String) -> Bool = { k in
+            k == p.rel || k.hasPrefix(prefix) || (k.contains("rollout-") && (k as NSString).lastPathComponent.replacingOccurrences(of: ".zst", with: "") == name)
         }
+        undo.record = rp.path
+        undo.entries = r.files.filter { gone($0.key) }
+        r.files = r.files.filter { !gone($0.key) }
         try? r.save(rp)
+        return undo
+    }
+
+    /// 恢复：从废纸篓放回原位置，备份记录补回。废纸篓里已经没有的（清倒了）跳过；原位置已有同名的（又建了、又备份了）不覆盖。
+    /// 能放的都放，最后报第一个问题；一个都没放回时备份记录不动
+    static func undo(_ u: Undo) throws {
+        let fm = FileManager.default
+        var problem: String?, put = 0
+        for m in u.moves.reversed() {
+            guard fm.fileExists(atPath: m.to) else { problem = problem ?? "废纸篓里已没有「\((m.from as NSString).lastPathComponent)」"; continue }
+            if fm.fileExists(atPath: m.from) { problem = problem ?? "原位置已有「\((m.from as NSString).lastPathComponent)」，没有放回"; continue }
+            try fm.createDirectory(atPath: (m.from as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try fm.moveItem(atPath: m.to, toPath: m.from)
+            put += 1
+        }
+        if put > 0, let rp = u.record, !u.entries.isEmpty {
+            let url = URL(fileURLWithPath: rp)
+            var r = EchoBackupRecord.load(url)
+            r.files.merge(u.entries) { cur, _ in cur }
+            try? r.save(url)
+        }
+        if let problem { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: problem]) }
+    }
+
+    /// 彻底删除：删的时候移到废纸篓的几样从废纸篓里删掉，不能再恢复。只删废纸篓（路径里有 /.Trash/）里的，别处的一样不动；
+    /// 已经不在的（清倒了）跳过。能删的都删，最后报第一个问题
+    static func purge(_ u: Undo) throws {
+        let fm = FileManager.default
+        var problem: String?
+        for m in u.moves where fm.fileExists(atPath: m.to) {
+            guard m.to.contains("/.Trash/") else { problem = problem ?? "「\((m.to as NSString).lastPathComponent)」不在废纸篓里，没有删"; continue }
+            do { try fm.removeItem(atPath: m.to) } catch { problem = problem ?? error.localizedDescription }
+        }
+        if let problem { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: problem]) }
+    }
+}
+
+/// 最近删除的一个会话：会话的信息、删的时候移走了什么、移到了废纸篓哪里。「最近删除」里看内容、恢复都靠它
+struct EchoTrashed: Codable, Identifiable, Hashable {
+    var id = UUID().uuidString
+    var sid: String
+    var computer: String
+    var app: EchoSource
+    var meta: EchoSessionMeta
+    var size: Int64
+    var deleted: Date
+    var undo: EchoDelete.Undo
+    var view: String?          // 废纸篓里的备份文件，看内容用
+
+    init(_ s: EchoSession, undo: EchoDelete.Undo, at date: Date = Date()) {
+        sid = s.sessionId; computer = s.computer; app = s.app; meta = s.meta; size = s.size; deleted = date; self.undo = undo
+        view = undo.moves.first { $0.from == s.url.path }?.to
+    }
+
+    /// 废纸篓里还剩（没清倒）的
+    var alive: Bool { undo.moves.contains { FileManager.default.fileExists(atPath: $0.to) } }
+    /// 当成会话打开（读废纸篓里的备份）
+    var session: EchoSession? {
+        guard let v = view, FileManager.default.fileExists(atPath: v) else { return nil }
+        return EchoSession(url: URL(fileURLWithPath: v), sessionId: sid, computer: computer, size: size, meta: meta, app: app)
+    }
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// 最近删除的记录：本机 ~/Library/Application Support/回响/最近删除.json（会话文件进了系统废纸篓，记的只是位置，不进 iCloud）。
+/// 废纸篓清倒了的读的时候去掉；新的在前，最多留 300 条
+enum EchoRecentDeleted {
+    static var url: URL { EchoLibrary.supportDir.appendingPathComponent("最近删除.json") }
+
+    static func load() -> [EchoTrashed] {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let all = (try? Data(contentsOf: url)).flatMap { try? dec.decode([EchoTrashed].self, from: $0) } ?? []
+        let kept = all.filter(\.alive)
+        if kept.count != all.count { save(kept) }
+        return kept
+    }
+
+    static func add(_ list: [EchoTrashed]) { save(Array((list + load()).prefix(300))) }
+
+    static func remove(_ ids: Set<String>) { save(load().filter { !ids.contains($0.id) }) }
+
+    private static func save(_ list: [EchoTrashed]) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? enc.encode(list).write(to: url, options: .atomic)
     }
 }
 
