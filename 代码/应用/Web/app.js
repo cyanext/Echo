@@ -223,7 +223,7 @@
   function branchRow(k, ts) {
     const d = ts ? new Date(ts) : null;
     const bs = BR.branches.filter((b) => b.turn === k);
-    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="从这里开启新对话">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
+    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="分支到新聊天">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
       + (bs.length ? `<span class="br-wrap"><button class="br-n" type="button">${bs.length} 个分支对话</button><span class="br-menu" hidden>${bs.map((b) => `<button type="button" data-open="${esc(b.path)}">${esc(b.title)}</button>`).join("")}</span></span>` : "")
       + `</div>`;
   }
