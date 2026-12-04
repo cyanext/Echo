@@ -83,15 +83,7 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 <p align="center"><img src="docs/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
 
-**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through while keeping what came before.
-
-1. Open the session in Echo, hover that reply and click "Branch to new chat" below it. The command `/ech context <session> <turn>` is copied
-2. Start a new session in Claude Code or Codex, paste it, add what you want done, and send
-3. Your AI reads up to that reply and carries on from there; the original session stays as it was. When it looks up the original session later, nothing after that reply shows up. The original reply shows "1 branch", click it to open the new session
-
-Click it under the last reply to continue in a fresh session: it starts from the compaction summary and recent turns, cheaper in tokens than rereading everything with `/resume`, and it works for sessions on another Mac or already cleaned up on this one.
-
-<p align="center"><img src="docs/how-branch.svg" width="100%" alt="A new session pastes /ech context 7c41e2a9 12 and asks to store folders in SQLite; the AI uses ech to read the original session up to turn 12 and carries on from there"></p>
+**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/分支到新聊天.md) (in Chinese).
 
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
