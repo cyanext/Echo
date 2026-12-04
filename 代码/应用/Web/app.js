@@ -218,13 +218,13 @@
   const tsMark = (ts) => (ts ? `<i class="ts" data-ts="${esc(ts)}"></i>` : "");
 
   // 从这里分支（设计稿 设计/从这里分支/）：每一轮回答下面一行，分支按钮和这一轮的时间；悬停这一轮时出现，最后一轮一直在。
-  // 轮次按我的消息数，和标题栏「N 次提问」同一个数法；从这一轮分出去过的，后面写几个分支，点了列出来
+  // 轮次按我的消息数，和标题栏「N 次提问」同一个数法；从这一轮开过新对话的，后面写几个，点了列出来
   let BR = { ok: false, total: 0, branches: [] };
   function branchRow(k, ts) {
     const d = ts ? new Date(ts) : null;
     const bs = BR.branches.filter((b) => b.turn === k);
-    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="从这里分支">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
-      + (bs.length ? `<span class="br-wrap"><button class="br-n" type="button">${bs.length} 个分支</button><span class="br-menu" hidden>${bs.map((b) => `<button type="button" data-open="${esc(b.path)}">${esc(b.title)}</button>`).join("")}</span></span>` : "")
+    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="从这里开启新对话">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
+      + (bs.length ? `<span class="br-wrap"><button class="br-n" type="button">${bs.length} 个分支对话</button><span class="br-menu" hidden>${bs.map((b) => `<button type="button" data-open="${esc(b.path)}">${esc(b.title)}</button>`).join("")}</span></span>` : "")
       + `</div>`;
   }
 
@@ -284,7 +284,7 @@
     if (s0 && s1) span = `${md0(s0)} ${hm(s0)} 至 ${dayKey(s0) === dayKey(s1) ? "" : md0(s1) + " "}${hm(s1)}`;
     const asks = S.turns.filter((t) => t.role === "user").length;
     BR = { ok: m.kind !== "collection" && !m.trash, total: asks, branches: m.branches || [] };
-    const from = m.branchOf ? `<span class="c-branch" data-open="${esc(m.branchOf.path)}" data-at="${m.branchOf.at || ""}">分支自「${esc(m.branchOf.title)}」第 ${m.branchOf.turn} 轮</span>` : "";
+    const from = m.branchOf ? `<span class="c-branch" data-open="${esc(m.branchOf.path)}" data-at="${m.branchOf.at || ""}">接自「${esc(m.branchOf.title)}」第 ${m.branchOf.turn} 轮</span>` : "";
     const meta = [span, m.kind === "collection" ? `合并查看 ${m.count} 个会话` : "", m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
     // 标题后面一直写：应用图标、电脑、大小（第二行滚动时换成当前要点，这几项不跟着换）
     const side = m.kind === "collection" ? "" : `<div class="c-side" data-tip="${esc(m.cwd + "\n" + m.id)}"><img class="c-app" src="app-${m.app || "claude"}.svg" alt="">${[m.computer, m.size].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
@@ -677,7 +677,7 @@
     // 从这里分支：点分支按钮交给回响复制提示词（顺手备份一次），复制好后这一行显示「✓ 已复制」和提示词，3 秒后或鼠标离开后恢复
     root.addEventListener("click", (e) => {
       const b = e.target.closest(".br-btn");
-      if (b) { post({ branch: +b.closest(".br-row").dataset.turn, sid: m.id, app: m.app || "claude" }); return; }
+      if (b) { post({ branch: +b.closest(".br-row").dataset.turn, sid: m.id }); return; }
       const n = e.target.closest(".br-n");
       if (n) { e.stopPropagation(); const menu = n.nextElementSibling; menu.hidden = !menu.hidden; n.closest(".br-row").classList.toggle("open", !menu.hidden); return; }
       const o = e.target.closest("[data-open]");

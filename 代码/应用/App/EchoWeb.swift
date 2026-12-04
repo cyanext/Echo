@@ -255,14 +255,14 @@ struct EchoWebView: NSViewRepresentable {
             if let p = body["restore"] as? String { EchoState.shared.restoreViewed(p); return }
             if let p = body["purge"] as? String { EchoState.shared.purgeViewed(p); return }
             if let n = (body["branch"] as? NSNumber)?.intValue, let sid = body["sid"] as? String {   // 每一轮下面的分支按钮
-                let p = EchoBranch.prompt(app: EchoSource(rawValue: body["app"] as? String ?? "") ?? .claude, sid: sid, turn: n)
+                let p = EchoBranch.prompt(sid: sid, turn: n)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(p + " ", forType: .string)   // 末尾留空格，粘贴后接着打字不会粘到轮次上
                 if !EchoState.shared.running { EchoState.shared.backupNow() }   // 刚聊完的这一轮也进备份，新会话的 ech 读得到
                 web?.evaluateJavaScript("window.echoBranched && window.echoBranched(\(n), \(Self.js(p)))")
                 return
             }
-            if let path = body["open"] as? String {   // 「分支自…」、分支列表：打开那个会话，跳到那一轮
+            if let path = body["open"] as? String {   // 「接自…」、新对话列表：打开那个会话，跳到那一轮
                 EchoState.shared.openAt = (body["at"] as? NSNumber)?.doubleValue
                 EchoState.shared.openSessionID = path
                 return
