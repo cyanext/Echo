@@ -584,6 +584,15 @@ extension EchoIndex {
         var title: String, computer: String, app: String, sid: String, path: String
     }
 
+    /// 把共享索引挂到这个连接上（叫 sh）：本机 Claude Code 的对话从它找。没有、表结构不认得时返回 false，照旧只找备份索引
+    static func attachShared(_ db: EchoDB) -> Bool {
+        var has = false
+        try? db.rows("PRAGMA database_list") { if $0.text(1) == "sh" { has = true } }
+        if has { return true }
+        guard (try? EchoShared.open(readonly: true)) != nil else { return false }
+        return (try? db.prepare("ATTACH DATABASE ? AS sh").run([EchoShared.url.path])) != nil
+    }
+
     /// 关键词拆成几个词（空格、全角空格分开，几个都要有）
     static func terms(_ q: String) -> [String] {
         q.split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
@@ -626,6 +635,11 @@ extension EchoIndex {
         if let until { cond += " AND l.ts < ?"; condArgs.append(until) }
         if let roles, !roles.isEmpty { cond += " AND l.role IN (" + roles.map { _ in "?" }.joined(separator: ",") + ")"; condArgs += roles.map { $0 } }
         let cols = "SELECT l.fid, l.line, l.role, l.ts, l.text, f.title, f.computer, f.app, f.sid, f.path FROM "
+        let match = long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " ")
+        // 本机 Claude Code 的会话在共享索引里有的，对话从共享索引取（刚写的也有）；备份索引里这些会话的对话行不再算，工具调用照旧从备份索引找
+        let me = EchoPrefs.computerName
+        let shared = app == nil || app == EchoSource.claude.rawValue ? attachShared(db) : false
+        if shared { cond += " AND NOT (l.role <> '工具' AND f.app = 'claude' AND f.computer = ? AND f.sid IN (SELECT sid FROM sh.src))"; condArgs.append(me) }
         var parts: [String] = [], args: [Any?] = []
         if long.isEmpty {
             parts.append(cols + "lines l JOIN files f ON f.id = l.fid WHERE 1" + cond); args += condArgs
@@ -633,13 +647,27 @@ extension EchoIndex {
             let tools = roles?.contains("工具") ?? true, talk = roles?.contains { $0 != "工具" } ?? true
             if talk {
                 parts.append(cols + "fts JOIN lines l ON l.id = fts.rowid JOIN files f ON f.id = l.fid WHERE fts MATCH ?" + cond)
-                args.append(long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " "))
+                args.append(match)
                 args += condArgs
             }
             if tools {
                 parts.append(cols + "lines l JOIN files f ON f.id = l.fid WHERE l.role = '工具'" + long.map { _ in " AND l.text LIKE ?" }.joined() + cond)
                 args += long.map { "%" + $0 + "%" } + condArgs
             }
+        }
+        // 共享索引这一部分：还没备份过的会话（备份索引里没有）也找，fid 写成负的、标题空着
+        let kinds = EchoShared.roleOfKind.filter { roles?.contains($0.value) ?? true }.keys.sorted()
+        if shared, !kinds.isEmpty {
+            var sc = " AND t.kind IN (" + kinds.map { "'\($0)'" }.joined(separator: ",") + ")", sa: [Any?] = []
+            for t in short { sc += " AND t.text LIKE ?"; sa.append("%" + t + "%") }
+            if let files { sc += " AND f.id IN (" + files.sorted().map(String.init).joined(separator: ",") + ")" }
+            if let from { sc += " AND t.ts >= ?"; sa.append(from) }
+            if let until { sc += " AND t.ts < ?"; sa.append(until) }
+            let role = "CASE t.kind " + EchoShared.roleOfKind.sorted { $0.key < $1.key }.map { "WHEN '\($0.key)' THEN '\($0.value)' " }.joined() + "END"
+            let sel = "SELECT COALESCE(f.id, -s.id), t.line, \(role), t.ts, t.text, COALESCE(f.title, ''), ?, 'claude', s.sid, COALESCE(f.path, s.path) FROM "
+            let join = " JOIN sh.src s ON s.id = t.src LEFT JOIN files f ON f.sid = s.sid AND f.app = 'claude' AND f.computer = ?"
+            if long.isEmpty { parts.append(sel + "sh.talk t" + join + " WHERE 1" + sc); args += [me, me] + sa }
+            else { parts.append(sel + "sh.talk_fts JOIN sh.talk t ON t.id = talk_fts.rowid" + join + " WHERE talk_fts MATCH ?" + sc); args += [me, me, match] + sa }
         }
         var sql = "SELECT * FROM (" + parts.joined(separator: " UNION ALL ") + ") ORDER BY "
         if byRole, let roles, !roles.isEmpty {

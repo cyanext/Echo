@@ -223,6 +223,8 @@ enum EchoCLI {
     static func find(_ a: Args) throws -> String {
         let q = a.pos.joined(separator: " ").trimmed
         guard !q.isEmpty else { throw Fail(text: "用法：ech find <关键词>") }
+        // 先把本机原记录新写的追进共享索引（十几毫秒），刚聊的不用等备份就找得到
+        if EchoPrefs.enabledSources.contains(where: { $0.0 == .claude }) { _ = try? EchoShared.catchUp() }
         let db = try openIndex()
         let limit = Int(a.opt["limit"] ?? "20") ?? 20
         let from = try a.opt["since"].map { utcBound(try dayRange($0, $0).0, nextDay: false) }
@@ -265,13 +267,13 @@ enum EchoCLI {
                 return ["ref": "\(short(h.sid))#\(n)", "session": h.sid, "title": h.title, "computer": h.computer, "app": h.app, "seg": n, "versions": v, "line": h.line, "role": h.role, "ts": iso(h.ts), "text": cutAt(h)]
             })
         }
-        guard !hits.isEmpty else { return indexHead(db) + "\n没有找到「\(q)」。今天刚聊的内容要先运行 ech backup。" + (hidden > 0 ? "（分支之后的内容不显示）" : "") }
+        guard !hits.isEmpty else { return indexHead(db) + "\n没有找到「\(q)」。" + (EchoIndex.attachShared(db) ? "" : "今天刚聊的内容要先运行 ech backup。") + (hidden > 0 ? "（分支之后的内容不显示）" : "") }
         var out = [indexHead(db) + "，找到 \(hits.count) 处" + (hits.count == limit ? "（只列最近 \(limit) 处，加 --limit 看更多）" : "")]
         var order: [Int] = [], groups: [Int: [Hit]] = [:]
         for h in hits { if groups[h.fid] == nil { order.append(h.fid) }; groups[h.fid, default: []].append(h) }
         for fid in order {
             let g = groups[fid]!, f = g[0]
-            out.append("\n■ \(f.title) · \(f.computer) · \(EchoSource(rawValue: f.app)?.title ?? f.app) · \(short(f.sid))")
+            out.append("\n■ \(f.title.isEmpty ? "（还没备份）" : f.title) · \(f.computer) · \(EchoSource(rawValue: f.app)?.title ?? f.app) · \(short(f.sid))")
             for h in g {
                 let (n, v) = try seg(h)
                 out.append("  \(short(h.sid))#\(n)\(v.isEmpty ? "" : "（\(versText(v))）") \(hm(h.ts)) 第 \(h.line) 行")
@@ -300,7 +302,9 @@ enum EchoCLI {
     /// find、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
     static func staleNotice(_ cmd: String) -> String? {
         guard ["find", "list", "segs", "read", "context"].contains(cmd) else { return nil }
-        let pending = EchoBackup.pending()
+        // find 找本机 Claude Code 的会话走共享索引，查之前已经追上了，只提还没备份的 Codex 会话
+        let sources = cmd == "find" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { $0.0 != .claude } : EchoPrefs.enabledSources
+        let pending = EchoBackup.pending(sources)
         guard let latest = pending.map(\.changed).max() else { return nil }
         if cmd == "find" || cmd == "list" {
             return "（本机有 \(pending.count) 个会话在上次备份之后又有新内容，最近写到 \(bj(latest, "M月d日 HH:mm"))，这里查不到：先运行 ech backup）"

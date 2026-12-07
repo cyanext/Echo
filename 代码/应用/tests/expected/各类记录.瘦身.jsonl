@@ -1,5 +1,8 @@
 {"type":"permission-mode","permissionMode":"default","sessionId":"sess-0001"}
 {"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-11-20T01:00:00.000Z","cwd":"/Users/me/项目/回响","gitBranch":"main","origin":{"kind":"human"},"message":{"role":"user","content":"帮我看看这张图 你好"}}
+{"type":"api-request","已清理":"请求记录"}
+{"type":"api-request-blob","已清理":"请求记录"}
+{"type":"api-request-shape","已清理":"请求记录"}
 {"type":"assistant","uuid":"a1","timestamp":"2026-11-20T01:00:05.000Z","message":{"id":"m1","content":[{"type":"text","text":"[已清理：思考过程，原 42 B]"}]}}
 {"type":"assistant","uuid":"a2","timestamp":"2026-11-20T01:00:06.000Z","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/a.png","limit":3.5}}]}}
 {"type":"user","uuid":"u2","timestamp":"2026-11-20T01:00:07.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"图片如下"},{"type":"text","text":"[已清理：图片，原 1.2 KB]"}]}]},"toolUseResult":{"type":"image","file":{"base64":"","slimmed":true,"type":"image/png","originalSize":1234,"filePath":"/tmp/a.png"}}}
