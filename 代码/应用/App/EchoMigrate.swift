@@ -17,6 +17,9 @@ enum EchoMigrate {
         Step(id: 1, added: "0.17.0", removeAfter: "0.19.0",
              what: "备份位置多套了一层电脑名（0.13.5 至 0.14.1 设置里能选进某台电脑的备份文件夹）：改回放各台电脑的那一级，多套那层的备份挪回来",
              run: { nestedRoot() }),
+        Step(id: 2, added: "0.20.0", removeAfter: "0.22.0",
+             what: "备份去掉的请求记录改成一行占位、行号和原记录对齐：原记录还在的 Claude 会话下次备份时整份重写",
+             run: { realign() }),
     ]
 
     /// 已经删掉的步里编号最大的，和删的时候让人先装的那一版（还带着这些步的最后一版）。删掉一步时改这两个
@@ -102,5 +105,22 @@ enum EchoMigrate {
             do { try trash(nested) } catch { failed += 1; NSLog("回响：多套的那层没移到废纸篓：%@", error.localizedDescription) }
         }
         return (moved, failed)
+    }
+
+    // MARK: 2 备份的行号和原记录对齐（加在 0.20.0，0.22.0 后删）
+
+    /// 以前备份删掉了请求记录的行，行号和原记录对不上（共享索引、ech find 给的是原记录的行号）。备份记录里去掉 Claude 的会话文件、
+    /// 追加记录里去掉它们的备份，下次备份时原记录还在的整份重写（请求记录换成占位）；原记录已经不在的照旧，那些不进共享索引
+    static func realign(_ dir: URL = EchoPrefs.computerDir.appendingPathComponent(EchoSource.claude.folder)) -> Bool {
+        let url = dir.appendingPathComponent("备份记录.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        var r = EchoBackupRecord.load(url)
+        let sessions = r.files.keys.filter { $0.hasSuffix(".jsonl") }
+        guard !sessions.isEmpty else { return true }
+        for k in sessions { r.files[k] = nil }
+        do { try r.save(url) } catch { NSLog("回响：备份记录没改成：%@", error.localizedDescription); return false }
+        let base = dir.appendingPathComponent(EchoSource.claude.sessionsFolder).standardizedFileURL.path + "/"
+        EchoAppend.merge(Dictionary(uniqueKeysWithValues: EchoAppend.load().keys.filter { $0.hasPrefix(base) }.map { ($0, EchoAppend.State?.none) }))
+        return true
     }
 }

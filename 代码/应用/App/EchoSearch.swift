@@ -1,4 +1,4 @@
-// 左栏的搜索：会话名和对话都找。对话用 ech 的同一份索引（EchoIndex.search），只找我说的、阶段总结、AI 回的。
+// 左栏的搜索：会话名和对话都找。对话用 ech 的同一份索引（EchoIndex.search，本机 Claude Code 的会话走共享索引 EchoShared），只找我说的、阶段总结、AI 回的。
 // 先后：会话名 > 我说的 > 总结 > AI。会话名命中的排最前；其余会话按它最靠前的那处排，同一类按时间从近到远。
 // 结果按会话分组，每个会话先列 3 处，点一处打开会话、跳到那里并高亮关键词。
 import SwiftUI
@@ -30,6 +30,8 @@ import SwiftUI
             if Task.isCancelled { return }
             let r = await Task.detached(priority: .userInitiated) { () -> Result<([EchoIndex.Hit], Date?), Error> in
                 Result {
+                    // 本机原记录新写的先追进共享索引（十几毫秒），刚聊的不用等备份
+                    if EchoPrefs.enabledSources.contains(where: { $0.0 == .claude }) { _ = try? EchoShared.catchUp() }
                     guard FileManager.default.fileExists(atPath: EchoIndex.url.path) else { throw EchoSearchError.noIndex }
                     let db = try EchoIndex.open(readonly: true)
                     return (try EchoIndex.search(db, q, limit: EchoSearchText.limit, roles: EchoSearchText.roles, byRole: true), EchoIndex.updated(db))

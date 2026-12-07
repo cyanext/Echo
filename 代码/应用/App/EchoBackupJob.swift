@@ -51,6 +51,10 @@ enum EchoBackupJob {
             }
         }
         if case .failure(let e) = r { logs.append(["t": started, "app": "", "error": e.localizedDescription]) }
+        // 共享索引跟着追一遍：回响不常驻监视原记录，备份完、搜之前各追一次
+        if sources.contains(where: { $0.0 == .claude }) {
+            do { try EchoShared.catchUp() } catch { NSLog("回响：更新共享索引失败：%@", error.localizedDescription) }
+        }
         EchoBackupLog.append(dir, logs)
         return (r, logs)
     }

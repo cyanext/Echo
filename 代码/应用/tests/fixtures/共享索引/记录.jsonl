@@ -1,0 +1,28 @@
+{"type":"user","uuid":"u1","message":{"role":"user","content":"开始做共享索引"},"origin":{"kind":"human"},"timestamp":"2026-12-07T01:01:00.000Z"}
+{"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"好的，先看表结构。"}]},"timestamp":"2026-12-07T01:02:00.000Z"}
+{"type":"assistant","uuid":"a2","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]},"timestamp":"2026-12-07T01:03:00.000Z"}
+{"type":"user","uuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"工具输出不收"}]},"timestamp":"2026-12-07T01:04:00.000Z"}
+{"type":"assistant","uuid":"a3","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"API Error: 额度用完"}]},"isApiErrorMessage":true,"timestamp":"2026-12-07T01:05:00.000Z"}
+{"type":"user","uuid":"u2","message":{"role":"user","content":"<system-reminder>系统提醒不收</system-reminder>看这段：<pasted_content id=\"p1\">\n粘贴的字\n</pasted_content id=\"p1\">"},"origin":{"kind":"human"},"timestamp":"2026-12-07T01:06:00.000Z"}
+{"type":"user","uuid":"u3","message":{"role":"user","content":"<command-name>/rename</command-name>\n<command-message>rename</command-message>\n<command-args>新名字</command-args>"},"timestamp":"2026-12-07T01:07:00.000Z"}
+{"type":"user","uuid":"u4","message":{"role":"user","content":"<bash-input> ls -la</bash-input>"},"timestamp":"2026-12-07T01:08:00.000Z"}
+{"type":"user","uuid":"u5","message":{"role":"user","content":"<local-command-stdout>命令输出不收</local-command-stdout>"},"timestamp":"2026-12-07T01:09:00.000Z"}
+{"type":"user","uuid":"u6","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<summary>后台任务 b1 完成</summary>\n</task-notification>"},"timestamp":"2026-12-07T01:10:00.000Z"}
+{"type":"user","uuid":"u7","message":{"role":"user","content":"<task-notification>\n<task-id>b2</task-id>\n</task-notification>"},"timestamp":"2026-12-07T01:11:00.000Z"}
+{"type":"user","uuid":"u8","message":{"role":"user","content":"[Request interrupted by user]"},"timestamp":"2026-12-07T01:12:00.000Z"}
+{"type":"user","uuid":"u9","message":{"role":"user","content":"系统注入的不收"},"isMeta":true,"timestamp":"2026-12-07T01:13:00.000Z"}
+{"type":"user","uuid":"u10","message":{"role":"user","content":"给 Claude 看的说明：另一个会话说了下面的话"},"isMeta":true,"origin":{"kind":"peer","name":"另一个会话","body":"请看一下接口"},"timestamp":"2026-12-07T01:14:00.000Z"}
+{"type":"user","uuid":"u11","message":{"role":"user","content":"说明"},"isMeta":true,"origin":{"kind":"peer","from":"agent-1","body":"[Subagent hand-back] 子代理交回了报告。The report follows:\n  第一行\n  第二行"},"timestamp":"2026-12-07T01:15:00.000Z"}
+{"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","prompt":"回复中途插进来的话","origin":{"kind":"human"}},"timestamp":"2026-12-07T01:16:00.000Z"}
+{"type":"attachment","uuid":"q2","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"带图的话"},{"type":"image","source":{"type":"base64","data":"AAAA"}}],"origin":{"kind":"human"}},"timestamp":"2026-12-07T01:17:00.000Z"}
+{"type":"attachment","uuid":"q3","attachment":{"type":"queued_command","prompt":"<cross-session-message from=\"uds:/tmp/x.sock\" from-name=\"第三个会话\">\n中途发来的话\n</cross-session-message>","origin":{"kind":"peer"}},"timestamp":"2026-12-07T01:18:00.000Z"}
+{"type":"queue-operation","operation":"enqueue","content":"排队时的那一行不收","timestamp":"2026-12-07T01:19:00.000Z"}
+{"type":"system","subtype":"compact_boundary","uuid":"s1","compactMetadata":{"trigger":"manual"},"timestamp":"2026-12-07T01:20:00.000Z"}
+{"type":"user","uuid":"u12","message":{"role":"user","content":"压缩后的摘要。"},"isCompactSummary":true,"isVisibleInTranscriptOnly":true,"timestamp":"2026-12-07T01:21:00.000Z"}
+{"type":"system","subtype":"away_summary","uuid":"s2","content":"回顾的内容 (disable recaps in /config)","timestamp":"2026-12-07T01:22:00.000Z"}
+{"type":"system","subtype":"local_command","uuid":"s3","content":"<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>","timestamp":"2026-12-07T01:23:00.000Z"}
+{"type":"user","uuid":"u13","message":{"role":"user","content":"子代理的行不收"},"isSidechain":true,"origin":{"kind":"human"},"timestamp":"2026-12-07T01:24:00.000Z"}
+{"type":"user","uuid":"u1","message":{"role":"user","content":"开始做共享索引"},"origin":{"kind":"human"},"timestamp":"2026-12-07T01:25:00.000Z"}
+{"type":"assistant","uuid":"a4","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"他说：\"引号\"\n第二行"},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/x"}}]},"timestamp":"2026-12-07T01:26:00.000Z"}
+{"type":"assistant","uuid":"a5","message":{"id":"m4","role":"assistant","content":[{"type":"text","text":"No response requested."}]},"isVisibleInTranscriptOnly":true,"timestamp":"2026-12-07T01:27:00.000Z"}
+{"type":"user","uuid":"u14","message":{"role":"user","content":"写到一半的行"},"timestamp":"2026-12-07T02:00:00.000Z","origin":{"kind":"human"}}

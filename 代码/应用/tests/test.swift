@@ -23,7 +23,8 @@ enum EchoTests {
          ("改 Claude 设置", { try claudeSettingsTest() }), ("检查更新和默认位置", { try updateTest() }), ("空会话", { try emptySessionTest() }),
          ("菜单栏", { menuBarTest() }), ("恢复命令", { resumeTest() }), ("同步到本机", { try restoreTest() }), ("交给另一台电脑", { try handoffTest() }),
          ("几台电脑上的同一个会话", { mergeTest() }), ("图片和文件", { try mediaTest() }), ("iCloud 云端", { try cloudTest() }),
-         ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() }), ("只处理新增的行", { try appendTest(fixture: fixture) })]
+         ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() }), ("只处理新增的行", { try appendTest(fixture: fixture) }),
+         ("共享索引", { try sharedTest(fixture: fixture) })]
     }
 
     static func main() throws {
@@ -1415,6 +1416,159 @@ enum EchoTests {
         var row: [String] = []
         try EchoIndex.open(readonly: true).rows("SELECT title, cwd FROM files WHERE sid='i1'") { row = [$0.text(0), $0.text(1)] }
         check(again.changed == 0 && row == ["新标题", "/新文件夹"], "索引：文件没变时标题和文件夹也要跟上，不用重新整理：\(row) 重做了 \(again.changed) 个")
+    }
+
+    /// 共享索引：样本记录收成的条目和预期一样（另一边的应用跑同一份样本）；接上只读新写的，写到一半的行等下一次；开头对不上整个重读；
+    /// 挪了文件夹只改路径；root 对不上不写；新规则读的不碰；原记录不在了删行；两个同时追只留一份；
+    /// 搜索时本机会话从共享索引取、不和备份索引重复，还没备份的新内容也找得到；请求记录在备份里换成占位、行号和原记录一样
+    static func sharedTest(fixture: URL) throws {
+        let fm = FileManager.default
+        let dir = fixture.deletingLastPathComponent().appendingPathComponent("共享索引")
+        let exp = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("预期.json"))) as! [String: Any]
+        let want = exp["rows"] as! [[String: Any]]
+        let t = fm.temporaryDirectory.appendingPathComponent("回响共享索引测试-\(UUID().uuidString)")
+        let root = t.appendingPathComponent("projects"), sid = "0123abcd-0000-4000-8000-000000000001"
+        var rec = root.appendingPathComponent("-Users-a-p/\(sid).jsonl")
+        try fm.createDirectory(at: rec.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: dir.appendingPathComponent("记录.jsonl"), to: rec)
+        func reset() { for x in ["", "-wal", "-shm"] { try? fm.removeItem(atPath: EchoShared.url.path + x) } }
+        reset()
+        defer { reset(); try? fm.removeItem(at: t) }
+        func append(_ u: URL, _ s: String) throws { let h = try FileHandle(forWritingTo: u); try h.seekToEnd(); try h.write(contentsOf: Data(s.utf8)); try h.close() }
+        func db() throws -> EchoDB { try EchoShared.open(root: root)!.db }
+        func rows(_ id: String = sid) throws -> [[String: Any]] {
+            var out: [[String: Any]] = []
+            try db().rows("SELECT t.line, t.kind, t.text, t.off, t.ts, t.peer, t.agent FROM talk t JOIN src s ON s.id = t.src WHERE s.sid = ? ORDER BY t.off", [id]) {
+                var d: [String: Any] = ["line": $0.int(0), "kind": $0.text(1), "text": $0.text(2), "off": $0.int(3), "ts": $0.text(4)]
+                if !$0.text(5).isEmpty { d["peer"] = $0.text(5) }
+                if !$0.text(6).isEmpty { d["agent"] = $0.text(6) }
+                out.append(d)
+            }
+            return out
+        }
+        func src(_ id: String = sid) throws -> (done: Int, lines: Int, path: String, rules: Int)? {
+            var r: (Int, Int, String, Int)?
+            try db().rows("SELECT done, lines, path, rules FROM src WHERE sid = ?", [id]) { r = ($0.int(0), $0.int(1), $0.text(2), $0.int(3)) }
+            return r
+        }
+        func minID() throws -> Int { var n = 0; try db().rows("SELECT min(id) FROM talk") { n = $0.int(0) }; return n }
+
+        // 样本：每一种写法收成什么，和预期逐条一样；最后一行写到一半，不收
+        let r1 = try EchoShared.catchUp(root: root)
+        let got = try rows()
+        check((got as NSArray).isEqual(to: want), "共享索引：样本收成的条目和预期不一样：\n  收到 \(got.map { "\($0["line"]!) \($0["kind"]!) \($0["text"]!)" })\n  预期 \(want.map { "\($0["line"]!) \($0["kind"]!) \($0["text"]!)" })")
+        let s0 = try src()
+        check(s0?.done == exp["done"] as? Int && s0?.lines == exp["lines"] as? Int && r1.changed == 1, "共享索引：应读到最后一个完整的行：\(String(describing: s0))")
+        let perms = try fm.attributesOfItem(atPath: EchoShared.url.path)[.posixPermissions] as? Int
+        let dperms = try fm.attributesOfItem(atPath: EchoShared.url.deletingLastPathComponent().path)[.posixPermissions] as? Int
+        check(perms == 0o600 && dperms == 0o700, "共享索引：文件应 0600、文件夹应 0700：\(String(perms ?? 0, radix: 8)) \(String(dperms ?? 0, radix: 8))")
+        let idle = try EchoShared.catchUp(root: root)
+        check(idle.changed == 0, "共享索引：没有新内容时不该重读")
+
+        // 接上：写完那一行、再写一句回复，只读新写的，原有的行不重插
+        let id0 = try minID(), done0 = try src()!.done
+        let reply = #"{"type":"assistant","timestamp":"2026-12-07T02:01:00.000Z","uuid":"a9","message":{"id":"m9","role":"assistant","content":[{"type":"text","text":"刚写的新回复"}]}}"#
+        try append(rec, "\n" + reply + "\n")
+        let r2 = try EchoShared.catchUp(root: root)
+        let size = try fm.attributesOfItem(atPath: rec.path)[.size] as! Int
+        let tail2 = try rows().suffix(2).map { $0["text"] as! String }, id0b = try minID()
+        check(r2.bytes == size - done0 && r2.rows == 2 && tail2 == ["写到一半的行", "刚写的新回复"] && id0b == id0,
+              "共享索引：接上时应只读新写的 \(size - done0) 字节、收 2 条：读了 \(r2.bytes)、收了 \(r2.rows)")
+
+        // 开头对不上（换成了另一份）：整个重读
+        let text = try String(contentsOf: rec, encoding: .utf8)
+        try text.replacingOccurrences(of: "开始做共享索引", with: "开工做共享索引").appending(reply.replacingOccurrences(of: "a9", with: "a10") + "\n").write(to: rec, atomically: true, encoding: .utf8)
+        try EchoShared.catchUp(root: root)
+        let after = try rows()
+        check(after.first?["text"] as? String == "开工做共享索引" && after.count == want.count + 3, "共享索引：开头对不上时应整个重读：\(after.count) 条")
+
+        // 挪了文件夹：只改路径
+        let moved = root.appendingPathComponent("-Users-a-q/\(sid).jsonl")
+        try fm.createDirectory(at: moved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: rec, to: moved); rec = moved
+        let id1 = try minID(), r3 = try EchoShared.catchUp(root: root), s3 = try src(), id1b = try minID()
+        check(s3.map { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path } == moved.resolvingSymlinksInPath().path && r3.changed == 0 && id1b == id1, "共享索引：挪了文件夹应只改路径：\(String(describing: s3))")
+
+        // root 对不上：不写（测试里把原记录指到别处时，不会把真索引里的会话当成不在了删掉）
+        let other = t.appendingPathComponent("别的projects")
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        let skipped = try EchoShared.catchUp(root: other).skipped, s4 = try src()
+        check(skipped && s4 != nil, "共享索引：root 对不上时不该写")
+
+        // 新规则读的会话：不碰；一天没人动（新版卸掉了）才当旧的重读
+        try db().exec("UPDATE src SET rules = \(EchoShared.rules + 1), updated = \(Date().timeIntervalSince1970)")
+        try append(rec, reply.replacingOccurrences(of: "a9", with: "a11") + "\n")
+        let n0 = try rows().count
+        try EchoShared.catchUp(root: root)
+        let n1 = try rows().count
+        check(n1 == n0, "共享索引：新规则读的会话不该碰")
+        try db().exec("UPDATE src SET updated = \(Date().timeIntervalSince1970 - 2 * 86400)")
+        try EchoShared.catchUp(root: root)
+        let s5 = try src(), n2 = try rows().count
+        check(s5?.rules == EchoShared.rules && n2 == n0 + 1, "共享索引：一天没人动的新规则会话应按自己的规则重读")
+
+        // 原记录不在了：删行
+        try fm.moveItem(at: rec, to: t.appendingPathComponent("挪走的.jsonl"))
+        let r4 = try EchoShared.catchUp(root: root)
+        let goneSrc = try src(), goneRows = try rows()
+        check(r4.removed == 1 && goneSrc == nil && goneRows.isEmpty, "共享索引：原记录不在了应删掉这个会话的行")
+
+        // 两个同时追：只留一份
+        reset()
+        try fm.moveItem(at: t.appendingPathComponent("挪走的.jsonl"), to: rec)
+        var errs: [Error] = []
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 3) { _ in
+            do { try EchoShared.catchUp(root: root) } catch { lock.lock(); errs.append(error); lock.unlock() }
+        }
+        var dup = -1
+        try db().rows("SELECT count(*) - count(DISTINCT off) FROM talk") { dup = $0.int(0) }
+        let together = try rows().count
+        check(errs.isEmpty && dup == 0 && together == n0 + 1, "共享索引：几个同时追应只留一份：重复 \(dup) 条，共 \(together) 条，出错 \(errs)")
+
+        // 请求记录在备份里换成一行占位：行数和原记录一样，占位再瘦身一遍不变
+        let req = #"{"type":"api-request","timestamp":"2026-12-07T02:02:00.000Z","body":"请求参数"}"#
+        let slimSrc = t.appendingPathComponent("带请求记录.jsonl"), slimOut = t.appendingPathComponent("瘦身后.jsonl"), again = t.appendingPathComponent("再瘦身.jsonl")
+        try ([reply, req, reply.replacingOccurrences(of: "a9", with: "a12")].joined(separator: "\n") + "\n").write(to: slimSrc, atomically: true, encoding: .utf8)
+        let s1 = try EchoSlim.slimFile(slimSrc, to: slimOut)
+        let s2 = try EchoSlim.slimFile(slimOut, to: again)
+        let outLines = try String(contentsOf: slimOut, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
+        check(outLines.count == 4 && outLines[1] == #"{"type":"api-request","已清理":"请求记录"}"# && s1.droppedLines == 1, "瘦身：请求记录应换成一行占位、行数不变：\(outLines)")
+        let d1 = try Data(contentsOf: slimOut), d2 = try Data(contentsOf: again)
+        check(s2.droppedLines == 0 && d1 == d2, "瘦身：已经是占位的请求记录再瘦身一遍应不变")
+
+        // 升级转换第 2 步：备份记录里去掉 Claude 的会话文件、追加记录里去掉它们，下次备份整份重写（行号和原记录对齐）；别的文件、别的应用不动
+        let claudeDir = t.appendingPathComponent("转换/claude"), codexOut = t.appendingPathComponent("转换/codex/sessions/x.jsonl").path
+        try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        let stamp = EchoFileStamp(size: 1, mtime: 1)
+        var record = EchoBackupRecord(); record.files = ["-p/a.jsonl": stamp, "-p/a/subagents/b.jsonl": stamp, "-p/a/tool-results/c.txt": stamp]
+        try record.save(claudeDir.appendingPathComponent("备份记录.json"))
+        let inClaude = claudeDir.appendingPathComponent("projects/-p/a.jsonl").path
+        let st = EchoAppend.State(off: 1, sig: "x", out: 1, git: nil, guardian: nil)
+        EchoAppend.merge([inClaude: st, codexOut: st])
+        check(EchoMigrate.realign(claudeDir), "升级转换：对齐行号应能做完")
+        let left = EchoBackupRecord.load(claudeDir.appendingPathComponent("备份记录.json")).files.keys.sorted(), tails = EchoAppend.load()
+        check(left == ["-p/a/tool-results/c.txt"] && tails[inClaude] == nil && tails[codexOut] != nil, "升级转换：应只去掉 Claude 会话文件的备份记录和追加记录：\(left) \(tails.keys.sorted())")
+        EchoAppend.merge([codexOut: nil])
+
+        // 搜索：本机会话从共享索引取，不和备份索引里的重复；还没备份的新内容、还没备份过的会话也找得到
+        let backup = t.appendingPathComponent("备份/\(EchoPrefs.computerName)/claude/projects/-Users-a-q/\(sid).jsonl")
+        try fm.createDirectory(at: backup.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try EchoSlim.slimFile(dir.appendingPathComponent("记录.jsonl"), to: backup)
+        let sess = EchoSession(url: backup, sessionId: sid, computer: EchoPrefs.computerName, size: 1, meta: EchoSessionMeta(title: "样本会话", cwd: "/Users/a/q", start: "", end: ""))
+        try EchoIndex.update(backupRoot: t.appendingPathComponent("备份"), sessions: [sess])
+        let sid2 = "0123abcd-0000-4000-8000-000000000002", rec2 = root.appendingPathComponent("-Users-a-q/\(sid2).jsonl")
+        try (#"{"type":"user","timestamp":"2026-12-07T03:00:00.000Z","uuid":"z1","message":{"role":"user","content":"没备份过的会话说的话"},"origin":{"kind":"human"}}"# + "\n").write(to: rec2, atomically: true, encoding: .utf8)
+        try EchoShared.catchUp(root: root)
+        let ix = try EchoIndex.open(readonly: true)
+        let old = try EchoIndex.search(ix, "粘贴的字", limit: 50), fresh = try EchoIndex.search(ix, "新回复", limit: 50), never = try EchoIndex.search(ix, "没备份过", limit: 50)
+        let shortQ = try EchoIndex.search(ix, "粘贴", limit: 50)
+        check(old.count == 1 && old[0].title == "样本会话" && old[0].fid > 0 && old[0].line == 6, "搜索：本机会话应只从共享索引出一处，带上备份里的标题和行号：\(old.map { "\($0.title) \($0.fid) \($0.line)" })")
+        check(shortQ.count == 1, "搜索：两个字的词也应只出一处：\(shortQ.count)")
+        check(fresh.count == 3 && fresh.allSatisfy { $0.title == "样本会话" && $0.role == "AI" }, "搜索：还没备份的新回复应找得到：\(fresh.map { "\($0.title) \($0.role) \($0.text)" })")
+        check(never.count == 1 && never[0].fid < 0 && never[0].title.isEmpty && never[0].sid == sid2, "搜索：还没备份过的会话也应找得到：\(never.map { "\($0.fid) \($0.sid)" })")
+        let codexOnly = try EchoIndex.search(ix, "粘贴的字", limit: 50, app: "codex")
+        check(codexOnly.isEmpty, "搜索：只找 Codex 时不该带共享索引")
     }
 
     /// 只处理新增的行：原会话只在末尾变长时，备份接着上次的写、索引只换新增的行，结果和整份重做逐字节一样（在哪一行切开都一样，

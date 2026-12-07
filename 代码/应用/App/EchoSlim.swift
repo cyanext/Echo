@@ -265,9 +265,11 @@ enum EchoSlim {
     private static let vToolUse = RawJSON.quoted("tool_use"), vToolResult = RawJSON.quoted("tool_result"), vBash = RawJSON.quoted("Bash")
     private static let vAssistant = RawJSON.quoted("assistant"), vUser = RawJSON.quoted("user"), vAttachment = RawJSON.quoted("attachment")
     private static let kOrigin = RawJSON.quoted("origin"), kKind = RawJSON.quoted("kind"), vHuman = RawJSON.quoted("human"), vQueued = RawJSON.quoted("queued_command")
-    /// 请求记录：请求参数、哈希和对话的重复副本，浏览和恢复都用不到
+    /// 请求记录：请求参数、哈希和对话的重复副本，浏览和恢复都用不到，换成一行占位（requestStub）
     static let dropTypes: Set<[UInt8]> = Set(["api-request", "api-request-blob", "api-request-shape"].map(RawJSON.quoted))
     private static let needleRequest = Array("\"api-request".utf8)
+    /// 请求记录的占位：{"type":"api-request","已清理":"请求记录"}，type 照原来的
+    static func requestStub(_ type: [UInt8]) -> [UInt8] { Array("{\"type\":".utf8) + type + Array(",\"\(cleanedKey)\":\"请求记录\"}".utf8) }
     /// 有这些才可能要改，才解析
     private static let needlesParse = ["\"base64\"", "\"thinking\"", "\"redacted_thinking\"", "\"type\":\"attachment\"", "\"tool_use\"", "\"tool_result\""].map { Array($0.utf8) }
 
@@ -578,8 +580,12 @@ enum EchoSlim {
     static func slimLine(_ line: UnsafeBufferPointer<UInt8>, into out: inout [UInt8], stats: inout Stats, policy: EchoPolicy, state: EchoSlimState) {
         stats.bytesIn += line.count
         let body = EchoLines.trim(line)
+        // 请求记录换成一行占位，不删行：备份的行号和原记录一样（共享索引、ech find 给的是原记录的行号，ech read 读备份）。已经是占位的原样留着
         if EchoLines.has(body, needleRequest), let j = RawJSON.parse(body), let t = j[kType]?.stringRaw, dropTypes.contains(t) {
-            stats.droppedLines += 1
+            let stub = requestStub(t)
+            let before = out.count
+            if body.elementsEqual(stub) { out.append(contentsOf: line) } else { out.append(contentsOf: stub); out.append(0x0A); stats.droppedLines += 1 }
+            stats.bytesOut += out.count - before
             return
         }
         var bytes: [UInt8]? = nil   // 改写过的这一行（不含换行），nil 表示原样
