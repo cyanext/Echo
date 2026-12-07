@@ -36,6 +36,23 @@ struct EchoDir: Identifiable, Hashable {
     var last: Date? { ([sessions.first?.endDate] + children.map(\.last)).compactMap { $0 }.max() }
     var all: [EchoSession] { sessions + children.flatMap(\.all) }
     func contains(_ id: String?) -> Bool { id != nil && (sessions.contains { $0.id == id } || children.contains { $0.contains(id) }) }
+
+    enum Entry: Identifiable {
+        case dir(EchoDir), session(EchoSession)
+        var id: String { switch self { case .dir(let d): "d:" + d.path; case .session(let s): "s:" + s.id } }
+    }
+
+    /// 展开后的下一级：子目录和会话混在一起，按最近用过排；会话只列最近的 limit 个
+    func entries(limit: Int) -> [Entry] {
+        var out: [Entry] = [], i = 0, j = 0
+        let list = sessions.prefix(limit)
+        while i < children.count || j < list.count {
+            let d = i < children.count ? children[i].last ?? .distantPast : nil
+            let s = j < list.count ? list[list.startIndex + j].endDate ?? .distantPast : nil
+            if let d, s == nil || d >= s! { out.append(.dir(children[i])); i += 1 } else { out.append(.session(list[list.startIndex + j])); j += 1 }
+        }
+        return out
+    }
 }
 
 /// 会话目录拆成各级名字：家目录下的去掉家目录；以「.」开头的目录（.worktrees、.claude）和它下面的算进上一级。
@@ -423,7 +440,10 @@ enum EchoLibrary {
     }
 
     /// 多级目录（规范「组件」目录树）：第一级是大目录（~/Desktop/项目代码、~/伙伴云NAS/客户文档 这一级，跳过 Desktop 这类外层），
-    /// 下面按真实目录一级级往下；以「.」开头的目录（.worktrees、.claude）算进它的上一级。每一级各占一行
+    /// 下面按真实目录一级级往下；以「.」开头的目录（.worktrees、.claude）算进它的上一级。
+    /// 另一台电脑上的路径（/Users/别的名字/…）按本机的家目录看，两台电脑的同一个文件夹合成一个。
+    /// 自己没有会话、下面只有一个子文件夹的不占一行，名字接到下一级前面（「网站/需求文档/画板」），顶层也一样；
+    /// 下面有两个以上子文件夹的照旧占一行（「产品」下面「项目 A」「项目 B」）。按筛选后的会话算
     static func dirTree(_ sessions: [EchoSession]) -> [EchoDir] {
         final class Node {
             let path: String, name: String
@@ -432,7 +452,7 @@ enum EchoLibrary {
         }
         var roots: [String: Node] = [:]
         for s in sessions {
-            let (under, comps) = EchoPath.parts(s.projectPath)
+            let (under, comps) = EchoPath.parts(EchoStats.localized(s.projectPath))
             let base = under ? NSHomeDirectory() : ""
             let head = comps.count >= 2 ? 2 : comps.count
             let rootPath = base + "/" + comps.prefix(head).joined(separator: "/")
@@ -448,50 +468,14 @@ enum EchoLibrary {
             node.sessions.append(s)
         }
         let byEnd: (EchoSession, EchoSession) -> Bool = { ($0.endDate ?? .distantPast) > ($1.endDate ?? .distantPast) }
-        // 每一级各占一行（「示例客户-面料 / 11.06 生产手册」这种应该两层，不合成一行）
-        func build(_ n: Node, top: Bool) -> EchoDir {
-            EchoDir(path: n.path, name: EchoPath.alias[n.path] ?? n.name,
-                    children: n.kids.values.map { build($0, top: false) }.sorted { ($0.last ?? .distantPast) > ($1.last ?? .distantPast) },
-                    sessions: n.sessions.sorted(by: byEnd))
+        let byLast: (EchoDir, EchoDir) -> Bool = { ($0.last ?? .distantPast) > ($1.last ?? .distantPast) }
+        func build(_ n: Node, prefix: String) -> [EchoDir] {
+            let name = prefix + (EchoPath.alias[n.path] ?? n.name)
+            if n.sessions.isEmpty, n.kids.count == 1 { return n.kids.values.flatMap { build($0, prefix: name + "/") } }
+            return [EchoDir(path: n.path, name: name, children: n.kids.values.flatMap { build($0, prefix: "") }.sorted(by: byLast),
+                            sessions: n.sessions.sorted(by: byEnd))]
         }
-        return roots.values.map { build($0, top: true) }.sorted { ($0.last ?? .distantPast) > ($1.last ?? .distantPast) }
-    }
-}
-
-/// 左栏目录的手动顺序：拖动排好的顺序记在本机，每一级一个列表，按目录路径记。组名：顶层目录「/」，子目录用上一级目录的路径。
-/// 没排过的（新出现的）按最近用过排在前面，排过的跟在后面按记的顺序。会话不排，只按最近用过
-enum EchoOrder {
-    static func arrange(_ dirs: [EchoDir], _ order: [String: [String]], group: String = "/") -> [EchoDir] {
-        sorted(dirs, order[group], key: \.path).map { d in
-            EchoDir(path: d.path, name: d.name, children: arrange(d.children, order, group: d.path), sessions: d.sessions)
-        }
-    }
-
-    static func sorted<T>(_ items: [T], _ keys: [String]?, key: (T) -> String) -> [T] {
-        guard let keys, !keys.isEmpty else { return items }
-        let pos = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        return items.filter { pos[key($0)] == nil } + items.filter { pos[key($0)] != nil }.sorted { pos[key($0)]! < pos[key($1)]! }
-    }
-
-    /// 只重排一级，其余原样：拖完排序时用，不用把整棵树按全部顺序再排一遍。只往这一级所在的那条路径上走
-    static func apply(_ dirs: [EchoDir], group: String, keys: [String]) -> [EchoDir] {
-        if group == "/" { return sorted(dirs, keys, key: \.path) }
-        return dirs.map { d in
-            if d.path == group { return EchoDir(path: d.path, name: d.name, children: sorted(d.children, keys, key: \.path), sessions: d.sessions) }
-            let base = d.path.hasSuffix("/") ? d.path : d.path + "/"
-            guard group.hasPrefix(base) else { return d }
-            return EchoDir(path: d.path, name: d.name, children: apply(d.children, group: group, keys: keys), sessions: d.sessions)
-        }
-    }
-
-    /// 把 moving 这几项挪到 target 前面（after 为真时后面），其余相对顺序不变；返回整组新顺序
-    static func move(_ keys: [String], moving: [String], to target: String, after: Bool) -> [String] {
-        let set = Set(moving)
-        guard !set.contains(target) else { return keys }
-        var rest = keys.filter { !set.contains($0) }
-        guard let i = rest.firstIndex(of: target) else { return keys }
-        rest.insert(contentsOf: keys.filter { set.contains($0) }, at: after ? i + 1 : i)
-        return rest
+        return roots.values.flatMap { build($0, prefix: "") }.sorted(by: byLast)
     }
 }
 

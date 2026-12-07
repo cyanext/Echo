@@ -15,11 +15,24 @@ extension EchoTests {
             EchoState.shared.sessions = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
             EchoState.shared.collections = EchoCollections.load(URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
             EchoState.shared.lastSuccess = Date(timeIntervalSinceNow: -600)   // 底部写「10 分钟前备份」
+            if ProcessInfo.processInfo.environment["ECHO_SHOT_TRASH"] != nil {   // 左栏换成最近删除：拿前 5 个会话当删掉的
+                EchoState.shared.recent = EchoState.shared.sessions.prefix(5).enumerated().map { i, s in
+                    EchoTrashed(s, undo: .init(moves: [], record: nil, entries: [:]), at: Date(timeIntervalSinceNow: -Double(i) * 50_000 - 600))
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { EchoState.shared.showTrash += 1 }
+            }
             if let id = ProcessInfo.processInfo.environment["ECHO_SHOT_OPEN"] {   // 打开这个会话（左栏显示选中）
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { EchoState.shared.openSessionID = id }
             }
             let env = ProcessInfo.processInfo.environment   // 窗口大小，默认 1100×720
             view = AnyView(EchoBrowserView().environmentObject(EchoState.shared).frame(width: Double(env["ECHO_SHOT_W"] ?? "") ?? 1100, height: Double(env["ECHO_SHOT_H"] ?? "") ?? 720))
+        case "tip":   // 悬停提示的几种样子：一行、几台电脑、文件夹已不存在、长路径折行
+            view = AnyView(VStack(alignment: .leading, spacing: 16) {
+                ForEach([["~/code/回响"],
+                         ["~/文档/示例客户/项目 A", "来自 Mac mini、MacBook Air"],
+                         ["文件夹已不存在", "~/Desktop/项目代码/旧项目", "右键「找到新位置…」把会话移过去"],
+                         ["~/文档/示例客户/项目 A/02 二期项目/02 项目文档/1.地图/代码文件-录入工具"]], id: \.self) { EchoTipCard(lines: $0) }
+            }.padding(24).frame(width: 420, alignment: .leading).background(EchoColor.side))
         case "menubar-icon":   // 菜单栏图标的三种样子：平常、正在备份、出了问题，放大 4 倍，浅色菜单栏上一排、深色一排
             view = AnyView(VStack(spacing: 0) {
                 ForEach([false, true], id: \.self) { dark in

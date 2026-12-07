@@ -25,7 +25,8 @@ extension EchoBrowserView {
     /// 删除确认：原会话在本机的和备份一起移走，不在的（清理了、在另一台电脑上）只移回响的备份。
     /// 统计数据默认留在总览里，勾选「同时删除统计数据」才删（三个按钮看不懂，改成勾选）。
     /// SwiftUI 的 alert 放不了勾选框，用 NSAlert 的勾选框（suppressionButton）
-    /// folder：从目录右键删除时是目录名，确认框写清删的是这个目录下的会话、文件夹本身不删
+    /// folder：从目录右键删除时是目录名，确认框写清删的是这个目录下的会话、文件夹本身不删。
+    /// 确认框里还有「彻底删除」：照样先移到废纸篓，再从废纸篓里删掉，不进最近删除、不能撤销
     func confirmDelete(_ list: [EchoSession], folder: String? = nil) {
         guard !list.isEmpty else { return }
         let local = list.filter { EchoRename.originalURL(for: $0) != nil }.count
@@ -39,16 +40,19 @@ extension EchoBrowserView {
             + (local == list.count ? "原会话和备份将移到废纸篓，可从废纸篓恢复。"
             : local == 0 ? "原会话已不在本机，仅移除备份，可从废纸篓恢复。"
             : "其中 \(local) 个原会话在本机，将与备份一起移到废纸篓，其余仅移除备份。可从废纸篓恢复。")
+            + "点「彻底删除」直接删掉，无法恢复。"
         a.addButton(withTitle: "移到废纸篓")
         a.addButton(withTitle: "取消")
+        a.addButton(withTitle: "彻底删除").hasDestructiveAction = true
         a.showsSuppressionButton = true
         a.suppressionButton?.title = "同时删除统计数据"
         a.suppressionButton?.state = .off
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let r = a.runModal()
+        guard r == .alertFirstButtonReturn || r == .alertThirdButtonReturn else { return }
         let keepStats = a.suppressionButton?.state != .on
         picked = []
         if list.contains(where: { $0.id == sessionID }) { sessionID = nil }
-        do { try state.delete(list, keepStats: keepStats) } catch { editError = error.localizedDescription }
+        do { try state.delete(list, keepStats: keepStats, purge: r == .alertThirdButtonReturn) } catch { editError = error.localizedDescription }
     }
 
     /// 挪会话：先算好新位置，挪完当前打开的会话跟过去；有错只报错（带上挪成了几个），全成了提示恢复命令

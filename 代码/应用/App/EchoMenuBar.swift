@@ -1,4 +1,4 @@
-// 菜单栏图标：常驻菜单栏，看备份状态；点开有立即备份、打开回响、全局搜索、最近会话、设置、检查更新、退出。
+// 菜单栏图标：常驻菜单栏，看备份状态；点开有立即备份、打开回响、全局搜索、最近会话、最近删除、设置、检查更新、退出。
 // 设置「通用 → 显示图标」能选只在菜单栏或只在程序坞；只在菜单栏时窗口从菜单栏打开，开着窗口时和普通应用一样有顶部菜单栏、
 // 程序坞图标，⌘Tab 能切到（macOS 不给程序坞里没有的应用显示顶部菜单栏），窗口全关后程序坞和 ⌘Tab 里没有回响。
 import AppKit
@@ -7,6 +7,10 @@ import Combine
 @MainActor
 final class EchoMenuBar: NSObject, NSMenuDelegate {
     static let shared = EchoMenuBar()
+    /// 「最近删除」：没删过的会话（或废纸篓清倒了）时灰掉
+    static let recentTag = 7101
+    /// 「最近会话」：菜单打开前填子菜单，这里和顶部菜单栏「窗口」里各一个
+    static let sessionsTag = 7102
     private var item: NSStatusItem?
     private var watch: AnyCancellable?
     private var spin: Timer?
@@ -14,7 +18,6 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let status = NSMenuItem()
     private let today = NSMenuItem()
-    private let recent = NSMenuItem(title: "最近会话", action: nil, keyEquivalent: "")
     private var backup: NSMenuItem?
     /// 状态行能点时点了去哪：备份失败去设置「通用」改备份位置，Claude Code 会删会话去「存储」
     private var fix: EchoSettingsView.Page?
@@ -91,11 +94,11 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
         backup = b
         menu.addItem(b)
         menu.addItem(EchoAction.item("打开回响", "0") { EchoWindows.showBrowser() })
-        let f = EchoAction.item("全局搜索…", "f") { EchoWindows.showSearch() }
-        f.keyEquivalentModifierMask = [.command, .option]
-        menu.addItem(f)
-        recent.submenu = NSMenu()
-        menu.addItem(recent)
+        menu.addItem(Self.searchItem())
+        menu.addItem(Self.recentSessionsItem())
+        let del = EchoAction.item("最近删除", "") { EchoWindows.showRecentDeleted() }
+        del.tag = Self.recentTag
+        menu.addItem(del)
         menu.addItem(.separator())
         menu.addItem(EchoAction.item("设置…", ",") { EchoWindows.showSettings() })
         menu.addItem(EchoAction.item("检查更新…", "") { EchoUpdate.shared.check(manual: true) })
@@ -141,19 +144,35 @@ final class EchoMenuBar: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ m: NSMenu) {
         let s = EchoState.shared
+        s.recent = EchoRecentDeleted.load()   // 废纸篓清倒了的去掉
+        m.item(withTag: Self.recentTag)?.isEnabled = !s.recent.isEmpty   // 这个菜单不自动启用，这里直接设
         // 开机自动启动、当天已备份过时会话列表还没读：先读一次，读完状态行跟着更新
         if s.sessions.isEmpty, !s.scanning { s.reloadSessions() }
-        updateStatus()
-        let sub = recent.submenu ?? NSMenu()
-        sub.removeAllItems()
-        for x in EchoMenuText.recent(s.sessions) {
-            let i = NSMenuItem(title: EchoMenuText.title(x), action: #selector(openRecent(_:)), keyEquivalent: "")
-            i.target = self
-            i.representedObject = x.id
-            i.toolTip = x.projectPath
-            sub.addItem(i)
+        if m === menu { updateStatus() }
+        if let recent = m.item(withTag: Self.sessionsTag), let sub = recent.submenu {
+            sub.removeAllItems()
+            for x in EchoMenuText.recent(s.sessions) {
+                let i = NSMenuItem(title: EchoMenuText.title(x), action: #selector(openRecent(_:)), keyEquivalent: "")
+                i.target = self
+                i.representedObject = x.id
+                i.toolTip = x.projectPath
+                sub.addItem(i)
+            }
+            recent.isEnabled = !sub.items.isEmpty
         }
-        recent.isEnabled = !sub.items.isEmpty
+    }
+
+    static func recentSessionsItem() -> NSMenuItem {
+        let i = NSMenuItem(title: "最近会话", action: nil, keyEquivalent: "")
+        i.tag = sessionsTag
+        i.submenu = NSMenu()
+        return i
+    }
+
+    static func searchItem() -> NSMenuItem {
+        let f = EchoAction.item("全局搜索…", "f") { EchoWindows.showSearch() }
+        f.keyEquivalentModifierMask = [.command, .option]
+        return f
     }
 
     @objc private func fixStatus() {
