@@ -43,7 +43,7 @@ struct EchoAntigravityProvider: EchoProvider {
         let gemini = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".gemini")
         return FileManager.default.fileExists(atPath: gemini.path) ? gemini.appendingPathComponent("config/skills/ech") : nil
     }
-    var backupEnabled: Bool { EchoPrefs.backupAntigravity }
+    var backupPrefKey: String { "backupAntigravity" }
 
     func items(from root: URL?) throws -> [EchoBackup.Item] {
         EchoAntigravity.items(roots: root.map { [$0] } ?? Self.allOrigins)

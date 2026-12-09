@@ -113,6 +113,7 @@ final class EchoState: ObservableObject {
                 // 本机仓库的提交记录写进备份，另一台电脑的总览和 ech list 也算得上（只读仓库）
                 if let fresh { EchoGitLog.write(EchoGitLog.dirs(fresh.0.sessions)) }
             }
+            let settled = fresh
             await MainActor.run {
                 let s = EchoState.shared
                 s.running = false
@@ -126,7 +127,7 @@ final class EchoState: ObservableObject {
                 case .failure(let e):
                     s.error = e.localizedDescription
                 }
-                if let fresh { s.apply(fresh.0, waitIndex: fresh.1, collections: fresh.2) } else { s.reloadSessions() }
+                if let settled { s.apply(settled.0, waitIndex: settled.1, collections: settled.2) } else { s.reloadSessions() }
             }
         }
     }

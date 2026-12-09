@@ -1795,24 +1795,13 @@ enum EchoTests {
             if let savedName { d.set(savedName, forKey: "computerName") } else { d.removeObject(forKey: "computerName") }
             EchoPrefs.migrated = savedStep
         }
-        EchoPrefs.backupRoot = mac
+        EchoPrefs.backupRoot = r
         EchoPrefs.computerName = "本机"
-        check(EchoMigrate.nestedRoot(trash: { try fm.removeItem(at: $0) }), "升级转换：多套一层的应能做完")
-        check(EchoPrefs.backupRoot.path == r.path, "升级转换：备份位置改回上一级，实际 \(EchoPrefs.backupRoot.path)")
-        let p = mac.appendingPathComponent("claude/projects/-p")
-        check(fm.fileExists(atPath: p.appendingPathComponent("s3.jsonl").path), "升级转换：只在多套那层的会话挪回来")
-        check((try? String(contentsOf: p.appendingPathComponent("s1.jsonl"), encoding: .utf8))?.contains("新") == true, "升级转换：两边都有的会话留新的")
-        check(fm.fileExists(atPath: p.appendingPathComponent("s2.jsonl").path), "升级转换：只在本机的会话不动")
-        check(!fm.fileExists(atPath: nested.path), "升级转换：都挪回来后多套的那层移到废纸篓")
-        check(Set(EchoDeleted.load(mac).map(\.sid)) == ["a", "b"], "升级转换：已删除统计合到一起")
-        check(EchoMoved.load(mac.appendingPathComponent("claude")) == ["s1": "/x", "s3": "/y"], "升级转换：移动记录合到一起")
-        check((try? String(contentsOf: mac.appendingPathComponent("备份日志.jsonl"), encoding: .utf8)) == "{\"a\":1}\n{\"b\":2}\n", "升级转换：备份日志接在后面")
-        let list = EchoLibrary.scan(backupRoot: r)
-        check(list.map(\.computer) == ["本机", "本机", "本机"] && Set(list.map(\.sessionId)) == ["s1", "s2", "s3"], "升级转换：改对后三个会话都在「本机」下，实际 \(list.map { $0.computer + "/" + $0.sessionId })")
-        // 记做到第几步：做完的不再做，没做完的停在那一步
+        // 记做到第几步：做完的不再做，新装（没备份过）从 removedUpTo 接着做到最后一步
         EchoPrefs.migrated = 0
-        EchoMigrate.runPending()
-        check(EchoPrefs.migrated == EchoMigrate.steps.last?.id && EchoPrefs.backupRoot.path == r.path, "升级转换：做完应记下做到最后一步")
+        let msg = EchoMigrate.runPending()
+        check(msg == nil && EchoPrefs.migrated == EchoMigrate.steps.last?.id && EchoPrefs.backupRoot.path == r.path, "升级转换：做完应记下做到最后一步")
+        check(EchoMigrate.removedUpTo == 1 && !EchoMigrate.bridge.isEmpty, "升级转换：已删掉到期的第 1 步，应标明 removedUpTo 与中间版")
         check(EchoMigrate.steps.allSatisfy { $0.id > EchoMigrate.removedUpTo } && EchoMigrate.steps.map(\.id) == Array((EchoMigrate.removedUpTo + 1)...(EchoMigrate.removedUpTo + EchoMigrate.steps.count)),
               "升级转换：留着的步骤编号应接着删掉的往下排")
         // 删掉前 3 步以后：用过的旧电脑挡下（要先装中间版），新装的直接当作做过了，做过的照常
@@ -2382,12 +2371,15 @@ enum EchoTests {
         check(!agyCaps.canRename && !agyCaps.canSyncLocal && !agyCaps.canHandoff && !agyCaps.canMoveOrigin && !agyCaps.canDeleteOrigin && !agyCaps.canAutoCleanOrigin && !agyCaps.writesSessionFile && agyCaps.hasExternalIndex && agyCaps.supportsSharedIndex && agyCaps.shortIDLength == 8 && agyCaps.envSessionIDKey == "ANTIGRAVITY_CONVERSATION_ID",
               "Antigravity 能力字段不对：\(agyCaps)")
 
-        // 公共层文件不应直接按供应商枚举写 case 分支
+        // 公共层与设置页不应直接按供应商枚举写 case 分支；设置页不应再按供应商写死来源卡片
         let appDir = fixture.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
-        for name in ["EchoBackupJob.swift", "EchoRename.swift", "EchoDelete.swift", "EchoStorage.swift", "EchoBranch.swift", "EchoLibrary.swift"] {
+        for name in ["EchoBackupJob.swift", "EchoRename.swift", "EchoDelete.swift", "EchoStorage.swift", "EchoBranch.swift", "EchoLibrary.swift", "EchoMove.swift", "EchoSettings.swift"] {
             let text = try String(contentsOf: appDir.appendingPathComponent(name), encoding: .utf8)
             check(!text.contains("case .codex:") && !text.contains("case .claude:") && !text.contains("case .antigravity:"), "公共层 \(name) 不应直接按供应商枚举写 case 分支")
         }
+        let settingsText = try String(contentsOf: appDir.appendingPathComponent("EchoSettings.swift"), encoding: .utf8)
+        check(!settingsText.contains("@AppStorage(\"backupCodex\")") && !settingsText.contains("@AppStorage(\"backupAntigravity\")") && settingsText.contains("ForEach(EchoProviders.all"), "设置页来源列表应由 EchoProviders.all 驱动，不应硬编码各家开关")
+        check(EchoProviders.all.allSatisfy { !$0.backupPrefKey.isEmpty }, "每个供应商应声明 backupPrefKey")
 
         // EchoCLI 的 --app 参数应从登记表动态生成
         let wantApp = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")

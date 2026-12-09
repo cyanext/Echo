@@ -52,6 +52,11 @@ protocol EchoProvider {
     /// 配套 ech skill 安装路径（本机未安装时返回 nil）
     var skillDir: URL? { get }
 
+    /// 备份与自动清理在 UserDefaults 中的键名（兼容历史设置键）
+    var backupPrefKey: String { get }
+    var autoDeletePrefKey: String? { get }
+    var autoDeleteDaysPrefKey: String? { get }
+
     /// 备份开关（读写 EchoPrefs）
     var backupEnabled: Bool { get }
 
@@ -80,17 +85,23 @@ protocol EchoProvider {
 
     // MARK: 4. 删除、自动清理与移动
     func deletePaths(for session: EchoSession, original: URL?, isMine: Bool) -> EchoDelete.Paths
+    func autoDeleteCandidates(appDir: URL, days: Int) -> [EchoAutoDelete.Candidate]
     func autoDeleteIfOn(appDir: URL) -> (count: Int, bytes: Int64)?
     func moveOriginSessions(_ list: [EchoSession], to dir: String, backupFirst: Bool) -> (done: [EchoSession], error: Error?)
     func backupOriginDBOnce()
 }
 
 extension EchoProvider {
+    var autoDeletePrefKey: String? { nil }
+    var autoDeleteDaysPrefKey: String? { nil }
+    var backupEnabled: Bool { EchoPrefs.isBackupEnabled(source) }
+
     func loadExternalMeta(appDir: URL) -> [String: EchoExternalMeta] {
         loadTitles(appDir: appDir).mapValues { EchoExternalMeta(title: $0) }
     }
 
     func exportExternalIndex(from root: URL?, to appDir: URL) {}
+    func autoDeleteCandidates(appDir: URL, days: Int) -> [EchoAutoDelete.Candidate] { [] }
 }
 
 /// 回响能备份的应用标识。具体行为和能力委托给 EchoProviders 登记的适配器

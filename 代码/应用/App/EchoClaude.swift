@@ -32,7 +32,9 @@ struct EchoClaudeProvider: EchoProvider {
     var resumeCommand: String { "claude --resume" }
     var isInstalled: Bool { true }
     var skillDir: URL? { URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/skills/ech") }
-    var backupEnabled: Bool { EchoPrefs.backupClaude }
+    var backupPrefKey: String { "backupClaude" }
+    var autoDeletePrefKey: String? { "autoDelete" }
+    var autoDeleteDaysPrefKey: String? { "autoDeleteDays" }
 
     func items(from root: URL?) throws -> [EchoBackup.Item] {
         try EchoBackup.claudeItems(root ?? origin)
@@ -120,6 +122,10 @@ struct EchoClaudeProvider: EchoProvider {
         return EchoDelete.Paths(original: original, backup: session.url, record: isMine ? record : nil, rel: rel)
     }
 
+    func autoDeleteCandidates(appDir: URL, days: Int) -> [EchoAutoDelete.Candidate] {
+        EchoAutoDelete.candidates(source: origin, computerDir: appDir, days: days)
+    }
+
     func autoDeleteIfOn(appDir: URL) -> (count: Int, bytes: Int64)? {
         let res = EchoBackupJob.autoDeleteIfOn(appDir)
         let n = EchoHandoff.cleanup()   // 交接副本：另一台接手了、或放了 30 天的移走
@@ -128,7 +134,24 @@ struct EchoClaudeProvider: EchoProvider {
     }
 
     func moveOriginSessions(_ list: [EchoSession], to dir: String, backupFirst: Bool) -> (done: [EchoSession], error: Error?) {
-        EchoMove.moveClaudeSessions(list, to: dir)
+        let root = EchoPrefs.backupRoot
+        var done: [EchoSession] = [], firstError: Error?, moves: [String: String] = [:], keys: [String: String] = [:]
+        for s in list {
+            do {
+                guard let p = EchoMove.paths(for: s, to: dir) else { throw EchoMove.fail("「\(s.meta.title)」在 \(s.computer) 上，请在该电脑上移动") }
+                try EchoMove.move(p, sessionId: s.sessionId)
+                moves[s.sessionId] = dir
+                keys[EchoCollections.key(s, root: root)] = EchoCollections.key(p.newBackup, root: root)
+                done.append(s)
+            } catch { firstError = firstError ?? error }
+        }
+        try? EchoMoved.add(moves, EchoPrefs.claudeDir)
+        if !keys.isEmpty {
+            let cols = EchoCollections.load(root)
+            let updated = cols.map { c in EchoCollection(id: c.id, title: c.title, members: c.members.map { keys[$0] ?? $0 }, created: c.created) }
+            if updated != cols { try? EchoCollections.save(updated, root) }
+        }
+        return (done, firstError)
     }
 
     func backupOriginDBOnce() {}

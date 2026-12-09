@@ -77,15 +77,30 @@ enum EchoPrefs {
     static var backupHours: Int { get { int("backupHours", 1) } set { d.set(newValue, forKey: "backupHours") } }
     /// 主题：system 跟随系统、light 浅色、dark 深色。左栏、设置和网页一起变：网页的深色跟着窗口的外观走
     static var theme: String { get { d.string(forKey: "theme") ?? "system" } set { d.set(newValue, forKey: "theme") } }
-    /// 来源卡片上的勾：备不备份 Claude Code 的会话
-    static var backupClaude: Bool { get { d.object(forKey: "backupClaude") == nil ? true : d.bool(forKey: "backupClaude") } set { d.set(newValue, forKey: "backupClaude") } }
-    /// 备不备份 Codex 的会话（默认开；本机没有 ~/.codex/sessions 时不起作用）
+    /// 统一按供应商读写备份与自动清理开关（底层保留各家原有 UserDefaults 键，不丢已有配置）
+    static func isBackupEnabled(_ s: EchoSource) -> Bool {
+        let k = s.provider.backupPrefKey
+        return d.object(forKey: k) == nil ? true : d.bool(forKey: k)
+    }
+    static func setBackupEnabled(_ s: EchoSource, _ on: Bool) { d.set(on, forKey: s.provider.backupPrefKey) }
+
+    static func isAutoDeleteEnabled(_ s: EchoSource) -> Bool {
+        guard let k = s.provider.autoDeletePrefKey else { return false }
+        return d.object(forKey: k) == nil ? true : d.bool(forKey: k)
+    }
+    static func autoDeleteDays(for s: EchoSource) -> Int {
+        guard let k = s.provider.autoDeleteDaysPrefKey else { return 30 }
+        return int(k, 30)
+    }
+
+    /// 来源卡片上的勾：保留属性别名兼容已有调用
+    static var backupClaude: Bool { get { isBackupEnabled(.claude) } set { setBackupEnabled(.claude, newValue) } }
     static var autoUpdate: Bool { get { d.object(forKey: "autoUpdate") == nil ? true : d.bool(forKey: "autoUpdate") } set { d.set(newValue, forKey: "autoUpdate") } }
     /// 图标显示在哪：both 程序坞和菜单栏（默认）、menubar 只在菜单栏、dock 只在程序坞。改了调 EchoMenuBar.apply()
     static var iconPlace: String { get { d.string(forKey: "iconPlace") ?? "both" } set { d.set(newValue, forKey: "iconPlace") } }
-    static var backupCodex: Bool { get { d.object(forKey: "backupCodex") == nil ? true : d.bool(forKey: "backupCodex") } set { d.set(newValue, forKey: "backupCodex") } }
-    static var backupAntigravity: Bool { get { d.object(forKey: "backupAntigravity") == nil ? true : d.bool(forKey: "backupAntigravity") } set { d.set(newValue, forKey: "backupAntigravity") } }
-    static var hasCodex: Bool { FileManager.default.fileExists(atPath: EchoBackup.codexSource.appendingPathComponent("sessions").path) }
+    static var backupCodex: Bool { get { isBackupEnabled(.codex) } set { setBackupEnabled(.codex, newValue) } }
+    static var backupAntigravity: Bool { get { isBackupEnabled(.antigravity) } set { setBackupEnabled(.antigravity, newValue) } }
+    static var hasCodex: Bool { EchoSource.codex.provider.isInstalled }
     /// 这次要备份的应用和各自的备份文件夹
     static var enabledSources: [(EchoSource, URL)] {
         EchoProviders.all.filter { $0.isInstalled && $0.backupEnabled }.map { ($0.source, EchoLayout.dir(computerDir, $0.source)) }

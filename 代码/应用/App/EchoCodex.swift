@@ -34,7 +34,9 @@ struct EchoCodexProvider: EchoProvider {
     var skillDir: URL? {
         FileManager.default.fileExists(atPath: origin.path) ? origin.appendingPathComponent("skills/ech") : nil
     }
-    var backupEnabled: Bool { EchoPrefs.backupCodex }
+    var backupPrefKey: String { "backupCodex" }
+    var autoDeletePrefKey: String? { "autoDeleteCodex" }
+    var autoDeleteDaysPrefKey: String? { "autoDeleteCodexDays" }
 
     func items(from root: URL?) throws -> [EchoBackup.Item] {
         EchoBackup.codexItems(root ?? origin)
@@ -127,6 +129,10 @@ struct EchoCodexProvider: EchoProvider {
         return EchoDelete.Paths(original: original, backup: session.url, record: isMine ? codexDir.appendingPathComponent("备份记录.json") : nil, rel: rel)
     }
 
+    func autoDeleteCandidates(appDir: URL, days: Int) -> [EchoAutoDelete.Candidate] {
+        EchoAutoDelete.codexCandidates(source: origin, dir: appDir, days: days)
+    }
+
     func autoDeleteIfOn(appDir: URL) -> (count: Int, bytes: Int64)? {
         EchoBackupJob.autoDeleteCodexIfOn(appDir)
     }
@@ -137,5 +143,68 @@ struct EchoCodexProvider: EchoProvider {
 
     func backupOriginDBOnce() {
         try? EchoCodexMove.backupOnce()
+    }
+}
+
+/// 移动 Codex 的会话：Codex 的会话文件按日期存，所在文件夹记在 ~/.codex/state_5.sqlite 的 threads.cwd，
+/// Codex 的侧栏、codex resume 都按它归文件夹。只改这一列，改前把整个数据库备份到回响的支持目录（留最近 10 份）；
+/// 会话文件一行不动，回响按移动记录（codex/移动记录.json）显示新文件夹。2 分钟内还在写的、不在本机的不动
+enum EchoCodexMove {
+    static var db: URL { EchoBackup.codexSource.appendingPathComponent("state_5.sqlite") }
+    static var backups: URL { EchoLibrary.supportDir.appendingPathComponent("Codex 数据库备份") }
+
+    static func move(_ list: [EchoSession], to dir: String, db: URL = db, backups: URL = backups, movedDir: URL = EchoPrefs.codexDir,
+                     backupFirst: Bool = true,
+                     original: (EchoSession) -> URL? = { EchoRename.originalURL(for: $0) }) -> (done: [EchoSession], error: Error?) {
+        guard !list.isEmpty else { return ([], nil) }
+        var done: [EchoSession] = [], firstError: Error?
+        let ok = list.filter { s in
+            guard let o = original(s) else { firstError = firstError ?? EchoMove.fail("「\(s.meta.title)」不在本机，无法移动"); return false }
+            if EchoRename.isActive(o) { firstError = firstError ?? EchoMove.fail("「\(s.meta.title)」正在使用，请结束后重试"); return false }
+            return true
+        }
+        guard !ok.isEmpty else { return ([], firstError) }
+        do {
+            guard FileManager.default.fileExists(atPath: db.path) else { throw EchoMove.fail("找不到 Codex 的会话记录") }
+            let conn = try EchoDB(db, create: false)
+            if backupFirst { try backup(conn, to: backups) }
+            try conn.exec("BEGIN IMMEDIATE")
+            var moves: [String: String] = [:]
+            do {
+                let st = try conn.prepare("UPDATE threads SET cwd = ? WHERE id = ?")
+                for s in ok {
+                    try st.bind([dir, s.sessionId])
+                    _ = try st.step()
+                    if conn.changes == 1 { moves[s.sessionId] = dir; done.append(s) }
+                    else { firstError = firstError ?? EchoMove.fail("Codex 中没有「\(s.meta.title)」的记录") }
+                }
+                try conn.exec("COMMIT")
+            } catch {
+                try? conn.exec("ROLLBACK")
+                throw error
+            }
+            do { try EchoMoved.add(moves, movedDir) } catch { firstError = firstError ?? error }
+        } catch {
+            done = []
+            firstError = error
+        }
+        return (done, firstError)
+    }
+
+    static func backupOnce(db: URL = db, backups: URL = backups) throws {
+        guard FileManager.default.fileExists(atPath: db.path) else { return }
+        try backup(try EchoDB(db, create: false), to: backups)
+    }
+
+    static func backup(_ conn: EchoDB, to dir: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = f.string(from: Date())
+        var out = dir.appendingPathComponent("state_5-\(stamp).sqlite"), n = 1
+        while fm.fileExists(atPath: out.path) { n += 1; out = dir.appendingPathComponent("state_5-\(stamp)-\(n).sqlite") }
+        try conn.exec("VACUUM INTO '\(out.path.replacingOccurrences(of: "'", with: "''"))'")
+        let all = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "sqlite" }
+        for u in all.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(10) { try? fm.removeItem(at: u) }
     }
 }

@@ -210,7 +210,7 @@ enum EchoTime {
 
     /// 今天 14:05；11月18日 14:05；2025年3月2日
     /// 左栏每行都调，格式器建一次反复用（每次新建很慢，拖动排序后重画会卡）
-    nonisolated(unsafe) private static let shortFormats: [DateFormatter] = ["今天 HH:mm", "昨天 HH:mm", "M月d日 HH:mm", "yyyy年M月d日"].map {
+    private static let shortFormats: [DateFormatter] = ["今天 HH:mm", "昨天 HH:mm", "M月d日 HH:mm", "yyyy年M月d日"].map {
         let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN"); f.dateFormat = $0; return f
     }
 

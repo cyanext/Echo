@@ -304,9 +304,8 @@ final class EchoStorageModel: ObservableObject {
     @Published var backup: EchoStorage.Backup?
     @Published var origins: [EchoSource: (sessions: Int, bytes: Int64)] = [:]
     @Published var loadedSources: Set<EchoSource> = []
-    @Published var codexAutoDelete: (count: Int, bytes: Int64)?
+    @Published var autoDeletes: [EchoSource: (count: Int, bytes: Int64)] = [:]
     @Published var freeable: Int64?
-    @Published var autoDelete: (count: Int, bytes: Int64)?
     @Published var cleaning = false
     @Published var claudeCleanupDays = EchoClaudeSettings.cleanupDays()
     @Published var error: String?
@@ -343,16 +342,19 @@ final class EchoStorageModel: ObservableObject {
     }
 
     func countAutoDelete() {
-        autoDelete = nil
-        codexAutoDelete = nil
-        let dir = EchoPrefs.claudeDir, days = EchoPrefs.autoDeleteDays, cdir = EchoPrefs.codexDir, cdays = EchoPrefs.autoDeleteCodexDays
+        autoDeletes = [:]
+        let comp = EchoPrefs.computerDir
+        let jobs = EchoProviders.all.filter(\.caps.canAutoCleanOrigin).map { p in
+            (p, EchoLayout.dir(comp, p.source), EchoPrefs.autoDeleteDays(for: p.source))
+        }
         Task.detached(priority: .utility) {
-            let list = EchoAutoDelete.candidates(source: EchoBackup.source, computerDir: dir, days: days)
-            let cx = EchoAutoDelete.codexCandidates(source: EchoBackup.codexSource, dir: cdir, days: cdays)
-            await MainActor.run {
-                self.autoDelete = (list.count, list.reduce(0) { $0 + $1.bytes })
-                self.codexAutoDelete = (cx.count, cx.reduce(0) { $0 + $1.bytes })
+            var res: [EchoSource: (count: Int, bytes: Int64)] = [:]
+            for (p, appDir, days) in jobs {
+                let list = p.autoDeleteCandidates(appDir: appDir, days: days)
+                res[p.source] = (list.count, list.reduce(0) { $0 + $1.bytes })
             }
+            let finalRes = res
+            await MainActor.run { self.autoDeletes = finalRes }
         }
     }
 
@@ -400,16 +402,9 @@ struct EchoStorageSettings: View {
     }
 }
 
-/// 来源：一个应用一张卡片（Claude Code、Codex、Antigravity，WorkBuddy 暂无本地会话、灰着），支持自动清理的应用把清理选项接在卡片里
+/// 来源：按 EchoProviders.all 与 Caps 动态渲染各应用卡片，支持自动清理的应用把清理选项接在卡片里
 struct EchoSourcesBlock: View {
     @ObservedObject var model: EchoStorageModel
-    @AppStorage("backupClaude") private var on = true
-    @AppStorage("autoDelete") private var autoDelete = true
-    @AppStorage("autoDeleteDays") private var days = 30
-    @AppStorage("backupCodex") private var codexOn = true
-    @AppStorage("autoDeleteCodex") private var codexAutoDelete = true
-    @AppStorage("autoDeleteCodexDays") private var codexDays = 30
-    @AppStorage("backupAntigravity") private var antigravityOn = true
     /// 首次设置里：只画卡片头（第 3 步）或带清理选项（第 4 步），Claude 的自动清理用开关，点「完成」时才改
     var onboarding = false
     var showCleanup = true
@@ -418,65 +413,89 @@ struct EchoSourcesBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !onboarding { EchoBlockHeader(title: "来源", sum: "勾选要备份的应用") }
-            EchoSourceCard(icon: "claude", name: EchoSource.claude.title, meta: meta(model.origins[.claude], .claude), on: $on) {
-                if showCleanup && EchoSource.claude.caps.canAutoCleanOrigin { cleanup }
-            }
-            if model.loadedSources.contains(.codex) && model.origins[.codex] == nil {
-                EchoSourceCard(icon: "codex", name: EchoSource.codex.title, meta: "暂无本地会话", on: .constant(false), enabled: false) {}
-            } else {
-                EchoSourceCard(icon: "codex", name: EchoSource.codex.title, meta: meta(model.origins[.codex], .codex), on: $codexOn) {
-                    if showCleanup && EchoSource.codex.caps.canAutoCleanOrigin { codexCleanup }
-                }
-            }
-            if model.loadedSources.contains(.antigravity) && model.origins[.antigravity] == nil {
-                EchoSourceCard(icon: "antigravity", name: EchoSource.antigravity.title, meta: "暂无本地会话", on: .constant(false), enabled: false) {}
-            } else {
-                EchoSourceCard(icon: "antigravity", name: EchoSource.antigravity.title, meta: meta(model.origins[.antigravity], .antigravity), on: $antigravityOn) {
-                    // canAutoCleanOrigin == false：首期对原库严格只读，不展示自动清理原会话开关
-                    if showCleanup && EchoSource.antigravity.caps.canAutoCleanOrigin { EmptyView() }
-                }
+            ForEach(EchoProviders.all, id: \.source) { p in
+                EchoProviderSourceRow(
+                    provider: p,
+                    model: model,
+                    onboarding: onboarding,
+                    showCleanup: showCleanup,
+                    closeClaude: closeClaude
+                )
             }
             EchoSourceCard(icon: "workbuddy", scale: 0.86, name: "WorkBuddy", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
         }
     }
+}
 
-    private func meta(_ c: (sessions: Int, bytes: Int64)?, _ app: EchoSource) -> String {
+/// 单个供应商来源卡片：用 @AppStorage 绑定该供应商的配置键，按 Caps 决定是否渲染自动清理与原生清理提示
+private struct EchoProviderSourceRow: View {
+    let provider: any EchoProvider
+    @ObservedObject var model: EchoStorageModel
+    let onboarding: Bool
+    let showCleanup: Bool
+    let closeClaude: Binding<Bool>?
+
+    @AppStorage private var on: Bool
+    @AppStorage private var autoDelete: Bool
+    @AppStorage private var days: Int
+
+    init(provider: any EchoProvider, model: EchoStorageModel, onboarding: Bool, showCleanup: Bool, closeClaude: Binding<Bool>?) {
+        self.provider = provider
+        self.model = model
+        self.onboarding = onboarding
+        self.showCleanup = showCleanup
+        self.closeClaude = closeClaude
+        _on = AppStorage(wrappedValue: true, provider.backupPrefKey)
+        _autoDelete = AppStorage(wrappedValue: true, provider.autoDeletePrefKey ?? "_unused_autodel_\(provider.source.rawValue)")
+        _days = AppStorage(wrappedValue: 30, provider.autoDeleteDaysPrefKey ?? "_unused_days_\(provider.source.rawValue)")
+    }
+
+    private var unavailable: Bool {
+        // 默认装机即有的应用（如 Claude）即使 0 会话也保持可勾选，其余应用扫完无本地会话时灰显
+        !provider.caps.hasCleanupSetting && model.loadedSources.contains(provider.source) && model.origins[provider.source] == nil
+    }
+
+    var body: some View {
+        if unavailable {
+            EchoSourceCard(icon: provider.source.rawValue, name: provider.display.title, meta: "暂无本地会话", on: .constant(false), enabled: false) {}
+        } else {
+            EchoSourceCard(icon: provider.source.rawValue, name: provider.display.title, meta: meta(model.origins[provider.source]), on: $on) {
+                if showCleanup && provider.caps.canAutoCleanOrigin {
+                    VStack(alignment: .leading, spacing: 0) {
+                        autoClean
+                        if provider.caps.hasCleanupSetting {
+                            claudeCleanup.padding(.top, 8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func meta(_ c: (sessions: Int, bytes: Int64)?) -> String {
         guard let c else { return "正在统计…" }
-        let msgs = model.backup.map { "\(($0.messagesBy[app] ?? 0).formatted()) 条消息 · " } ?? ""
+        let msgs = model.backup.map { "\(($0.messagesBy[provider.source] ?? 0).formatted()) 条消息 · " } ?? ""
         return "\(c.sessions) 个会话 · \(msgs)\(EchoStorage.size(c.bytes))"
     }
 
-    /// 自动清理的开关、期限、会清理几个：Claude、Codex 共用一个样子（「清理」不写「删除」）
-    @ViewBuilder private func autoClean(_ on: Binding<Bool>, _ days: Binding<Int>, _ count: (count: Int, bytes: Int64)?) -> some View {
+    /// 自动清理的开关、期限、会清理几个（「清理」不写「删除」）
+    @ViewBuilder private var autoClean: some View {
         EchoSettingRow(title: "自动清理非活跃会话", note: "仅清理已完整备份的会话，移到废纸篓。正在使用的会话不受影响") {
-            Toggle("", isOn: on).toggleStyle(.switch).labelsHidden()
+            Toggle("", isOn: $autoDelete).toggleStyle(.switch).labelsHidden()
         }
         EchoSettingRow(title: "非活跃期限") {
-            Picker("", selection: days) { ForEach([30, 60, 90, 180], id: \.self) { Text("\($0) 天").tag($0) } }
+            Picker("", selection: $days) { ForEach([30, 60, 90, 180], id: \.self) { Text("\($0) 天").tag($0) } }
                 .labelsHidden().frame(width: 112)
-                .onChange(of: days.wrappedValue) { _, _ in model.countAutoDelete() }
+                .onChange(of: days) { _, _ in model.countAutoDelete() }
         }
-        .disabled(!on.wrappedValue)
-        // 只在真会清理到会话时说一句；一个都不清理、关着、还在统计时不占一行
-        if on.wrappedValue, let a = count, a.count > 0 {
+        .disabled(!autoDelete)
+        if autoDelete, let a = model.autoDeletes[provider.source], a.count > 0 {
             (Text("按当前设置将清理 ") + Text("\(a.count) 个会话").fontWeight(.semibold) + Text("，释放 \(EchoStorage.size(a.bytes))"))
                 .font(.system(size: 12)).foregroundStyle(EchoColor.fg2).padding(.vertical, 4)
         }
     }
 
-    /// Codex 自己不删会话，一直攒着：只有回响的自动清理
-    @ViewBuilder private var codexCleanup: some View {
-        VStack(alignment: .leading, spacing: 0) { autoClean($codexAutoDelete, $codexDays, model.codexAutoDelete) }
-    }
-
-    @ViewBuilder private var cleanup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            autoClean($autoDelete, $days, model.autoDelete)
-            claudeCleanup.padding(.top, 8)
-        }
-    }
-
-    /// Claude 自己的清理：比回响的期限长算已关闭；不比它长就提示并给按钮
+    /// 原生自动清理期限提醒（如 Claude Code 的 cleanupPeriodDays）：比回响的期限长算已关闭；不比它长就提示并给按钮
     @ViewBuilder private var claudeCleanup: some View {
         if model.claudeCleanupDays > days {
             if !onboarding {
