@@ -19,6 +19,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Web"
 source "$D/tools/swift-env.sh" "$T"
 swiftc -O "${SWIFT_FLAGS[@]}" -parse-as-library -target arm64-apple-macos14.0 "$D"/App/*.swift -o "$APP/Contents/MacOS/Echo"
 cp "$D"/Web/*.(html|css|js|json|svg) "$APP/Contents/Resources/Web/"
+if [[ -d "$D/Web/vendor" ]]; then
+  cp -R "$D/Web/vendor" "$APP/Contents/Resources/Web/"
+  # EchoScheme 当前按 URL 末段文件名从 Resources/Web/ 取文件，同步复制 vendor 脚本到根目录以兼容 echo://app/vendor/*.js
+  cp "$D"/Web/vendor/*.js "$APP/Contents/Resources/Web/"
+fi
 # ech 的 skill 跟着应用发，版本号和应用一致（ech install-skill 装到 ~/.claude/skills/ech）
 mkdir -p "$APP/Contents/Resources/skills"
 cp -R "$D/skill/ech" "$APP/Contents/Resources/skills/"

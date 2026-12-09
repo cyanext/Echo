@@ -18,10 +18,12 @@
     msgs: '<svg viewBox="0 0 24 24"><path d="M4.5 16V6.5A2 2 0 0 1 6.5 4.5h8A2 2 0 0 1 16.5 6.5v5a2 2 0 0 1-2 2H8z"/><path d="M19.5 9.5v10l-3-2.5h-6.5a2 2 0 0 1-2-2"/></svg>',
   };
 
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const Md = typeof window !== "undefined" ? window.EchoMarkdown : null;
+  const Steps = typeof window !== "undefined" ? window.EchoSteps : null;
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // 备份里清理掉的内容（占位「[已清理：类别，原 大小]」，旧版的「[图片已移除]」）显示成灰色小标签。用在转义之后的 HTML 上
-  const CLEANED = /\[已清理：([^，\]]+)，原 ([^\]]+)\]|\[(图片|文件)已移除\]/g;
-  const chips = (html) => html.replace(CLEANED, (_, kind, size, old) => `<span class="cleaned">${kind || old}已清理${size ? " · " + size : ""}</span>`);
+  const CLEANED = Md ? Md.CLEANED : /\[已清理：([^，\]]+)，原 ([^\]]+)\]|\[(图片|文件)已移除\]/g;
+  const chips = Md ? Md.chips : (html) => html.replace(CLEANED, (_, kind, size, old) => `<span class="cleaned">${kind || old}已清理${size ? " · " + size : ""}</span>`);
   const p2 = (n) => String(n).padStart(2, "0");
   const WEEK = "日一二三四五六";
   const hm = (d) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
@@ -29,112 +31,22 @@
   const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const day = (d) => (d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`) + `${md0(d)} 周${WEEK[d.getDay()]}`;
 
-  // 简易 Markdown：代码块、标题、表格、引用、列表、分隔线、段落，行内代码、加粗、链接
-  function inline(s) {
-    return esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  }
+  // 完整 Markdown 渲染（marked + DOMPurify + 代码高亮 + [已清理] 标签，见 markdown.js）
   function md(src) {
-    const lines = src.split("\n");
-    const out = [];
-    let i = 0;
-    const isBlock = (l) => /^(```|\s*\||#{1,4}\s|>|\s*([-*]|\d+\.)\s|\s*(-{3,}|\*{3,})\s*$)/.test(l);
-    while (i < lines.length) {
-      const line = lines[i];
-      if (/^\s*```/.test(line)) {
-        const buf = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
-        i++;
-        out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`);
-        continue;
-      }
-      if (/^\s*\|/.test(line)) {
-        const rows = [];
-        while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
-        const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-        const body = rows.filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
-        out.push("<table>" + body.map((r, n) => {
-          const tag = n === 0 ? "th" : "td";
-          return "<tr>" + cells(r).map((c) => `<${tag}>${inline(c)}</${tag}>`).join("") + "</tr>";
-        }).join("") + "</table>");
-        continue;
-      }
-      if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
-      const h = line.match(/^(#{1,4})\s+(.*)/);
-      if (h) { out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); i++; continue; }
-      if (/^>\s?/.test(line)) {
-        const buf = [];
-        while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
-        out.push(`<blockquote>${buf.map(inline).join("<br>")}</blockquote>`);
-        continue;
-      }
-      if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
-        const ordered = /^\s*\d+\./.test(line);
-        const buf = [];
-        while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
-          buf.push(`<li>${inline(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ""))}</li>`);
-        }
-        out.push(ordered ? `<ol>${buf.join("")}</ol>` : `<ul>${buf.join("")}</ul>`);
-        continue;
-      }
-      if (!line.trim()) { i++; continue; }
-      const buf = [];
-      while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) buf.push(inline(lines[i++]));
-      out.push(`<p>${buf.join("<br>")}</p>`);
-    }
-    return `<div class="md">${chips(out.join(""))}</div>`;
+    return Md ? Md.render(src) : `<div class="md"><p>${chips(esc(src))}</p></div>`;
   }
 
-  // 工具调用的一行说明：优先取说明，其次命令、文件路径
-  function toolSummary(b) {
-    const x = b.input || {};
-    const s = x.description || x.command || x.file_path || x.skill || x.pattern || x.url || x.query || x.prompt || "";
-    return String(s).split("\n")[0].slice(0, 200);
-  }
-
-  // 思考和工具的内容可能很长，先只记下来，点开（或查找命中）时才生成，几千条的会话也不卡
+  // 思考和工具的内容可能很长，先只记下来，点开时才生成，几千条的会话也不卡
   const STEPS = [];
-  function stepInput(b) {
-    const x = b.input || {};
-    if (typeof x["已清理"] === "string") return `[已清理：${x["已清理"]}]`;
-    return x.command ? x.command : JSON.stringify(x, null, 2);
-  }
-  function stepText(b) { return b.kind === "thinking" ? b.text : stepInput(b) + "\n" + (b.result == null ? "" : b.result); }
-  function stepBody(b) {
-    if (b.kind === "thinking") return esc(b.text);
-    const result = b.result == null ? "（没有返回）" : b.result;
-    return `<div class="label">输入</div><pre>${chips(esc(stepInput(b)))}</pre><div class="label">${b.isError ? "输出（出错）" : "输出"}</div><pre>${chips(esc(result))}</pre>`;
-  }
   function fillStep(det) {
     const io = det.querySelector(":scope > .io");
-    if (io && !io.dataset.done) { io.innerHTML = stepBody(STEPS[det.dataset.i]); io.dataset.done = "1"; }
-  }
-  function renderStep(b) {
-    const i = STEPS.push(b) - 1;
-    const kid = b._kid ? ` id="${b._kid}"` : "";
-    if (b.kind === "thinking" && b.cleaned) {
-      return `<li class="step thinking"><div class="static"><span class="name">思考过程</span><span class="cleaned">已清理 · ${esc(b.cleaned)}</span></div></li>`;
+    if (io && !io.dataset.done && Steps) {
+      io.innerHTML = Steps.renderStepBody(STEPS[det.dataset.i]);
+      io.dataset.done = "1";
     }
-    if (b.kind === "thinking") {
-      return `<li class="step thinking"><details data-i="${i}"><summary><span class="name">思考过程</span></summary><div class="io"></div></details></li>`;
-    }
-    return `<li class="step tool${b.isError ? " error" : ""}${b._kid ? " commit" : ""}"${kid}><details data-i="${i}"><summary><span class="name">${esc(b.name)}</span><span class="desc">${esc(toolSummary(b))}</span></summary><div class="io"></div></details></li>`;
   }
-
-  // 一串连续的思考和工具调用收成一行：「思考过程、3 次工具调用：Bash 2、Read 1」
   function renderSteps(steps) {
-    const tools = steps.filter((b) => b.kind === "tool");
-    const thinking = steps.length - tools.length;
-    const count = {};
-    tools.forEach((b) => (count[b.name] = (count[b.name] || 0) + 1));
-    const names = Object.entries(count).sort((a, b) => b[1] - a[1]).map(([n, c]) => (c > 1 ? `${n} ${c}` : n)).join("、");
-    const head = [thinking ? "思考过程" : "", tools.length ? `${tools.length} 次工具调用` : ""].filter(Boolean).join("、");
-    // 出错只在点开后那一步标红，收起的这一行不写（外部不用显示出错）
-    return `<details class="steps"><summary>${ICON.chev}<span class="sum">${head}${names ? "：" + esc(names) : ""}</span></summary>
-      <ol class="step-list">${steps.map(renderStep).join("")}</ol></details>`;
+    return Steps ? Steps.renderSteps(steps, (b) => STEPS.push(b) - 1) : "";
   }
 
   // 要点栏的要点（方案 需求文档/版本需求/v0.3.0-浏览窗口改版.html）：标四类
@@ -258,8 +170,9 @@
         const k = userNo, ts = turns[i].ts;
         out.push(() => renderAI(blocks) + (BR.ok && k > 0 && !later ? branchRow(k, ts) : ""));
       } else if (t.role === "user") {
-        const long = t.text.length > 1200 || t.text.split("\n").length > 16;
-        out.push(() => tsMark(t.ts) + `<div class="msg user${long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}><div class="bubble">${esc(t.text)}</div>${long ? '<button class="more" type="button">展开全部</button>' : ""}<div class="stamp">${d ? hm(d) : ""}</div></div>`);
+        const long = Steps ? Steps.isLongUserText(t.text) : (t.text.length > 900 || t.text.split("\n").length > 16);
+        const body = long && Steps ? Steps.renderFoldedCard(t.text, "user") : chips(esc(t.text));
+        out.push(() => tsMark(t.ts) + `<div class="msg user${long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}><div class="bubble">${body}</div><div class="stamp">${d ? hm(d) : ""}</div></div>`);
       } else if (t.role === "session") {
         // 合集里每个会话的开头
         out.push(() => `<div class="divider part" id="${t._kid}"><span><b>${esc(t.text)}</b>${t.computer ? "　" + esc(t.computer) : ""}</span></div>`);
@@ -271,7 +184,9 @@
       } else if (t.role === "summary") {
         out.push(() => tsMark(t.ts) + `<details class="compact"${t._kid ? ` id="${t._kid}"` : ""}><summary><div class="divider"><span>会话在这里压缩过，点开看摘要</span></div></summary>${md(t.text)}</details>`);
       } else {
-        out.push(() => `<div class="event system">${ICON.sys}<span>${esc(t.text.slice(0, 300))}</span></div>`);
+        const longSys = Steps && Steps.isLongSystemText(t.text);
+        if (longSys) out.push(() => `<div class="event system long">${Steps.renderFoldedCard(t.text, "system")}</div>`);
+        else out.push(() => `<div class="event system">${ICON.sys}<span>${chips(esc(t.text))}</span></div>`);
       }
     }
     return out;
@@ -409,8 +324,9 @@
       reach(part);
       const el = document.getElementById(id);
       if (!el) return;
-      const g = el.closest("details.steps");
-      if (g) g.open = true;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (p.tagName === "DETAILS") p.open = true;
+      }
       glide(el, "start");
       // 段的锚点闪它后面那一条；跳过不显示的时间标记 .ts
       let fl = el.classList.contains("pa") ? el.nextElementSibling : el;
@@ -640,6 +556,7 @@
       all(".step.thinking").forEach((e) => e.classList.toggle("hidden", !$("show-thinking").checked));
       all(".step.tool").forEach((e) => e.classList.toggle("hidden", !$("show-tools").checked));
       all(".event.system").forEach((e) => e.classList.toggle("hidden", !$("show-system").checked));
+      all(".step-quiet-wrap").forEach((w) => w.classList.toggle("hidden", !w.querySelector(".step:not(.hidden)")));
       all(".steps").forEach((g) => g.classList.toggle("hidden", !g.querySelector(".step:not(.hidden)")));
     }
     ["show-thinking", "show-tools", "show-system"].forEach((id) => $(id).addEventListener("change", applyToggles));
@@ -655,7 +572,32 @@
       $("expand-all").textContent = expanded ? "全部折叠" : "全部展开";
     });
 
+    const copyText = (text) => {
+      if (window.webkit && window.webkit.messageHandlers.echo) window.webkit.messageHandlers.echo.postMessage({ copy: text });
+      else if (navigator.clipboard) navigator.clipboard.writeText(text);
+    };
+
     $("turns").addEventListener("click", (e) => {
+      const fh = e.target.closest(".fold-head");
+      if (fh) {
+        const box = fh.closest(".folded");
+        const open = box.classList.toggle("open");
+        fh.setAttribute("aria-expanded", String(open));
+        const msg = box.closest(".msg.user.long");
+        if (msg) msg.classList.toggle("open", open);
+        return;
+      }
+      const cp = e.target.closest(".code-copy");
+      if (cp) {
+        const pre = cp.closest(".code-wrap") && cp.closest(".code-wrap").querySelector("pre");
+        const text = pre ? pre.textContent.replace(/\n$/, "") : "";
+        copyText(text);
+        cp.classList.add("done");
+        if (Md) cp.innerHTML = Md.CHECK_SVG;
+        clearTimeout(cp._t);
+        cp._t = setTimeout(() => { cp.classList.remove("done"); if (Md) cp.innerHTML = Md.COPY_SVG; }, 1600);
+        return;
+      }
       const b = e.target.closest(".more");
       if (!b) return;
       const box = b.closest(".msg");
@@ -707,8 +649,7 @@
     $("copy-resume").addEventListener("click", () => {
       if (!m.local) { toast(`这个会话在 ${m.computer} 上`); return; }
       const cmd = m.resume;   // 恢复命令由回响拼好（EchoResume），这里只复制
-      if (window.webkit && window.webkit.messageHandlers.echo) window.webkit.messageHandlers.echo.postMessage({ copy: cmd });
-      else if (navigator.clipboard) navigator.clipboard.writeText(cmd);
+      copyText(cmd);
       toast("已复制恢复命令");
     });
 
@@ -727,10 +668,10 @@
       if (!q) { $("hits").textContent = ""; return; }
       const lower = q.toLowerCase();
       drawAll();
-      // 只在对话里找：你的消息、AI 回复的正文、回顾、阶段总结；思考过程、工具调用、系统消息不找
+      // 只在对话里找：你的消息、AI 回复的正文、回顾、阶段总结；思考过程、工具调用、系统消息、折叠头、代码块栏不找
       const SAID = ".msg.user .bubble, .msg.ai > .md, .recap-text, details.compact > .md";
       const walker = document.createTreeWalker($("turns"), NodeFilter.SHOW_TEXT, {
-        acceptNode: (n) => (n.parentElement && n.parentElement.closest(SAID) && !n.parentElement.closest(".step, summary") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+        acceptNode: (n) => (n.parentElement && n.parentElement.closest(SAID) && !n.parentElement.closest(".step, summary, .fold-head, .code-bar") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
       });
       const nodes = [];
       while (walker.nextNode()) if (walker.currentNode.nodeValue.toLowerCase().includes(lower)) nodes.push(walker.currentNode);
@@ -761,6 +702,11 @@
       for (let p = mk.parentElement; p; p = p.parentElement) {
         if (p.tagName === "DETAILS") { p.open = true; p.classList.remove("hidden"); }
         if (p.classList && (p.classList.contains("step") || p.classList.contains("event"))) p.classList.remove("hidden");
+        if (p.classList && p.classList.contains("folded")) {
+          p.classList.add("open");
+          const h = p.querySelector(":scope > .fold-head");
+          if (h) h.setAttribute("aria-expanded", "true");
+        }
         if (p.classList && p.classList.contains("long")) p.classList.add("open");
       }
       mk.classList.add("current");
