@@ -3,20 +3,10 @@
 import Foundation
 
 enum EchoRename {
-    /// 本机会话的原文件（~/.claude 或 ~/.codex 里）；另一台电脑的会话、原文件已被删的返回 nil。
-    /// Codex 的可能还在 sessions/年/月/日/，也可能被压成 .zst、挪进 archived_sessions/
+    /// 本机会话的原文件；另一台电脑的会话、原文件已被删的返回 nil
     static func originalURL(for s: EchoSession) -> URL? {
         guard s.computer == EchoPrefs.computerName else { return nil }
-        let fm = FileManager.default
-        switch s.app {
-        case .codex:
-            let name = s.url.lastPathComponent, day = s.url.deletingLastPathComponent().pathComponents.suffix(3).joined(separator: "/")
-            return ["sessions/\(day)/\(name)", "sessions/\(day)/\(name).zst", "archived_sessions/\(name)", "archived_sessions/\(name).zst"]
-                .map { s.app.origin.appendingPathComponent($0) }.first { fm.fileExists(atPath: $0.path) }
-        case .claude:
-            let u = s.app.origin.appendingPathComponent(s.url.deletingLastPathComponent().lastPathComponent).appendingPathComponent(s.url.lastPathComponent)
-            return fm.fileExists(atPath: u.path) ? u : nil
-        }
+        return s.app.provider.originalURL(for: s)
     }
 
     /// 2 分钟内还在写的会话：Claude Code 可能再写一次旧标题，把名字改回去

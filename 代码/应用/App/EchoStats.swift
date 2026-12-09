@@ -216,7 +216,14 @@ enum EchoStats {
     /// 只取要用的几个字段：用保留原文的解析器（RawJSON，不建字典），只有不带工具结果的用户消息才完整解析，判断是不是人打的字
     /// from、days、seen：接着上次读到的地方往下读（只读末尾新接的行），上次的按天统计和读到的 ID 接着累加；这时子代理记录不读（没变）
     static func readAll(_ url: URL, skip: Set<String> = [], from: UInt64 = 0, days start: [String: EchoDayStat] = [:], seen ids: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
-        if try EchoExport.isCodexFile(url) { return try readCodex(url, skip: skip) }
+        if from == 0 {
+            let p = try EchoProviders.detect(file: url)
+            if p.source != .claude { return try p.readStats(url, skip: skip) }
+        }
+        return try readClaude(url, skip: skip, from: from, days: start, seen: ids)
+    }
+
+    static func readClaude(_ url: URL, skip: Set<String> = [], from: UInt64 = 0, days start: [String: EchoDayStat] = [:], seen ids: Set<String> = []) throws -> (days: [String: EchoDayStat], ids: Set<String>) {
         var days = start, seen = ids, uids = Set<String>(), offsets: [Int: Int] = [:]
         var skipping = false   // 上一条记下的行算在别的会话里：紧跟着的工具输出也不算起止时间
         func str(_ v: RawJSON?) -> String? { v?.stringRaw.flatMap { EchoSlim.decode($0) } }
@@ -605,7 +612,7 @@ enum EchoStats {
             return x
         }
 
-        let out: [String: Any] = ["today": EchoTime.formatted(Date(), "yyyy-MM-dd"), "sessions": list, "commits": gitList, "backup": backupSummary(sessions)]
+        let out: [String: Any] = ["today": EchoTime.formatted(Date(), "yyyy-MM-dd"), "apps": EchoProviders.overviewMetadata(), "sessions": list, "commits": gitList, "backup": backupSummary(sessions)]
         let data = (try? JSONSerialization.data(withJSONObject: out)) ?? Data("{}".utf8)
         try? data.write(to: lastURL, options: .atomic)
         return (data, waiting)
@@ -664,9 +671,8 @@ enum EchoStats {
     static func backupSummary(_ sessions: [EchoSession]) -> [String: Any] {
         let fm = FileManager.default, comp = EchoPrefs.computerDir, me = EchoPrefs.computerName
         var apps: [[String: Any]] = []
-        let dirs: [(EchoSource, URL, URL)] = [(.claude, EchoPrefs.claudeDir, EchoBackup.source),
-                                              (.codex, EchoPrefs.codexDir, EchoBackup.codexSource)]
-        for (src, dir, origin) in dirs {
+        for p in EchoProviders.all {
+            let src = p.source, dir = EchoLayout.dir(comp, src)
             let rec = EchoBackupRecord.load(dir.appendingPathComponent("备份记录.json"))
             guard !rec.files.isEmpty else { continue }
             let srcBytes = rec.files.values.reduce(Int64(0)) { $0 + $1.size }
@@ -674,19 +680,7 @@ enum EchoStats {
             for case let u as URL in fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: .skipsHiddenFiles)?.allObjects ?? [] {
                 if let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true { bak += Int64(v.fileSize ?? 0) }
             }
-            // 原文件不在了的会话：Claude 看 <项目目录>/<会话>.jsonl；Codex 同一个会话可能在 sessions 和 archived_sessions 都记过，按文件名算
-            var gone = 0
-            switch src {
-            case .claude:
-                gone = rec.files.keys.filter { $0.hasSuffix(".jsonl") && $0.split(separator: "/").count == 2 && !fm.fileExists(atPath: origin.appendingPathComponent($0).path) }.count
-            case .codex:
-                var alive: [String: Bool] = [:]
-                for k in rec.files.keys where k.contains("rollout-") {
-                    let name = (k as NSString).lastPathComponent.replacingOccurrences(of: ".zst", with: "")
-                    alive[name] = (alive[name] ?? false) || fm.fileExists(atPath: origin.appendingPathComponent(k).path)
-                }
-                gone = alive.values.filter { !$0 }.count
-            }
+            let gone = p.countGoneOriginSessions(in: rec)
             apps.append(["app": src.rawValue, "sessions": sessions.filter { $0.computer == me && $0.app == src }.count,
                          "src": srcBytes, "bak": bak, "gone": gone])
         }

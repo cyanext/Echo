@@ -19,17 +19,10 @@ enum EchoDelete {
     }
 
     static func paths(for s: EchoSession) -> Paths {
-        let orig = EchoRename.originalURL(for: s), mine = s.computer == EchoPrefs.computerName
-        switch s.app {
-        case .codex:   // 备份在 codex/sessions/年/月/日/，备份记录在 codex/
-            let codexDir = s.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            let rel = orig.map { String($0.standardizedFileURL.path.dropFirst(s.app.origin.standardizedFileURL.path.count + 1)) } ?? s.url.lastPathComponent
-            return Paths(original: orig, backup: s.url, record: mine ? codexDir.appendingPathComponent("备份记录.json") : nil, rel: rel)
-        case .claude:   // 备份在 claude/projects/<项目目录>/
-            let rel = s.url.deletingLastPathComponent().lastPathComponent + "/" + s.url.lastPathComponent
-            let record = s.url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("备份记录.json")
-            return Paths(original: orig, backup: s.url, record: mine ? record : nil, rel: rel)
-        }
+        // 不允许删原文件的供应商（canDeleteOrigin == false）只删备份，从公共层兜底原库只读
+        let orig = s.app.caps.canDeleteOrigin ? EchoRename.originalURL(for: s) : nil
+        let mine = s.computer == EchoPrefs.computerName
+        return s.app.provider.deletePaths(for: s, original: orig, isMine: mine)
     }
 
     /// 一次删除移走了什么：恢复时照原样放回，备份记录补回。路径都是完整路径

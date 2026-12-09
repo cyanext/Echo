@@ -189,28 +189,21 @@ enum EchoBranch {
 
     // MARK: 分支关系：新会话之后再查原会话，这一轮之后的不出现
 
-    /// 正在调 ech 的会话：Claude Code 放在环境变量 CLAUDE_CODE_SESSION_ID 里，Codex 放在 CODEX_THREAD_ID 里。
-    /// 两个都有时（在 Claude Code 里开的 Codex）两个都看
+    /// 正在调 ech 的会话：按各供应商声明的环境变量名检查（反序遍历保证内层嵌套会话优先）
     static var callers: [String] {
         let env = ProcessInfo.processInfo.environment
-        return ["CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"].compactMap { env[$0] }.filter { !$0.isEmpty }
+        return EchoProviders.all.reversed().map(\.caps.envSessionIDKey).filter { !$0.isEmpty }.compactMap { env[$0] }.filter { !$0.isEmpty }
     }
 
     /// 调 ech 的会话是从哪个会话第几轮分出来的：读它自己本机会话文件里的第一条消息，是分支提示词才算。
     /// 不另外记（Codex 的沙盒不让 ech 往回响的支持目录写），每次运行读一次
     static let callerBranch: (sid: String, turn: Int)? = callers.lazy.compactMap { localFile($0).flatMap(EchoExport.firstUserText).flatMap(parse) }.first
 
-    /// 本机的会话文件：Claude 在 projects/<目录编码>/<会话 ID>.jsonl，Codex 在 sessions/<年>/<月>/<日>/rollout-…-<会话 ID>.jsonl
+    /// 本机的会话文件：依次向已登记的供应商查找
     static func localFile(_ id: String) -> URL? {
-        let fm = FileManager.default
-        let projects = EchoSource.claude.origin
-        for d in (try? fm.contentsOfDirectory(atPath: projects.path)) ?? [] {
-            let u = projects.appendingPathComponent(d).appendingPathComponent(id + ".jsonl")
-            if fm.fileExists(atPath: u.path) { return u }
+        for p in EchoProviders.all {
+            if let u = p.findOriginSession(id: id) { return u }
         }
-        let sessions = EchoSource.codex.origin.appendingPathComponent("sessions")
-        let e = fm.enumerator(at: sessions, includingPropertiesForKeys: nil)
-        while let u = e?.nextObject() as? URL { if u.lastPathComponent.hasSuffix(id + ".jsonl") { return u } }
         return nil
     }
 

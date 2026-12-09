@@ -14,7 +14,7 @@ enum EchoBackupJob {
         let started = ISO8601DateFormatter().string(from: Date())
         var logs: [[String: Any]] = []
         // 另一台电脑交出的会话先自动接到本机，这次备份就带上它，那台下次备份时据此移走交接副本
-        if sources.contains(where: { $0.0.writesSessionFile }) {
+        if sources.contains(where: { $0.0.caps.canHandoff }) {
             let r = EchoHandoff.receive(done: EchoPrefs.handoffDone)
             EchoPrefs.handoffDone = r.done
             if !r.got.isEmpty { NSLog("回响自动接手：%@", r.got.map { "\($0.title)（\($0.from)）" }.joined(separator: "、")) }
@@ -37,22 +37,15 @@ enum EchoBackupJob {
         if case .success(let res) = r, res.failures.isEmpty {
             if let c = cleanIfDue(dir) { logs.append(["t": started, "app": "", "cleanFiles": c.rewritten, "cleanFreed": c.freed]) }
             for (src, appDir) in sources {
-                // 自动清理非活跃会话：各来源各一个开关
-                let a: (count: Int, bytes: Int64)?
-                switch src {
-                case .claude:
-                    a = autoDeleteIfOn(appDir)
-                    let n = EchoHandoff.cleanup()   // 交接副本：另一台接手了、或放了 30 天的移走
-                    if n > 0 { NSLog("回响移走交接副本：%d 个", n) }
-                case .codex:
-                    a = autoDeleteCodexIfOn(appDir)
+                // 自动清理非活跃会话：各来源按各自能力与开关执行
+                if let a = src.provider.autoDeleteIfOn(appDir: appDir) {
+                    logs.append(["t": started, "app": src.rawValue, "autoDel": a.count, "autoDelBytes": a.bytes])
                 }
-                if let a { logs.append(["t": started, "app": src.rawValue, "autoDel": a.count, "autoDelBytes": a.bytes]) }
             }
         }
         if case .failure(let e) = r { logs.append(["t": started, "app": "", "error": e.localizedDescription]) }
         // 共享索引跟着追一遍：回响不常驻监视原记录，备份完、搜之前各追一次
-        if sources.contains(where: { $0.0 == .claude }) {
+        if sources.contains(where: { $0.0.caps.supportsSharedIndex }) {
             do { try EchoShared.catchUp() } catch { NSLog("回响：更新共享索引失败：%@", error.localizedDescription) }
         }
         EchoBackupLog.append(dir, logs)

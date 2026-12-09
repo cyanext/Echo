@@ -225,24 +225,50 @@
   // 备份：累计（顶上三个数）、各应用（会话数、原会话 → 备份）、备份日志（一天一行，由每次备份追加的记录汇总）。
   // 数据由 Swift 整理时一并给 data.backup：{last, apps: [{app, sessions, src, bak, gone}], log: [{t, app, files, written, failed, in, out, cleanFreed, autoDel, autoDelBytes}]}
   // 顶上不放密钥打码数（「密钥不用了」）；Claude 里不活跃会话移进废纸篓叫「自动清理」，不写删除
-  const APP = { claude: "Claude Code", codex: "Codex", workbuddy: "WorkBuddy" };
+  // 应用元数据由后端 DATA.apps 下发，兼容旧缓存或演示数据时兜底默认表
+  const DEFAULT_APPS = [
+    { id: "claude", title: "Claude Code", icon: "app-claude.svg", colorLight: "#D4896A", colorDark: "#C5805A" },
+    { id: "codex", title: "Codex", icon: "app-codex.svg", colorLight: "#6E8BCC", colorDark: "#6E87CB" },
+  ];
+  function appList() {
+    const raw = (DATA && Array.isArray(DATA.apps) && DATA.apps.length) ? DATA.apps : DEFAULT_APPS;
+    return raw;
+  }
+  function appName(id) {
+    const found = appList().find((x) => x.id === id);
+    return found ? found.title : id;
+  }
+  function appOrder() { return appList().map((x) => x.id); }
+  function syncAppColors() {
+    let tag = document.getElementById("echo-app-colors");
+    if (!tag) { tag = document.createElement("style"); tag.id = "echo-app-colors"; document.head.appendChild(tag); }
+    const list = appList();
+    const light = list.map((a) => `--app-${a.id}: ${a.colorLight};`).join(" ");
+    const dark = list.map((a) => `--app-${a.id}: ${a.colorDark};`).join(" ");
+    const rules = list.map((a) => `.a-${a.id} { background: var(--app-${a.id}); } .tbar i.a-${a.id} { color: var(--on-dark); }`).join("\n");
+    tag.textContent = `:root { ${light} }\n@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${dark} } }\n:root[data-theme="dark"] { ${dark} }\n${rules}`;
+  }
   const fmtB = (n) => { if (!n) return "0"; if (n < 1024) return n + " B"; let v = n; for (const u of ["KB", "MB", "GB", "TB"]) { v /= 1024; if (v < 1000 || u === "TB") return (v < 10 ? v.toFixed(1) : Math.round(v)) + " " + u; } };
   let logAll = false, trendBy = "day", logBy = "day";   // 备份趋势、备份日志按天还是按月，不记上次
   // 备份页（要更可视化、有成果感）：四张数字卡（已备份、已备份容量、累计节省、自动清理）；
   // 空间节省（各应用一行，同一把尺子）；备份容量分析（按类型、按应用两根分段条）；备份趋势（每周新备份多少，按应用堆起来）；备份日志表
   const KIND = [["对话消息", "q4"], ["工具调用", "q3"], ["工具结果", "q2"], ["思考过程", "mute"], ["系统记录", "mute2"]];
-  const APPS = ["claude", "codex", "workbuddy"];
   function backup() {
+    syncAppColors();
     const b = DATA && DATA.backup, el = $("backup");
     if (!(b && b.apps && b.apps.length)) { el.innerHTML = `<div class="card"><div class="empty">还没有备份过</div></div>`; return; }
     const dayOf = (iso) => { const d = new Date(iso); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
     const when = b.last ? `上次备份 ${+dayOf(b.last) === +TODAY ? "今天" : md(dayOf(b.last))} ${hm(+new Date(b.last))}` : "还没有备份过";
     const log = b.log || [], sum = (f) => log.reduce((a, x) => a + (x[f] || 0), 0);
-    const apps = b.apps.slice().sort((x, y) => APPS.indexOf(x.app) - APPS.indexOf(y.app));
+    const APPS = appOrder();
+    const apps = b.apps.slice().sort((x, y) => {
+      const ix = APPS.indexOf(x.app), iy = APPS.indexOf(y.app);
+      return (ix < 0 ? 999 : ix) - (iy < 0 ? 999 : iy);
+    });
     const src = apps.reduce((a, x) => a + x.src, 0), bak = apps.reduce((a, x) => a + x.bak, 0), saved = Math.max(0, src - bak);
     const sessions = apps.reduce((a, x) => a + x.sessions, 0), gone = apps.reduce((a, x) => a + (x.gone || 0), 0);
     const pctSaved = src ? Math.round(saved / src * 100) : 0;
-    const name = (a) => APP[a] || a;
+    const name = appName;
     // 数字卡：累计节省的数字用主色，是这页的成果（进度条和小字说的是同一件事，去掉了）
     const card = (l, v, s, cls = "") => `<div class="card kpi bks${cls}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
     const split = `<div class="thin">${apps.map((x) => `<i class="a-${x.app}" style="flex:${x.sessions}" data-tip="${name(x.app)} ${fmtN(x.sessions)} 个会话"></i>`).join("")}</div>`
@@ -306,7 +332,7 @@
       h += `<section class="card bklog"><h2>备份日志<span class="note">共 ${groups.length} ${unit}、${new Set(log.map((x) => x.t)).size} 次</span>${tog("log", logBy)}</h2><div class="row bkrow cols"><span>${logBy === "day" ? "日期" : "月份"}</span><span>次数</span><span>写入</span><span>原 → 备份</span><span>清理释放</span><span>自动清理</span><span>结果</span></div>`
         + list.map(([k, xs]) => {
           const s2 = (f) => xs.reduce((a, x) => a + (x[f] || 0), 0), runs = new Set(xs.map((x) => x.t)).size, failed = s2("failed"), err = (xs.find((x) => x.error) || {}).error;
-          const tip = [...new Set(xs.filter((x) => APP[x.app]).map((x) => APP[x.app]))].join("、") + (s2("autoDel") ? `；自动清理 ${s2("autoDel")} 个会话，释放 ${fmtB(s2("autoDelBytes"))}` : "") + (s2("cleanFreed") ? `；清理备份释放 ${fmtB(s2("cleanFreed"))}` : "");
+          const tip = [...new Set(xs.filter((x) => x.app).map((x) => appName(x.app)))].join("、") + (s2("autoDel") ? `；自动清理 ${s2("autoDel")} 个会话，释放 ${fmtB(s2("autoDelBytes"))}` : "") + (s2("cleanFreed") ? `；清理备份释放 ${fmtB(s2("cleanFreed"))}` : "");
           return `<div class="row bkrow"><span class="d" data-tip="${tip}">${glabel(k)}</span><span class="num">${runs} 次</span>
             <span class="num">${fmtN(s2("written"))} 个文件</span><span class="num">${s2("written") ? `${fmtB(s2("in"))} → ${fmtB(s2("out"))}` : ""}</span>
             <span class="num">${s2("cleanFreed") ? fmtB(s2("cleanFreed")) : ""}</span><span class="num">${s2("autoDel") ? `${s2("autoDel")} 个，${fmtB(s2("autoDelBytes"))}` : ""}</span>
@@ -342,12 +368,13 @@
   const GRID = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>';
   const appIcon = (a) => a ? `<img class="ai" src="app-${a}.svg" alt="">` : GRID;
   function appPick() {
-    const el = $("appf"), apps = ["claude", "codex", "workbuddy"].filter((a) => DATA && DATA.sessions && DATA.sessions.some((s) => (s.a || "claude") === a));
+    syncAppColors();
+    const el = $("appf"), apps = appOrder().filter((a) => DATA && DATA.sessions && DATA.sessions.some((s) => (s.a || "claude") === a));
     el.hidden = view === "backup" || apps.length < 2;
     if (el.hidden) return;
     const CK = '<svg class="ck" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-    el.innerHTML = `<span class="pb" data-tip="${appF ? APP[appF] : "全部应用"}">${appIcon(appF)}<svg class="dn" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></span>`
-      + `<div class="pmenu" hidden>${["", ...apps].map((a) => `<div class="mi${a === appF ? " on" : ""}" data-a="${a}"><span class="ic">${appIcon(a)}</span><span class="nm">${a ? APP[a] : "全部"}</span>${a === appF ? CK : ""}</div>`).join("")}</div>`;
+    el.innerHTML = `<span class="pb" data-tip="${appF ? appName(appF) : "全部应用"}">${appIcon(appF)}<svg class="dn" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></span>`
+      + `<div class="pmenu" hidden>${["", ...apps].map((a) => `<div class="mi${a === appF ? " on" : ""}" data-a="${a}"><span class="ic">${appIcon(a)}</span><span class="nm">${a ? appName(a) : "全部"}</span>${a === appF ? CK : ""}</div>`).join("")}</div>`;
   }
   $("appf").onclick = (e) => {
     const menu = $("appf").querySelector(".pmenu"), it = e.target.closest(".mi");

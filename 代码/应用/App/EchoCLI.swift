@@ -783,15 +783,16 @@ enum EchoCLI {
     static let commands: [[String: Any]] = {
         let page: [String: Any] = ["name": "--page", "arg": "页码"], json: [String: Any] = ["name": "--json", "flag": true]
         let day = "2026-11-16 | 2026/11/16 | 11-16 | 7d"
+        let appValues = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
         let project: [String: Any] = ["name": "--project", "arg": "词", "desc": "会话文件夹的路径或项目（code/NAS）里有这个词，find 和 list 同一个比法"]
         return [
             ["command": "find", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的",
              "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
-             "options": [["name": "--app", "arg": "claude|codex"], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
+             "options": [["name": "--app", "arg": appValues], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
                          ["name": "--session", "arg": "会话", "desc": "只在这个会话里搜"],
                          ["name": "--limit", "arg": "20", "default": 20], ["name": "--tools", "flag": true, "desc": "连工具调用和命令一起找"], page, json]],
             ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据，和总览一致；默认最近 7 天）。提交是各台电脑备份时记下的，本机没拉取的仓库也有；JSON 里每次提交带项目 repo",
-             "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--app", "arg": "claude|codex"],
+             "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--app", "arg": appValues],
                          ["name": "--detail", "flag": true, "desc": "每个会话带上日期范围里的各段，写法和 ech segs 一样"], page, json]],
             ["command": "segs", "summary": "列一个会话的全部分段：引用（如 ce57ce36#3）、起止行、时间、版本、这一段做了什么（回顾，没有时取第一句话；只读）。要一段时间里多个会话的分段用 ech list --detail",
              "args": [["name": "会话", "required": true, "desc": "会话 ID 前 8 位或备份文件路径"]], "options": [page, json]],
@@ -841,10 +842,12 @@ enum EchoCLI {
         return nil
     }
 
+    static var allSkillDirs: [URL] { EchoProviders.all.compactMap(\.skillDir) }
+
     static func installSkill() throws -> String {
         guard let src = bundledSkill else { throw Fail(text: "应用里没有带 skill，请从装好的回响里运行 ech") }
         let fm = FileManager.default
-        let dirs = [skillDir] + (codexSkillDir.map { [$0] } ?? [])
+        let dirs = allSkillDirs
         for d in dirs {
             try fm.createDirectory(at: d.deletingLastPathComponent(), withIntermediateDirectories: true)
             if fm.fileExists(atPath: d.path) { try fm.removeItem(at: d) }
@@ -904,7 +907,7 @@ enum EchoCLIInstall {
         guard installed, let target else { return }
         let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
         let want = EchoCLI.bundledSkill.flatMap(EchoCLI.skillVersion)
-        let staleSkill = want != EchoCLI.skillVersion(EchoCLI.skillDir) || EchoCLI.codexSkillDir.map { want != EchoCLI.skillVersion($0) } == true
+        let staleSkill = EchoCLI.allSkillDirs.contains { want != EchoCLI.skillVersion($0) }
         if dest != target || staleSkill {
             do { try install() } catch { NSLog("回响：更新命令行工具失败：%@", error.localizedDescription) }
         }

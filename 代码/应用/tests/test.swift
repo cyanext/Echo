@@ -24,7 +24,7 @@ enum EchoTests {
          ("菜单栏", { menuBarTest() }), ("恢复命令", { resumeTest() }), ("同步到本机", { try restoreTest() }), ("交给另一台电脑", { try handoffTest() }),
          ("几台电脑上的同一个会话", { mergeTest() }), ("图片和文件", { try mediaTest() }), ("iCloud 云端", { try cloudTest() }),
          ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() }), ("只处理新增的行", { try appendTest(fixture: fixture) }),
-         ("共享索引", { try sharedTest(fixture: fixture) })]
+         ("共享索引", { try sharedTest(fixture: fixture) }), ("供应商架构", { try providerArchitectureTest(fixture: fixture) })]
     }
 
     static func main() throws {
@@ -2151,6 +2151,29 @@ enum EchoTests {
         var st: Int32 = 0
         waitpid(pid, &st, 0)
         check(!EchoMove.isOpen("zombie", sessionsDir: dir), "进程不在了的会话不应该算开着")
+    }
+
+    /// 供应商架构边界检查（照 Lane 0.10.0 思路）：登记表完备、能力矩阵齐全、公共层不按供应商硬编码 switch 分支
+    static func providerArchitectureTest(fixture: URL) throws {
+        let sources = EchoProviders.all.map(\.source)
+        check(Set(sources) == Set(EchoSource.allCases) && sources.count == EchoSource.allCases.count, "登记表应覆盖且不重复覆盖全部 EchoSource：\(sources)")
+        let meta = EchoProviders.overviewMetadata()
+        check(meta.count == EchoSource.allCases.count && meta.allSatisfy { !($0["id"] ?? "").isEmpty && !($0["title"] ?? "").isEmpty && !($0["colorLight"] ?? "").isEmpty && !($0["colorDark"] ?? "").isEmpty }, "总览应用元数据应完整")
+        check(EchoSource.claude.caps.canRename && EchoSource.claude.caps.canHandoff && EchoSource.claude.caps.supportsSharedIndex, "Claude 能力字段不对")
+        check(!EchoSource.codex.caps.canRename && !EchoSource.codex.caps.canHandoff && EchoSource.codex.caps.hasExternalIndex && EchoSource.codex.caps.shortIDLength == 13, "Codex 能力字段不对")
+
+        // 公共层文件不应直接按供应商枚举写 case 分支
+        let appDir = fixture.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
+        for name in ["EchoBackupJob.swift", "EchoRename.swift", "EchoDelete.swift", "EchoStorage.swift", "EchoBranch.swift", "EchoLibrary.swift"] {
+            let text = try String(contentsOf: appDir.appendingPathComponent(name), encoding: .utf8)
+            check(!text.contains("case .codex:") && !text.contains("case .claude:"), "公共层 \(name) 不应直接按供应商枚举写 case 分支")
+        }
+
+        // EchoCLI 的 --app 参数应从登记表动态生成
+        let wantApp = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
+        let findCmd = EchoCLI.commands.first { $0["command"] as? String == "find" }
+        let appOpt = (findCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--app" }
+        check(appOpt?["arg"] as? String == wantApp, "ech --app 参数应与登记表一致：\(String(describing: appOpt?["arg"]))")
     }
 
 }

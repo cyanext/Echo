@@ -124,15 +124,36 @@ enum EchoMoved {
 }
 
 extension EchoMove {
-    /// 一批会话挪到 dir：一个个挪，出错的跳过；挪成的记进移动记录、合集成员换成新路径。返回挪成的和第一个错。
+    /// 一批会话挪到 dir：按供应商分发，出错的跳过；挪成的记进移动记录、合集成员换成新路径。返回挪成的和第一个错。
     /// 应用里的移动、目录移动和改名、ech mv 共用
     static func moveSessions(_ list: [EchoSession], to dir: String, codexBackup: Bool = true) -> (done: [EchoSession], error: Error?) {
-        // 新文件夹按真实路径算（解析软链，保留 /private）：Claude Code 按进程的真实工作目录给会话目录起名，写法不一样就找不到会话
-        let dir = EchoPath.resolve((dir as NSString).expandingTildeInPath), root = EchoPrefs.backupRoot
-        // Codex 的会话另走一套：只改 Codex 记录里的文件夹（EchoCodexMove）
-        let cx = EchoCodexMove.move(list.filter { !$0.app.writesSessionFile }, to: dir, backupFirst: codexBackup)
-        var done: [EchoSession] = cx.done, firstError: Error? = cx.error, moves: [String: String] = [:], keys: [String: String] = [:]
-        for s in list where s.app.writesSessionFile {
+        let dir = EchoPath.resolve((dir as NSString).expandingTildeInPath)
+        var done: [EchoSession] = [], firstError: Error?
+        for p in EchoProviders.all {
+            let group = list.filter { $0.app == p.source }
+            guard !group.isEmpty else { continue }
+            if p.caps.canMoveOrigin {
+                let r = p.moveOriginSessions(group, to: dir, backupFirst: codexBackup)
+                done += r.done
+                firstError = firstError ?? r.error
+            } else {
+                // 不改原库的供应商（如首期只读的 Antigravity）只记回响自己的移动记录
+                var moves: [String: String] = [:]
+                for s in group where s.computer == EchoPrefs.computerName {
+                    moves[s.sessionId] = dir
+                    done.append(s)
+                }
+                if !moves.isEmpty { try? EchoMoved.add(moves, EchoLayout.dir(EchoPrefs.computerDir, p.source)) }
+            }
+        }
+        return (done, firstError)
+    }
+
+    /// 移动 Claude 会话文件并同步合集与移动记录
+    static func moveClaudeSessions(_ list: [EchoSession], to dir: String) -> (done: [EchoSession], error: Error?) {
+        let root = EchoPrefs.backupRoot
+        var done: [EchoSession] = [], firstError: Error?, moves: [String: String] = [:], keys: [String: String] = [:]
+        for s in list {
             do {
                 guard let p = paths(for: s, to: dir) else { throw fail("「\(s.meta.title)」在 \(s.computer) 上，请在该电脑上移动") }
                 try move(p, sessionId: s.sessionId)
@@ -251,7 +272,10 @@ enum EchoDirMove {
     /// 不能改名、移动的文件夹：主目录和它上面的；Claude Code、Codex、回响放数据的地方（~/.claude、~/.codex、备份位置），
     /// 它们里面的和包着它们的都算；资源库。返回原因，能动时是 nil。protected 测试时替换
     static func refusal(from: String, to: String, home: String = NSHomeDirectory(), protected: [String]? = nil) -> String? {
-        let keep = protected ?? [home + "/.claude", home + "/.codex", home + "/Library", EchoPath.resolve(EchoPrefs.backupRoot.path)]
+        let providerProtected = EchoProviders.all.flatMap { p in
+            p.protectedPaths.map { $0.replacingOccurrences(of: NSHomeDirectory(), with: home) }
+        }
+        let keep = protected ?? (providerProtected + [home + "/Library", EchoPath.resolve(EchoPrefs.backupRoot.path)])
         func inside(_ a: String, _ b: String) -> Bool { a == b || a.hasPrefix(b + "/") }
         for p in [from, to] {
             if p == "/" || inside(home, p) { return "不能改名或移动主目录和它上面的文件夹" }
@@ -409,8 +433,9 @@ enum EchoDirMove {
             try fm.moveItem(atPath: p.from, toPath: p.to)
         }
         var done = 0, firstError: Error?
-        // 要挪 Codex 的会话：改它的库之前先整份备份一次，各组不再各备一份
-        if p.groups.values.contains(where: { $0.contains { $0.app == .codex } }) { try? EchoCodexMove.backupOnce() }
+        // 要挪动涉及外部数据库的供应商会话：改库前先整份备份一次，各组不再各备一份
+        let involvedApps = Set(p.groups.values.flatMap { $0.map(\.app) })
+        for app in involvedApps { app.provider.backupOriginDBOnce() }
         for (dest, list) in p.groups.sorted(by: { $0.key < $1.key }) {
             let r = EchoMove.moveSessions(list, to: dest, codexBackup: false)
             done += r.done.count

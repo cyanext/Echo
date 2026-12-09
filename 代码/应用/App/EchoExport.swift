@@ -76,9 +76,13 @@ enum EchoExport {
         try conversation(url, computer: computer).webJSON()
     }
 
-    /// 整理一个会话：Claude、Codex 都整理成 EchoTranscript
+    /// 整理一个会话：按文件特征交给对应供应商解析成统一的 EchoTranscript
     static func conversation(_ url: URL, computer: String) throws -> EchoTranscript {
-        if try isCodexFile(url) { return try codexConversation(url, computer: computer) }
+        try EchoProviders.detect(file: url).parseConversation(url, computer: computer)
+    }
+
+    /// Claude Code 会话解析
+    static func claudeConversation(_ url: URL, computer: String) throws -> EchoTranscript {
         var meta = EchoTranscript.Meta(id: String(url.lastPathComponent.dropLast(6)), computer: computer)
         var turns: [EchoTurn] = [], msgIds: [String?] = []   // msgIds 和 turns 一一对应：回复的 message.id，拆成几行写入的按它合并
         var tools: [String: (turn: Int, block: Int)] = [:]

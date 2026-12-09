@@ -86,7 +86,7 @@ enum EchoPrefs {
     static var hasCodex: Bool { FileManager.default.fileExists(atPath: EchoBackup.codexSource.appendingPathComponent("sessions").path) }
     /// 这次要备份的应用和各自的备份文件夹
     static var enabledSources: [(EchoSource, URL)] {
-        (backupClaude ? [(EchoSource.claude, claudeDir)] : []) + (backupCodex && hasCodex ? [(EchoSource.codex, codexDir)] : [])
+        EchoProviders.all.filter { $0.isInstalled && $0.backupEnabled }.map { ($0.source, EchoLayout.dir(computerDir, $0.source)) }
     }
     /// 上次备份成功：勾选的应用里最早的那个（都成功过才算这次备份完整）
     static var lastSuccess: Date? {

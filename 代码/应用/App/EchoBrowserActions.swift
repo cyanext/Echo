@@ -453,10 +453,10 @@ extension EchoBrowserView {
         // 菜单在每次画行时就会构造，这里只按是不是本机的会话判断，不查文件；点下去时改名、删除、挪各自再查
         let local = s.computer == EchoPrefs.computerName
         let targets = group.count > 1 ? group : [s]
-        // Claude 的会话在另一台电脑上、或本机原会话已被清理：「同步到本机」（EchoRestore），本机有同一个会话时比较新旧再决定
-        let restorable = group.count < 2 && s.app.writesSessionFile && (!local || EchoRename.originalURL(for: s) == nil)
+        // 支持同步到本机的会话在另一台电脑上、或本机原会话已被清理：「同步到本机」（EchoRestore），本机有同一个会话时比较新旧再决定
+        let restorable = group.count < 2 && s.app.caps.canSyncLocal && (!local || EchoRename.originalURL(for: s) == nil)
         if group.count < 2 {
-            // 到会话所在的文件夹接着聊：Claude 用 claude --resume，Codex 用 codex resume
+            // 到会话所在的文件夹接着聊
             if restorable {
                 Button("同步到本机…") { startSync(s) }
             } else {
@@ -466,15 +466,15 @@ extension EchoBrowserView {
                 }
                     .disabled(!local || s.meta.cwd.isEmpty)
             }
-            // 换电脑接着聊：本机还在的 Claude 会话
-            if local, s.app.writesSessionFile, !restorable {
+            // 换电脑接着聊：本机还在、且支持交接的会话
+            if local, s.app.caps.canHandoff, !restorable {
                 Button("交给另一台电脑…") { startHandoff(s) }
             }
         }
-        // Codex 的会话在 Codex 里改名；能移动（只改 Codex 记录里的文件夹，EchoCodexMove）
-        if s.app.writesSessionFile || group.count > 1 {
+        // 支持改名的供应商提供改名菜单
+        if s.app.caps.canRename || group.count > 1 {
             Button(local ? "改名…" : "改名…（在 \(s.computer) 上）") { startRename(.session(s)) }
-                .disabled(!local || targets.contains { !$0.app.writesSessionFile })
+                .disabled(!local || targets.contains { !$0.app.caps.canRename })
         }
         let movable = targets.allSatisfy { $0.computer == EchoPrefs.computerName }
         Menu(!movable ? "移动到（在 \(s.computer) 上）" : group.count > 1 ? "将 \(group.count) 个会话移动到" : "移动到") {
