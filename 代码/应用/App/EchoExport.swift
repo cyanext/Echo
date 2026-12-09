@@ -200,8 +200,13 @@ extension EchoExport {
         return codex
     }
 
-    /// 会话里我的第一条消息（只读到它为止）：Claude 的斜杠命令写成「/ech context …」，Codex 去掉系统注入的段落
+    /// 会话里我的第一条消息（按文件特征交给对应供应商读）：Claude、Codex、Antigravity 共用
     static func firstUserText(_ url: URL) -> String? {
+        (try? EchoProviders.detect(file: url))?.firstUserText(url)
+    }
+
+    /// Claude / Codex 会话的第一条用户消息（只读到它为止）：Claude 的斜杠命令写成「/ech context …」，Codex 去掉系统注入的段落
+    static func claudeCodexFirstUserText(_ url: URL) -> String? {
         var text: String?
         do {
             try EchoLines.each(url) { line in

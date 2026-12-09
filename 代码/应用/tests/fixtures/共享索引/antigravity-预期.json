@@ -1,0 +1,43 @@
+{
+ "说明": "Antigravity 共享索引规则样本（rules = 2）：涵盖 USER_INPUT、PLANNER_RESPONSE（含文字与纯工具调用）、GENERIC 忽略、SYSTEM_MESSAGE（后台任务忽略与子代理报告收为 peer）、/rewind 撤回过滤、CHECKPOINT 摘要，最后一行写到一半不收",
+ "lines": 11,
+ "done": 2642,
+ "rows": [
+  {
+   "line": 1,
+   "kind": "user",
+   "text": "开始接入共享索引",
+   "off": 0,
+   "ts": "2026-12-09T01:00:00Z"
+  },
+  {
+   "line": 2,
+   "kind": "reply",
+   "text": "好的，先看代码结构。",
+   "off": 286,
+   "ts": "2026-12-09T01:01:00Z"
+  },
+  {
+   "line": 7,
+   "kind": "peer",
+   "text": "子代理完成调研报告",
+   "agent": "0123abcd-0000-4000-8000-000000000099",
+   "off": 1617,
+   "ts": "2026-12-09T01:04:00Z"
+  },
+  {
+   "line": 10,
+   "kind": "user",
+   "text": "撤回后重新提问",
+   "off": 2283,
+   "ts": "2026-12-09T01:06:00Z"
+  },
+  {
+   "line": 11,
+   "kind": "summary",
+   "text": "阶段压缩摘要。",
+   "off": 2464,
+   "ts": "2026-12-09T01:07:00Z"
+  }
+ ]
+}

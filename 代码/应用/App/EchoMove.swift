@@ -102,7 +102,8 @@ enum EchoMove {
 /// 右键菜单、移动完的提示框用；网页标题栏的复制按钮在 Web/app.js 里按同样的格式拼
 enum EchoResume {
     static func command(_ app: EchoSource, cwd: String, id: String) -> String {
-        "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && \(app.resumeCommand) " + id
+        if cwd.isEmpty { return "\(app.resumeCommand) " + id }
+        return "cd '\(cwd.replacingOccurrences(of: "'", with: "'\\''"))' && \(app.resumeCommand) " + id
     }
 }
 
@@ -280,7 +281,7 @@ enum EchoDirMove {
         for p in [from, to] {
             if p == "/" || inside(home, p) { return "不能改名或移动主目录和它上面的文件夹" }
             for k in keep where inside(p, k) || inside(k, p) {
-                return "「\((k as NSString).abbreviatingWithTildeInPath)」是 Claude Code、Codex 或回响放数据的地方，它里面的和包着它的文件夹都不能在这里改名或移动"
+                return "「\((k as NSString).abbreviatingWithTildeInPath)」是 AI 应用或回响放数据的地方，它里面的和包着它的文件夹都不能在这里改名或移动"
             }
         }
         return nil

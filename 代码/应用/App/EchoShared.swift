@@ -1,4 +1,4 @@
-// 共享索引（需求 文档/需求文档/版本需求/v0.20.0-共享索引.md）：本机 Claude Code 原记录里的对话，回响和别的应用共用一份，
+// 共享索引（需求 文档/需求文档/版本需求/v0.20.0-共享索引.md）：本机原记录（Claude Code、Antigravity）里的对话，回响和别的应用共用一份，
 // 放在 ~/Library/Application Support/cyanext/会话索引.sqlite。两边按同一份规则各自写，谁先看到新内容谁接上：每句写入前在事务里再看一眼
 // 这个会话已读到哪，别人先接过了就不写。只收对话文字，不收工具调用、工具输出、命令输出；原记录只读。
 // 规则改了加 rules，表结构不兼容地改了换文件名（见需求「六、兼容」）。样本和预期在 tests/fixtures/共享索引/，另一边的测试也跑它
@@ -7,8 +7,8 @@ import CryptoKit
 
 enum EchoShared {
     static let schema = "1"
-    /// 解析规则的版本：下面 parse 的任何一条改了就加一，旧规则读的会话整个重读
-    static let rules = 1
+    /// 解析规则的版本：下面 parse 的任何一条改了就加一，旧规则读的会话整个重读（2：新增 Antigravity {"step_index": 行与 /rewind 重建）
+    static let rules = 2
 
     static var url: URL {
         #if TEST
@@ -24,6 +24,18 @@ enum EchoShared {
         ProcessInfo.processInfo.environment["ECHO_TEST_PROJECTS"].map { URL(fileURLWithPath: $0) } ?? EchoLibrary.supportDir.appendingPathComponent("空的projects")
         #else
         EchoSource.claude.origin
+        #endif
+    }
+
+    /// Antigravity 原记录的根目录列表（CLI 优先，桌面版次之）。测试里不碰本机 ~/.gemini
+    static var antigravityRoots: [URL] {
+        #if TEST
+        if let env = ProcessInfo.processInfo.environment["ECHO_TEST_AGY_BRAINS"], !env.isEmpty {
+            return env.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+        }
+        return []
+        #else
+        return EchoAntigravityProvider.allOrigins.map { $0.appendingPathComponent("brain") }
         #endif
     }
 
@@ -118,8 +130,27 @@ enum EchoShared {
         return (content as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }.map { $0["text"] as? String ?? "" }
     }
 
-    /// 一行记录收成什么（规则见需求「三、规则」），nil 是不收
+    /// 一行记录收成什么（规则见需求「三、规则」），nil 是不收；同时支持 Claude Code 与 Antigravity（含 step_index）
     static func parse(_ d: [String: Any]) -> (kind: String, peer: String?, agent: String?, text: String)? {
+        if d["step_index"] != nil {
+            let t = d["type"] as? String ?? ""
+            switch t {
+            case "USER_INPUT":
+                let text = EchoAntigravity.extractUserRequest(d["content"] as? String ?? "")
+                return text.isEmpty ? nil : ("user", nil, nil, text)
+            case "PLANNER_RESPONSE":
+                let text = (d["content"] as? String ?? "").trimmed
+                return text.isEmpty ? nil : ("reply", nil, nil, text)
+            case "CHECKPOINT":
+                let text = (d["content"] as? String ?? "").trimmed
+                return text.isEmpty ? nil : ("summary", nil, nil, text)
+            case "SYSTEM_MESSAGE":
+                guard let sub = EchoAntigravity.parseSubagentMessage(d["content"] as? String ?? "") else { return nil }
+                return ("peer", nil, sub.sender, sub.body)
+            default:
+                return nil
+            }
+        }
         let t = d["type"] as? String
         let yes = EchoExport.truthy
         if yes(d["isSidechain"]) { return nil }
@@ -176,16 +207,52 @@ enum EchoShared {
     // 先按字节挑可能要收的行，再解析：工具结果的行、只有工具调用的回复占了记录的大半，解析它们是建索引最慢的地方
     private static let needles = ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"away_summary\"", "\"queued_command\"", "\"local_command\""].map { Array($0.utf8) }
     private static let toolResult = Array("\"tool_use_id\"".utf8), toolUse = Array("\"tool_use\"".utf8), textBlock = Array("\"type\":\"text\"".utf8)
+    private static let agyNeedles = ["\"type\":\"USER_INPUT\"", "\"type\":\"PLANNER_RESPONSE\"", "\"type\":\"CHECKPOINT\"", "\"type\":\"SYSTEM_MESSAGE\""].map { Array($0.utf8) }
+    private static let agyGeneric = Array("\"type\":\"GENERIC\"".utf8)
 
     /// 从 from 字节（行首）读到最后一个完整的行。seen 是这个会话已经收过的 uuid（同一个只收第一次）
     static func read(_ file: URL, from: Int, line0: Int, seen: Set<String>) -> (rows: [Row], done: Int, lines: Int) {
+        let r = readChunk(file, from: from, line0: line0, seen: seen)
+        if r.rewind {
+            let full = readChunk(file, from: 0, line0: 0, seen: [])
+            return (full.rows, full.done, full.lines)
+        }
+        return (r.rows, r.done, r.lines)
+    }
+
+    private struct AgyCandidate { var off: Int; var line: Int; var step: Int; var bytes: [UInt8]? }
+
+    /// 读取增量片段；Antigravity 检测到 /rewind（step_index 倒退或覆盖已收步骤）时返回 rewind = true 交由上层整份重读
+    private static func readChunk(_ file: URL, from: Int, line0: Int, seen: Set<String>) -> (rows: [Row], done: Int, lines: Int, rewind: Bool) {
         var off = from, line = line0, done = from, out: [Row] = [], seen = seen
+        var isAgy: Bool? = nil
+        var agyItems: [(step: Int, item: AgyCandidate)] = []
+        var rewind = false
+        let maxPrevStep = from > 0 ? (seen.compactMap { $0.hasPrefix("agy:") ? Int($0.dropFirst(4)) : nil }.max() ?? -1) : -1
+        var prevStep = -1
+
         try? EchoLines.each(file, from: UInt64(from)) { l in
+            guard !rewind else { return }
             let at = off
             off += l.count
             guard l.last == 0x0A else { return }   // 写到一半的行等下一次
             line += 1; done = off
             let b = EchoLines.trim(l)
+            if isAgy == nil, !b.isEmpty { isAgy = EchoAntigravity.isLine(b) }
+            if isAgy == true {
+                guard let step = EchoAntigravity.fastStepIndex(b) else { return }
+                let isGen = EchoLines.has(b, agyGeneric)
+                if from > 0 {
+                    if step <= maxPrevStep || (prevStep >= 0 && step < prevStep) || (prevStep >= 0 && step == prevStep && !isGen) {
+                        rewind = true
+                        return
+                    }
+                    prevStep = step
+                }
+                let want = !isGen && agyNeedles.contains(where: { EchoLines.has(b, $0) })
+                agyItems.append((step, AgyCandidate(off: at, line: line, step: step, bytes: want ? Array(b) : nil)))
+                return
+            }
             guard needles.contains(where: { EchoLines.has(b, $0) }), !EchoLines.has(b, toolResult),
                   !EchoLines.has(b, toolUse) || EchoLines.has(b, textBlock),
                   let d = try? JSONSerialization.jsonObject(with: Data(buffer: b)) as? [String: Any], let p = parse(d) else { return }
@@ -193,7 +260,18 @@ enum EchoShared {
             if !uuid.isEmpty, !seen.insert(uuid).inserted { return }
             out.append(Row(off: at, line: line, ts: d["timestamp"] as? String ?? "", kind: p.kind, peer: p.peer, agent: p.agent, uuid: uuid, text: p.text))
         }
-        return (out, done, line)
+        if rewind { return ([], 0, 0, true) }
+        if isAgy == true {
+            for item in EchoAntigravity.dropRewound(agyItems) {
+                guard let raw = item.bytes,
+                      let d = try? JSONSerialization.jsonObject(with: Data(raw)) as? [String: Any],
+                      let p = parse(d) else { continue }
+                let uuid = "agy:\(item.step)"
+                if !seen.insert(uuid).inserted { continue }
+                out.append(Row(off: item.off, line: item.line, ts: d["created_at"] as? String ?? "", kind: p.kind, peer: p.peer, agent: p.agent, uuid: uuid, text: p.text))
+            }
+        }
+        return (out, done, line, false)
     }
 
     /// 文件前 min(4096, n) 个字节的 SHA-256：认文件有没有被换成另一份
@@ -232,13 +310,56 @@ enum EchoShared {
         return out
     }
 
-    /// 把本机全部原记录追上：新会话从头读，变大的接上新写的行，变小、开头对不上、规则旧了的整个重读，挪了文件夹的改路径，不在了的删掉。
-    /// 读文件在锁外（多个文件同时读），写库一个会话一个事务，事务里再看一眼这个会话读到哪：别人先接过了就不写
+    /// Antigravity 原记录：<brain>/<会话UUID>/.system_generated/logs/transcript_full.jsonl（跳过 subagents/*.json 登记的子代理）
+    static func antigravityFiles(_ brain: URL) -> [String: (url: URL, size: Int)]? {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: brain, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles) else { return nil }
+        var subIDs = Set<String>()
+        for d in dirs {
+            let subDir = d.appendingPathComponent(".system_generated/subagents")
+            for f in (try? fm.contentsOfDirectory(at: subDir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? [] where f.pathExtension == "json" {
+                subIDs.insert(f.deletingPathExtension().lastPathComponent)
+            }
+        }
+        var out: [String: (url: URL, size: Int)] = [:]
+        for d in dirs {
+            let sid = d.lastPathComponent
+            guard validID(sid), !subIDs.contains(sid) else { continue }
+            let f = d.appendingPathComponent(".system_generated/logs/transcript_full.jsonl")
+            guard let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true else { continue }
+            out[sid] = (f, v.fileSize ?? 0)
+        }
+        return out
+    }
+
+    private static func normalizedPrefix(_ url: URL) -> String {
+        let p = EchoPath.resolve(url.standardizedFileURL.path)
+        return p.hasSuffix("/") ? p : (p + "/")
+    }
+
+    private static func normalizedPath(_ path: String) -> String {
+        EchoPath.resolve((path as NSString).standardizingPath)
+    }
+
+    /// 把本机全部原记录追上：新会话从头读，变大的接上新写的行，变小、开头对不上、规则旧了、或检测到 /rewind 的整个重读，挪了文件夹的改路径；
+    /// 清理失踪会话时按本次实际扫描到的来源路径前缀隔离，绝不误删其他来源（或另一侧应用写入）的记录。
     @discardableResult
-    static func catchUp(root: URL = root) throws -> Result {
+    static func catchUp(root: URL = root, extraRoots: [URL]? = nil) throws -> Result {
         let t0 = Date()
         var r = Result()
-        guard let (db, writable) = try open(root: root), writable, let listed = files(root) else { r.skipped = true; return r }
+        guard let (db, writable) = try open(root: root), writable else { r.skipped = true; return r }
+        var listed: [String: (url: URL, size: Int)] = [:]
+        var managedPrefixes: [String] = []
+        if let claudeList = files(root) {
+            managedPrefixes.append(normalizedPrefix(root))
+            for (sid, f) in claudeList { listed[sid] = f }
+        }
+        for brain in (extraRoots ?? antigravityRoots) {
+            guard let agyList = antigravityFiles(brain) else { continue }
+            managedPrefixes.append(normalizedPrefix(brain))
+            for (sid, f) in agyList where listed[sid] == nil { listed[sid] = f }
+        }
+        guard !managedPrefixes.isEmpty else { r.skipped = true; return r }
         var known: [String: Known] = [:]
         try db.rows("SELECT sid, id, path, size, done, lines, head, rules, updated FROM src") {
             known[$0.text(0)] = Known(id: $0.int(1), path: $0.text(2), size: $0.int(3), done: $0.int(4), lines: $0.int(5), head: $0.text(6), rules: $0.int(7), updated: $0.double(8))
@@ -270,7 +391,14 @@ enum EchoShared {
             while try seenQ.step() { s.insert(seenQ.text(0)) }
             seenBy[j.sid] = s
         }
-        let read = EchoParallel.map(jobs) { j in Self.read(j.url, from: j.from, line0: j.line0, seen: seenBy[j.sid] ?? []) }
+        let read = EchoParallel.map(jobs) { j -> (rows: [Row], done: Int, lines: Int, rebuilt: Bool) in
+            let chunk = Self.readChunk(j.url, from: j.from, line0: j.line0, seen: seenBy[j.sid] ?? [])
+            if chunk.rewind {
+                let full = Self.readChunk(j.url, from: 0, line0: 0, seen: [])
+                return (full.rows, full.done, full.lines, true)
+            }
+            return (chunk.rows, chunk.done, chunk.lines, false)
+        }
 
         let cur = try db.prepare("SELECT id, done FROM src WHERE sid=?")
         let ins = try db.prepare("INSERT INTO talk(src, off, line, ts, kind, peer, agent, uuid, text) VALUES(?,?,?,?,?,?,?,?,?)")
@@ -285,6 +413,7 @@ enum EchoShared {
         for (k, path) in moved { try tx { try setPath.run([path, k.id, k.done]) } }
         for (i, j) in jobs.enumerated() {
             let got = read[i]
+            let fullRebuild = j.from == 0 || got.rebuilt
             try tx {
                 // 事务里再看一眼：别人（另一边的应用、另一个 ech）在我读的时候已经接过了，就不写
                 try cur.bind([j.sid])
@@ -293,18 +422,22 @@ enum EchoShared {
                 var id: Int
                 if let row {
                     id = row.id
-                    if j.from == 0 { try delRows.run([id]) }
+                    if fullRebuild { try delRows.run([id]) }
                 } else {
                     try newSrc.run([j.sid, j.url.path, rules, now])
                     id = Int(db.lastID)
                 }
                 for x in got.rows { try ins.run([id, x.off, x.line, x.ts, x.kind, x.peer, x.agent, x.uuid, x.text]) }
                 try upd.run([j.url.path, j.size, got.done, got.lines, head(j.url, got.done), rules, Date().timeIntervalSince1970, id])
-                r.changed += 1; r.rows += got.rows.count; r.bytes += got.done - j.from
+                r.changed += 1; r.rows += got.rows.count; r.bytes += fullRebuild ? got.done : (got.done - j.from)
             }
         }
-        // 原记录不在了：删掉这个会话的行
-        let gone = known.filter { listed[$0.key] == nil }
+        // 原记录不在了：只清理属于本次负责扫描的路径前缀下的失踪会话，防止误删其他来源
+        let gone = known.filter { sid, k in
+            guard listed[sid] == nil else { return false }
+            let kp = normalizedPath(k.path)
+            return managedPrefixes.contains { kp.hasPrefix($0) }
+        }
         if !gone.isEmpty {
             try tx { for (_, k) in gone { try delRows.run([k.id]); try delSrc.run([k.id]) } }
             r.removed = gone.count

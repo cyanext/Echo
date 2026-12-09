@@ -526,7 +526,7 @@ enum EchoStats {
                 DispatchQueue.concurrentPerform(iterations: todo.count) { n in
                     let i = todo[n], url = sessions[i].url
                     // Claude 的会话：记下读到哪、那一段的校验；备份只在末尾接了新行（开头一段和那时一样）、子代理没变，就只读新接的行
-                    guard !((try? EchoExport.isCodexFile(url)) ?? true), let size = fileStamp(url)?.size, let sig = EchoIndex.signature(url, upTo: Int(size)) else {
+                    guard sessions[i].app == .claude, let size = fileStamp(url)?.size, let sig = EchoIndex.signature(url, upTo: Int(size)) else {
                         buf[i] = try? self.readAll(url); return
                     }
                     let sub = subStamp(url)

@@ -24,7 +24,8 @@ enum EchoTests {
          ("菜单栏", { menuBarTest() }), ("恢复命令", { resumeTest() }), ("同步到本机", { try restoreTest() }), ("交给另一台电脑", { try handoffTest() }),
          ("几台电脑上的同一个会话", { mergeTest() }), ("图片和文件", { try mediaTest() }), ("iCloud 云端", { try cloudTest() }),
          ("打开窗口", { try openTest() }), ("记忆跟着移动", { try memoryMoveTest() }), ("只处理新增的行", { try appendTest(fixture: fixture) }),
-         ("共享索引", { try sharedTest(fixture: fixture) }), ("供应商架构", { try providerArchitectureTest(fixture: fixture) })]
+         ("共享索引", { try sharedTest(fixture: fixture) }), ("Antigravity", { try antigravityTest(fixture: fixture) }),
+         ("供应商架构", { try providerArchitectureTest(fixture: fixture) })]
     }
 
     static func main() throws {
@@ -999,7 +1000,8 @@ enum EchoTests {
         check(EchoStats.project("/Users/other/Desktop/回响测试用的大目录/项目甲/子目录") == "项目甲" && EchoStats.projectPath("/Users/other/Desktop/回响测试用的大目录/项目甲/子目录") == "回响测试用的大目录/项目甲", "另一台电脑上的路径应和本机的一样取项目")
         check(EchoCLI.iso("2026-11-20T02:00:00Z") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("2026-11-19T18:00:00-08:00") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("乱写") == "乱写", "JSON 里的时间应统一成北京时间")
         let help = EchoCLI.help
-        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app claude|codex] [--detail]") && help.contains("ech find <关键词>"), "用法说明应从 commands 生成，每条命令都有：\(help)")
+        let appOpts = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
+        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app \(appOpts)] [--detail]") && help.contains("ech find <关键词>"), "用法说明应从 commands 生成，每条命令都有：\(help)")
         check(EchoCLI.flagNames == ["help", "json", "tools", "dry-run", "detail"], "不带值的参数应从 commands 取：\(EchoCLI.flagNames.sorted())")
         let parsed = EchoCLI.Args(["list", "--detail", "--since", "7d", "--json"])
         check(parsed.flags == ["detail", "json"] && parsed.opt == ["since": "7d"], "参数解析：不带值的不该吃掉后面的词")
@@ -1569,6 +1571,60 @@ enum EchoTests {
         check(never.count == 1 && never[0].fid < 0 && never[0].title.isEmpty && never[0].sid == sid2, "搜索：还没备份过的会话也应找得到：\(never.map { "\($0.fid) \($0.sid)" })")
         let codexOnly = try EchoIndex.search(ix, "粘贴的字", limit: 50, app: "codex")
         check(codexOnly.isEmpty, "搜索：只找 Codex 时不该带共享索引")
+
+        // rules = 2：Antigravity 共享索引样本、增量追加、/rewind 重建、按来源路径前缀隔离清理与跨来源搜索
+        check(EchoShared.rules == 2, "共享索引：接入 Antigravity 后规则版本应为 2")
+        let agyExp = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("antigravity-预期.json"))) as! [String: Any]
+        let agyWant = agyExp["rows"] as! [[String: Any]]
+        let agyBrain = t.appendingPathComponent("antigravity-cli/brain")
+        let agySid = "0123abcd-0000-4000-8000-000000000010"
+        let agyRec = agyBrain.appendingPathComponent("\(agySid)/.system_generated/logs/transcript_full.jsonl")
+        try fm.createDirectory(at: agyRec.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: dir.appendingPathComponent("antigravity-记录.jsonl"), to: agyRec)
+        // 子代理目录（由父会话 subagents/<subID>.json 登记）不应进共享索引
+        let subSid = "0123abcd-0000-4000-8000-000000000099"
+        let subMarker = agyBrain.appendingPathComponent("\(agySid)/.system_generated/subagents/\(subSid).json")
+        try fm.createDirectory(at: subMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{}".write(to: subMarker, atomically: true, encoding: .utf8)
+        let subRec = agyBrain.appendingPathComponent("\(subSid)/.system_generated/logs/transcript_full.jsonl")
+        try fm.createDirectory(at: subRec.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T01:03:10Z","content":"<USER_REQUEST>子代理内部任务</USER_REQUEST>"}"# + "\n").write(to: subRec, atomically: true, encoding: .utf8)
+
+        let ra1 = try EchoShared.catchUp(root: root, extraRoots: [agyBrain])
+        let agyGot = try rows(agySid)
+        check((agyGot as NSArray).isEqual(to: agyWant), "共享索引(Antigravity)：样本条目应与预期一致：\n  收到 \(agyGot)\n  预期 \(agyWant)")
+        let as0 = try src(agySid)
+        check(as0?.done == agyExp["done"] as? Int && as0?.lines == agyExp["lines"] as? Int && ra1.changed == 1, "共享索引(Antigravity)：应读到最后一个完整行：\(String(describing: as0))")
+        check((try src(subSid)) == nil, "共享索引(Antigravity)：子代理会话不应作为顶层会话入库")
+
+        // 增量追加：写完最后半行，再新增一步回复
+        try append(agyRec, "\n" + #"{"step_index":10,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T01:09:00Z","content":"增量新回复内容"}"# + "\n")
+        let ra2 = try EchoShared.catchUp(root: root, extraRoots: [agyBrain])
+        let agyTail = try rows(agySid).suffix(2).map { $0["text"] as! String }
+        check(ra2.rows == 2 && agyTail == ["写到一半的行", "增量新回复内容"], "共享索引(Antigravity)：增量追加应只收新增 2 条：\(agyTail)")
+
+        // 增量 /rewind：step_index 倒退时应自动整份重读，清掉被撤回的旧对话
+        try append(agyRec, #"{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T01:10:00Z","content":"撤回后替换的新回复"}"# + "\n")
+        _ = try EchoShared.catchUp(root: root, extraRoots: [agyBrain])
+        let agyTexts = try rows(agySid).map { $0["text"] as! String }
+        check(agyTexts.contains("撤回后替换的新回复") && !agyTexts.contains("写到一半的行") && !agyTexts.contains("增量新回复内容"),
+              "共享索引(Antigravity)：增量检测到 /rewind 应重读并剔除撤回内容：\(agyTexts)")
+
+        // 按来源路径前缀隔离清理：只扫 Claude 目录时，不得误删 Antigravity 会话
+        let raIsolated = try EchoShared.catchUp(root: root, extraRoots: [])
+        let agyKept = try src(agySid)
+        check(raIsolated.removed == 0 && agyKept != nil, "共享索引：只扫 Claude 目录时不得误删 Antigravity 记录")
+        // 按来源筛选搜索：未备份的 Antigravity 会话可按 --app antigravity 搜到，--app claude 搜不到
+        let agyHit = try EchoIndex.search(ix, "撤回后替换的新回复", limit: 10, app: "antigravity")
+        let claudeMiss = try EchoIndex.search(ix, "撤回后替换的新回复", limit: 10, app: "claude")
+        check(agyHit.count == 1 && agyHit[0].app == "antigravity" && agyHit[0].sid == agySid && claudeMiss.isEmpty,
+              "搜索：共享索引应按路径区分 Antigravity 与 Claude：\(agyHit.map { "\($0.app):\($0.sid)" })")
+
+        // 删除 Antigravity 原文件并在带 agyBrain 扫描时应准确清理
+        try fm.removeItem(at: agyRec)
+        let raClean = try EchoShared.catchUp(root: root, extraRoots: [agyBrain])
+        let agyGoneSrc = try src(agySid), agyGoneRows = try rows(agySid)
+        check(raClean.removed == 1 && agyGoneSrc == nil && agyGoneRows.isEmpty, "共享索引：负责目录内失踪的 Antigravity 会话应被清理")
     }
 
     /// 只处理新增的行：原会话只在末尾变长时，备份接着上次的写、索引只换新增的行，结果和整份重做逐字节一样（在哪一行切开都一样，
@@ -2153,6 +2209,167 @@ enum EchoTests {
         check(!EchoMove.isOpen("zombie", sessionsDir: dir), "进程不在了的会话不应该算开着")
     }
 
+    /// Antigravity 端到端回归测试：发现与 CLI/桌面版去重、元数据聚合与 session_index.jsonl、缺失 cwd 归「其他」、
+    /// 瘦身与行号对齐、/rewind 撤回、对话解析与工具名归一化、Token 统计与单价剥离、只读边界与分支工具兼容
+    static func antigravityTest(fixture: URL) throws {
+        let fm = FileManager.default
+        let t = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("回响Antigravity-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: t) }
+        let cliRoot = t.appendingPathComponent("antigravity-cli")
+        let deskRoot = t.appendingPathComponent("antigravity")
+        let s1 = "11111111-1111-4111-8111-111111111111"   // CLI 与桌面版都有 -> CLI 优先
+        let s2 = "22222222-2222-4222-8222-222222222222"   // 仅桌面版有，缺 workspace_uris，靠 history.jsonl 补全
+        let s3 = "33333333-3333-4333-8333-333333333333"   // 缺失 cwd -> 归左栏「其他」
+        let sSub = "44444444-4444-4444-8444-444444444444" // 子代理 -> 备份但列表隐藏
+
+        let secretVal = "sk-AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+        let s1Lines = [
+            #"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-01T01:00:00Z","content":"<USER_REQUEST>\n实现新功能并说明 </USER_REQUEST> 边界\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-10-01T09:00:00+08:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nSwitched model\n</USER_SETTINGS_CHANGE>"}"#,
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-01T01:01:00Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":5000,"output_tokens":200,"thinking":"先分析需求与代码结构","content":"先看被撤回的一步","tool_calls":[{"name":"read_file","args":"{\"Path\":\"/Users/a/code/项目 A/old.swift\"}"}]}"#,
+            #"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-10-01T01:01:05Z","content":"Created At: 2026-10-01T09:01:05+08:00\n旧文件内容"}"#,
+            // /rewind 回退到 step_index 1
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-01T01:02:00Z","model":"gemini-2.5-pro-high","input_tokens":1200,"cache_read_tokens":8000,"output_tokens":350,"thinking":"重新规划步骤并检查密钥 "# + secretVal + #"","content":"开始修改文件并提交。","tool_calls":[{"name":"edit_file","args":"{\"Path\":\"/Users/a/code/项目 A/main.swift\",\"Target\":\"a\",\"Replacement\":\"b\"}"},{"name":"run_command","args":{"CommandLine":"git commit -m \"v0.1.0 测试提交\"","toolSummary":"提交代码"}},{"name":"update_steps","args":{"steps":[{"title":"修改主文件","status":"done"},{"title":"跑测试","status":"in_progress"}]}}]}"#,
+            #"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","created_at":"2026-10-01T01:02:02Z","content":"Created At: 2026-10-01T09:02:02+08:00\n执行中"}"#,
+            #"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-10-01T01:02:03Z","content":"Created At: 2026-10-01T09:02:03+08:00\nCompleted At: 2026-10-01T09:02:04+08:00\nDuration: 1s\n已修改 main.swift"}"#,
+            #"{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-10-01T01:02:05Z","content":"Created At: 2026-10-01T09:02:05+08:00\n[main 1a2b3c4] v0.1.0 测试提交\n 1 file changed"}"#,
+            #"{"step_index":4,"source":"MODEL","type":"GENERIC","status":"ERROR","created_at":"2026-10-01T01:02:06Z","error":"步骤参数出错","content":"raw"}"#,
+            #"{"step_index":5,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-10-01T01:03:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-10-01T01:03:00Z sender=11111111-1111-4111-8111-111111111111/task-5 priority=HIGH content=后台任务日志应可清理\n</SYSTEM_MESSAGE>"}"#,
+            #"{"step_index":6,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-10-01T01:03:10Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-10-01T01:03:10Z sender=44444444-4444-4444-8444-444444444444 priority=NORMAL content=子代理结论必须保留\n</SYSTEM_MESSAGE>"}"#,
+            #"{"step_index":7,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-10-01T01:04:00Z","input_tokens":300,"cache_read_tokens":200,"output_tokens":100,"content":"压缩后的阶段摘要"}"#,
+        ]
+        func writeLog(_ root: URL, _ sid: String, _ lines: [String]) throws -> URL {
+            let u = root.appendingPathComponent("brain/\(sid)/.system_generated/logs/transcript_full.jsonl")
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (lines.joined(separator: "\n") + "\n").write(to: u, atomically: true, encoding: .utf8)
+            return u
+        }
+        let s1CLI = try writeLog(cliRoot, s1, s1Lines)
+        _ = try writeLog(deskRoot, s1, [#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-01T00:00:00Z","content":"<USER_REQUEST>桌面旧副本</USER_REQUEST>"}"#])
+        _ = try writeLog(deskRoot, s2, [#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-02T01:00:00Z","content":"<USER_REQUEST>桌面版独有会话</USER_REQUEST>"}"#, #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-02T01:00:10Z","model":"gemini-2.5-flash-low","input_tokens":50,"output_tokens":20,"content":"收到"}"#])
+        _ = try writeLog(cliRoot, s3, [#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-03T01:00:00Z","content":"<USER_REQUEST>没有目录的会话</USER_REQUEST>"}"#])
+        _ = try writeLog(cliRoot, sSub, [#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-10-01T01:02:30Z","content":"<USER_REQUEST>子代理会话</USER_REQUEST>"}"#])
+        // 媒体文件
+        let mediaFile = cliRoot.appendingPathComponent("brain/\(s1)/.system_generated/logs/media/step_0_media_0.png")
+        try fm.createDirectory(at: mediaFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: mediaFile)
+        // 子代理登记文件
+        let subJSON = cliRoot.appendingPathComponent("brain/\(s1)/.system_generated/subagents/\(sSub).json")
+        try fm.createDirectory(at: subJSON.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "{}".write(to: subJSON, atomically: true, encoding: .utf8)
+
+        // 构造 conversation_summaries.db、history.jsonl、annotations/*.pbtxt
+        let cliDB = try EchoDB(cliRoot.appendingPathComponent("conversation_summaries.db"))
+        try cliDB.exec("CREATE TABLE conversation_summaries(conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, source TEXT)")
+        try cliDB.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)").run([s1, "DB默认标题", #"["file:///Users/a/code/%E9%A1%B9%E7%9B%AE%20A"]"#, "", 0, "CORTEX_TRAJECTORY_SOURCE_CLI"])
+        let deskDB = try EchoDB(deskRoot.appendingPathComponent("conversation_summaries.db"))
+        try deskDB.exec("CREATE TABLE conversation_summaries(conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, source TEXT)")
+        try deskDB.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?,?,?)").run([s2, "桌面会话标题", "", "", 0, "CORTEX_TRAJECTORY_SOURCE_DESKTOP"])
+        try (#"{"conversationId":"\#(s2)","workspace":"/Users/a/code/项目 B"}"# + "\n").write(to: deskRoot.appendingPathComponent("history.jsonl"), atomically: true, encoding: .utf8)
+        let annDir = cliRoot.appendingPathComponent("annotations")
+        try fm.createDirectory(at: annDir, withIntermediateDirectories: true)
+        // 使用 Protobuf 八进制 UTF-8 转义测试中文解码：「改名标题」
+        let octTitle = Array("改名标题".utf8).map { String(format: "\\%03o", $0) }.joined()
+        try "title: \"\(octTitle)\"\narchived: true\n".write(to: annDir.appendingPathComponent("\(s1).pbtxt"), atomically: true, encoding: .utf8)
+
+        // 1. 发现与去重（CLI 优先、媒体按 keepMedia 开关控制）
+        let noMedia = EchoAntigravity.items(roots: [cliRoot, deskRoot], keepMedia: 0)
+        let withMedia = EchoAntigravity.items(roots: [cliRoot, deskRoot], keepMedia: 30)
+        let s1Item = noMedia.first { $0.out == "sessions/\(s1).jsonl" }
+        check(noMedia.count == 4 && s1Item.map { EchoPath.resolve($0.url.path) } == EchoPath.resolve(s1CLI.path), "Antigravity 发现：应合并 CLI 与桌面版并按 UUID 去重、CLI 优先：\(noMedia.map(\.out))")
+        check(withMedia.contains { $0.out == "sessions/\(s1)/media/step_0_media_0.png" && $0.action == .copy } && withMedia.count == 5,
+              "Antigravity 发现：开启图片保留时应带上媒体文件")
+
+        // 2. 备份 + 瘦身（不删行、保留 git commit 与结果、保留子代理报告、打码密钥、幂等）+ 导出 session_index.jsonl
+        let bakRoot = t.appendingPathComponent("备份")
+        let agyBak = bakRoot.appendingPathComponent("本机/antigravity")
+        var policy = EchoPolicy(toolUse: 30, toolResult: 30, thinking: 0, system: 0, media: 0)
+        policy.now = EchoTime.parse("2026-12-01T00:00:00Z")!
+        let bkRes = try EchoBackup.run(items: noMedia, computerDir: agyBak, policy: policy)
+        EchoAntigravity.exportSessionIndex(roots: [cliRoot, deskRoot], to: agyBak)
+        check(bkRes.copied == 4 && bkRes.failures.isEmpty, "Antigravity 备份：应成功备份 4 个会话文件")
+
+        let s1Out = agyBak.appendingPathComponent("sessions/\(s1).jsonl")
+        let slimmedText = try String(contentsOf: s1Out, encoding: .utf8)
+        let slimmedLines = slimmedText.split(separator: "\n", omittingEmptySubsequences: false)
+        check(slimmedLines.count == s1Lines.count + 1, "Antigravity 瘦身：严禁删行，行数必须与原文件 1:1 对齐（原 \(s1Lines.count) 行，现 \(slimmedLines.count - 1) 行）")
+        check(!slimmedText.contains(secretVal), "Antigravity 瘦身：密钥必须打码")
+        check(slimmedText.contains("[已清理：思考过程，原 ") && slimmedText.contains("\"已清理\":\"工具参数，原 "), "Antigravity 瘦身：到期的 thinking 与非 git 工具参数应换占位")
+        check(slimmedText.contains("git commit -m") && slimmedText.contains("[main 1a2b3c4] v0.1.0 测试提交"), "Antigravity 瘦身：git commit 命令与对应结果必须保留")
+        check(slimmedText.contains("[已清理：工具结果，原 ") && slimmedText.contains("[已清理：系统记录，原 "), "Antigravity 瘦身：到期非 git 工具结果与普通系统通知应换占位")
+        check(slimmedText.contains("子代理结论必须保留"), "Antigravity 瘦身：子代理报告必须保留")
+        let againOut = t.appendingPathComponent("再瘦身.jsonl")
+        let stAgain = try EchoSlim.slimFile(s1Out, to: againOut, policy: policy)
+        let dSlim1 = try Data(contentsOf: s1Out), dSlim2 = try Data(contentsOf: againOut)
+        check(stAgain.changedLines == 0 && dSlim1 == dSlim2, "Antigravity 瘦身：重复瘦身必须幂等")
+
+        // 3. 列表扫描 + 元数据合并 + 子代理过滤 + 缺失 cwd 归左栏「其他」
+        let scanned = EchoLibrary.scan(backupRoot: bakRoot)
+        let byId = Dictionary(uniqueKeysWithValues: scanned.map { ($0.sessionId, $0) })
+        check(scanned.count == 3 && byId[sSub] == nil, "Antigravity 列表：子代理应被过滤，仅展示 3 个主会话：\(scanned.map(\.sessionId))")
+        check(byId[s1]?.meta.title == "改名标题" && byId[s1]?.meta.cwd == "/Users/a/code/项目 A", "Antigravity 元数据：annotations 标题应优先，workspace_uris 应正确解码：\(String(describing: byId[s1]?.meta))")
+        check(byId[s2]?.meta.title == "桌面会话标题" && byId[s2]?.meta.cwd == "/Users/a/code/项目 B", "Antigravity 元数据：应由 history.jsonl 补全缺失的 cwd：\(String(describing: byId[s2]?.meta))")
+        check(byId[s3]?.meta.cwd == "" && byId[s3]?.projectPath == "/其他", "Antigravity 缺失 cwd：应归入左栏「其他」：\(String(describing: byId[s3]?.projectPath))")
+        let tree = EchoLibrary.dirTree(scanned)
+        check(tree.contains { $0.name == "其他" && $0.sessions.contains { $0.sessionId == s3 } }, "Antigravity 目录树：缺失 cwd 的会话应归在「其他」节点下")
+
+        // 4. 对话解析（含 /rewind 过滤、工具名归一化、双重 JSON 参数解码、GENERIC 配对与错误/清理态展示）
+        let conv = try EchoExport.conversation(s1CLI, computer: "本机")
+        check(conv.meta.app == "antigravity" && conv.turns.first?.role == .user && conv.turns.first?.text == "实现新功能并说明 </USER_REQUEST> 边界",
+              "Antigravity 对话：应提取完整 USER_REQUEST 且不被正文字面标签截断：\(String(describing: conv.turns.first?.text))")
+        let asstBlocks = conv.turns.filter { $0.role == .assistant }.flatMap(\.blocks)
+        check(!asstBlocks.contains { $0.text.contains("被撤回") }, "Antigravity 对话：/rewind 撤回的旧步骤必须剔除")
+        let toolBlocks = asstBlocks.filter { $0.kind == .tool }
+        check(toolBlocks.map(\.name) == ["Edit", "Bash", "TodoWrite"], "Antigravity 工具名归一化不对：\(toolBlocks.map(\.name))")
+        check(toolBlocks[0].result == "已修改 main.swift" && !toolBlocks[0].isError, "Antigravity GENERIC：应剥离时间戳头并覆盖 RUNNING 中间态：\(String(describing: toolBlocks[0].result))")
+        check(toolBlocks[1].result?.contains("1a2b3c4") == true && toolBlocks[2].isError && toolBlocks[2].result == "步骤参数出错", "Antigravity GENERIC：应按 s<step> 准确配对结果与错误")
+        check(conv.turns.contains { $0.role == .summary && $0.text == "压缩后的阶段摘要" }, "Antigravity CHECKPOINT 应解析为阶段总结")
+        // 瘦身后的备份文件解析：thinking 占位应识别为已清理思考块
+        let slimConv = try EchoExport.conversation(s1Out, computer: "本机")
+        check(slimConv.turns.filter { $0.role == .assistant }.flatMap(\.blocks).contains { $0.kind == .thinking && $0.cleaned != nil },
+              "Antigravity 瘦身后对话：思考占位应识别为 cleaned thinking")
+
+        // 5. Token 统计（剔除 /rewind、向量顺序 [输入, 输出, 读缓存, 0, 0]）与单价解析/推理后缀剥离
+        let stats = try EchoStats.readAll(s1CLI)
+        let dayStat = stats.days.values.first
+        // 仅计入撤回后的 step 1（1200, 350, 8000）+ step 7 CHECKPOINT（300, 100, 200），不计入撤回前的 gemini-4-neon-high
+        check(dayStat?.m == 1 && dayStat?.k["gemini-4-neon-high"] == nil && dayStat?.k["gemini-2.5-pro-high"] == [1500, 450, 8200, 0, 0],
+              "Antigravity 统计：应剔除撤回步骤并按 [输入,输出,读缓存,0,0] 累加：\(String(describing: dayStat))")
+        let fakePrices = Data(#"{"google/gemini-2.5-pro":{"input_cost_per_token":0.00000125,"output_cost_per_token":0.00001,"cache_read_input_token_cost":0.0000003125},"vertex_ai/gemini-2.5-pro":{"input_cost_per_token":0.000002,"output_cost_per_token":0.00002},"anthropic/claude-sonnet-5-5":{"input_cost_per_token":0.000002,"output_cost_per_token":0.00001}}"#.utf8)
+        let parsedPrices = EchoPrices.parse(fakePrices)
+        check(parsedPrices["gemini-2.5-pro"] == [1.25, 10.0, 0.3125], "单价解析：应收录 google/gemini-* 且第一方优先：\(parsedPrices)")
+        check(EchoPrices.lookup("gemini-2.5-pro-high", in: parsedPrices) == [1.25, 10.0, 0.3125]
+              && EchoPrices.lookup("claude-sonnet-5.5-medium", in: parsedPrices) == [2.0, 10.0, 0.2]
+              && EchoPrices.lookup("gemini-4-neon-high", in: parsedPrices) == nil,
+              "单价查价：应剥离 -low/-medium/-high/-xhigh 后缀并兼容小数点版本号")
+
+        // 6. 写操作只读边界、移动记录、受保护目录、恢复命令、分支工具兼容
+        let agySess = byId[s1]!
+        let delPaths = EchoDelete.paths(for: agySess)
+        check(delPaths.original == nil && EchoPath.resolve(delPaths.backup.path) == EchoPath.resolve(s1Out.path), "Antigravity 删除边界：严禁删除原文件，original 必须为 nil")
+        check(EchoAntigravityProvider().autoDeleteIfOn(appDir: agyBak) == nil, "Antigravity 自动清理：首期必须关闭并返回 nil")
+        let h = "/Users/demo"
+        check(EchoDirMove.refusal(from: h + "/.gemini/antigravity-cli", to: h + "/elsewhere", home: h) != nil, "受保护目录：应包含 ~/.gemini")
+        check(EchoResume.command(.antigravity, cwd: "/Users/a/proj", id: s1) == "cd '/Users/a/proj' && agy -r \(s1)"
+              && EchoResume.command(.antigravity, cwd: "", id: s3) == "agy -r \(s3)", "Antigravity 恢复命令不对")
+        // 移动：只写回响自己的 antigravity/移动记录.json
+        let savedRoot = EchoPrefs.backupRoot, savedComp = EchoPrefs.computerName
+        defer { EchoPrefs.backupRoot = savedRoot; EchoPrefs.computerName = savedComp }
+        EchoPrefs.backupRoot = bakRoot; EchoPrefs.computerName = "本机"
+        let movedRes = EchoMove.moveSessions([agySess], to: t.path)
+        check(movedRes.done.count == 1 && EchoMoved.load(agyBak)[s1] == EchoPath.resolve(t.path), "Antigravity 移动：应只写 antigravity/移动记录.json")
+        // 分支工具名兼容（原始与归一化名称均识别）
+        let rawTurns = [EchoTurn(role: .assistant, ts: "", blocks: [
+            EchoBlock(kind: .tool, name: "edit_file", input: ["Path": "/Users/a/proj/x.swift"]),
+            EchoBlock(kind: .tool, name: "write_file", input: ["Path": "/Users/a/proj/y.swift"]),
+            EchoBlock(kind: .tool, name: "read_file", input: ["Path": "/Users/a/proj/z.swift"]),
+            EchoBlock(kind: .tool, name: "update_steps", input: ["steps": [["title": "步骤一", "status": "done"], ["title": "步骤二", "status": "in_progress"]]]),
+        ])]
+        let touched = EchoBranch.touched(rawTurns, cwd: "/Users/a/proj")
+        let todos = EchoBranch.todos(rawTurns)
+        check(touched.count == 3 && touched[0].path == "x.swift" && touched[0].changed && !touched[2].changed, "分支文件跟踪：应兼容 edit_file/write_file/read_file：\(touched)")
+        check(todos == ["   - [完成] 步骤一", "   - [进行中] 步骤二"], "分支待办跟踪：应兼容 update_steps：\(todos)")
+    }
+
     /// 供应商架构边界检查（照 Lane 0.10.0 思路）：登记表完备、能力矩阵齐全、公共层不按供应商硬编码 switch 分支
     static func providerArchitectureTest(fixture: URL) throws {
         let sources = EchoProviders.all.map(\.source)
@@ -2161,12 +2378,15 @@ enum EchoTests {
         check(meta.count == EchoSource.allCases.count && meta.allSatisfy { !($0["id"] ?? "").isEmpty && !($0["title"] ?? "").isEmpty && !($0["colorLight"] ?? "").isEmpty && !($0["colorDark"] ?? "").isEmpty }, "总览应用元数据应完整")
         check(EchoSource.claude.caps.canRename && EchoSource.claude.caps.canHandoff && EchoSource.claude.caps.supportsSharedIndex, "Claude 能力字段不对")
         check(!EchoSource.codex.caps.canRename && !EchoSource.codex.caps.canHandoff && EchoSource.codex.caps.hasExternalIndex && EchoSource.codex.caps.shortIDLength == 13, "Codex 能力字段不对")
+        let agyCaps = EchoSource.antigravity.caps
+        check(!agyCaps.canRename && !agyCaps.canSyncLocal && !agyCaps.canHandoff && !agyCaps.canMoveOrigin && !agyCaps.canDeleteOrigin && !agyCaps.canAutoCleanOrigin && !agyCaps.writesSessionFile && agyCaps.hasExternalIndex && agyCaps.supportsSharedIndex && agyCaps.shortIDLength == 8 && agyCaps.envSessionIDKey == "ANTIGRAVITY_CONVERSATION_ID",
+              "Antigravity 能力字段不对：\(agyCaps)")
 
         // 公共层文件不应直接按供应商枚举写 case 分支
         let appDir = fixture.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App")
         for name in ["EchoBackupJob.swift", "EchoRename.swift", "EchoDelete.swift", "EchoStorage.swift", "EchoBranch.swift", "EchoLibrary.swift"] {
             let text = try String(contentsOf: appDir.appendingPathComponent(name), encoding: .utf8)
-            check(!text.contains("case .codex:") && !text.contains("case .claude:"), "公共层 \(name) 不应直接按供应商枚举写 case 分支")
+            check(!text.contains("case .codex:") && !text.contains("case .claude:") && !text.contains("case .antigravity:"), "公共层 \(name) 不应直接按供应商枚举写 case 分支")
         }
 
         // EchoCLI 的 --app 参数应从登记表动态生成

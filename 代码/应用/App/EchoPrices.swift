@@ -7,7 +7,31 @@ enum EchoPrices {
     static let source = URL(string: "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")!
     static var url: URL { EchoLibrary.supportDir.appendingPathComponent("价格.json") }
     /// 留下哪些模型：去掉 provider 前缀（zai/、moonshot/ 等）后以这些开头的
-    static let prefixes = ["claude-", "gpt-", "glm-", "kimi-", "hy"]
+    static let prefixes = ["claude-", "gpt-", "glm-", "kimi-", "hy", "gemini-"]
+    private static let effortRe = try! NSRegularExpression(pattern: #"-(?:low|medium|high|xhigh)$"#, options: [.caseInsensitive])
+
+    /// 剥离推理强度后缀（-low / -medium / -high / -xhigh），便于查价和展示归类
+    static func stripEffort(_ model: String) -> String {
+        effortRe.stringByReplacingMatches(in: model, range: NSRange(model.startIndex..., in: model), withTemplate: "")
+    }
+
+    /// 查价：先按原名精确/最长前缀匹配，再剥离推理强度后缀匹配（兼顾小数点版本号如 5.5 -> 5-5）
+    static func lookup(_ model: String, in table: [String: [Double]]) -> [Double]? {
+        let lower = model.lowercased()
+        let stripped = stripEffort(lower)
+        let dashed = stripped.replacingOccurrences(of: #"(\d)\.(\d)"#, with: "$1-$2", options: .regularExpression)
+        for cand in [lower, stripped, dashed] {
+            if let exact = table[cand] { return exact }
+        }
+        var best: String?
+        for cand in [lower, stripped, dashed] {
+            for k in table.keys where cand.hasPrefix(k) && (best == nil || k.count > best!.count) {
+                best = k
+            }
+            if let best { return table[best] }
+        }
+        return nil
+    }
 
     /// 内置的加上拉到的（拉到的优先），给网页的 prices.json
     static func merged() -> Data? {
@@ -27,7 +51,7 @@ enum EchoPrices {
     static func parse(_ data: Data) -> [String: [Double]] {
         guard let all = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
         var out: [String: [Double]] = [:], firstParty: Set<String> = []
-        let owners = ["anthropic", "openai", "zai", "moonshot", "tencent"]
+        let owners = ["anthropic", "openai", "zai", "moonshot", "tencent", "google"]
         for (key, v) in all {
             guard let v = v as? [String: Any], let i = (v["input_cost_per_token"] as? NSNumber)?.doubleValue,
                   let o = (v["output_cost_per_token"] as? NSNumber)?.doubleValue else { continue }

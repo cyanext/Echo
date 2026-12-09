@@ -159,9 +159,11 @@ enum EchoBranch {
             for b in t.blocks where b.kind == .tool {
                 let d = b.input as? [String: Any] ?? [:]
                 switch b.name {
-                case "Edit", "Write", "MultiEdit": add(d["file_path"] as? String ?? "", true)
+                case "Edit", "Write", "MultiEdit", "edit_file", "write_file", "write_to_file", "replace_file_content":
+                    add(d["file_path"] as? String ?? d["Path"] as? String ?? d["TargetFile"] as? String ?? "", true)
                 case "NotebookEdit": add(d["notebook_path"] as? String ?? "", true)
-                case "Read": add(d["file_path"] as? String ?? "", false)
+                case "Read", "read_file", "view_file":
+                    add(d["file_path"] as? String ?? d["Path"] as? String ?? d["AbsolutePath"] as? String ?? "", false)
                 case "apply_patch":
                     let patch = b.input as? String ?? d["input"] as? String ?? d["patch"] as? String ?? ""
                     for l in patch.split(separator: "\n") {
@@ -174,14 +176,14 @@ enum EchoBranch {
         return order.map { ($0, changed[$0]!) }
     }
 
-    /// 这一轮时的待办：最后一次 TodoWrite（Codex 是 update_plan）
+    /// 这一轮时的待办：最后一次 TodoWrite（Codex 是 update_plan，Antigravity 是 update_steps）
     static func todos(_ turns: [EchoTurn]) -> [String] {
         for t in turns.reversed() where t.role == .assistant {
-            for b in t.blocks.reversed() where b.kind == .tool && (b.name == "TodoWrite" || b.name == "update_plan") {
+            for b in t.blocks.reversed() where b.kind == .tool && (b.name == "TodoWrite" || b.name == "update_plan" || b.name == "update_steps") {
                 let d = b.input as? [String: Any] ?? [:]
-                let list = d["todos"] as? [[String: Any]] ?? d["plan"] as? [[String: Any]] ?? []
-                let state = ["completed": "完成", "in_progress": "进行中", "pending": "未开始"]
-                return list.map { "   - [\(state[$0["status"] as? String ?? ""] ?? "未开始")] " + oneLine($0["content"] as? String ?? $0["step"] as? String ?? "", 200) }
+                let list = d["todos"] as? [[String: Any]] ?? d["plan"] as? [[String: Any]] ?? d["steps"] as? [[String: Any]] ?? []
+                let state = ["completed": "完成", "done": "完成", "in_progress": "进行中", "pending": "未开始", "skipped": "已跳过", "failed": "失败"]
+                return list.map { "   - [\(state[$0["status"] as? String ?? ""] ?? "未开始")] " + oneLine($0["content"] as? String ?? $0["step"] as? String ?? $0["title"] as? String ?? "", 200) }
             }
         }
         return []

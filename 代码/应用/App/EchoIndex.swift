@@ -146,10 +146,10 @@ enum EchoIndex {
         return name
     }
 
-    /// 工具调用里的终端命令：Claude 的 Bash 是 command，Codex 的是 cmd 或 command（字符串或数组）
+    /// 工具调用里的终端命令：Claude 的 Bash 是 command，Codex 的是 cmd 或 command（字符串或数组），Antigravity 的 run_command 是 CommandLine
     static func command(_ input: Any?) -> String {
         let d = input as? [String: Any] ?? [:]
-        for k in ["command", "cmd"] {
+        for k in ["command", "cmd", "CommandLine"] {
             if let s = d[k] as? String { return s }
             if let a = d[k] as? [String] { return a.joined(separator: " ") }
         }
@@ -636,10 +636,12 @@ extension EchoIndex {
         if let roles, !roles.isEmpty { cond += " AND l.role IN (" + roles.map { _ in "?" }.joined(separator: ",") + ")"; condArgs += roles.map { $0 } }
         let cols = "SELECT l.fid, l.line, l.role, l.ts, l.text, f.title, f.computer, f.app, f.sid, f.path FROM "
         let match = long.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " ")
-        // 本机 Claude Code 的会话在共享索引里有的，对话从共享索引取（刚写的也有）；备份索引里这些会话的对话行不再算，工具调用照旧从备份索引找
+        // 本机接入共享索引的来源（如 Claude Code、Antigravity）在共享索引里有的，对话从共享索引取（刚写的也有）；备份索引里这些会话的对话行不再算，工具调用照旧从备份索引找
         let me = EchoPrefs.computerName
-        let shared = app == nil || app == EchoSource.claude.rawValue ? attachShared(db) : false
-        if shared { cond += " AND NOT (l.role <> '工具' AND f.app = 'claude' AND f.computer = ? AND f.sid IN (SELECT sid FROM sh.src))"; condArgs.append(me) }
+        let sharedApps = EchoProviders.all.filter(\.caps.supportsSharedIndex).map(\.source.rawValue)
+        let appIn = sharedApps.map { "'\($0)'" }.joined(separator: ",")
+        let shared = !sharedApps.isEmpty && (app == nil || sharedApps.contains(app!)) ? attachShared(db) : false
+        if shared { cond += " AND NOT (l.role <> '工具' AND f.app IN (\(appIn)) AND f.computer = ? AND f.sid IN (SELECT sid FROM sh.src))"; condArgs.append(me) }
         var parts: [String] = [], args: [Any?] = []
         if long.isEmpty {
             parts.append(cols + "lines l JOIN files f ON f.id = l.fid WHERE 1" + cond); args += condArgs
@@ -655,17 +657,19 @@ extension EchoIndex {
                 args += long.map { "%" + $0 + "%" } + condArgs
             }
         }
-        // 共享索引这一部分：还没备份过的会话（备份索引里没有）也找，fid 写成负的、标题空着
+        // 共享索引这一部分：还没备份过的会话（备份索引里没有）也找，fid 写成负的、标题空着；未备份时按路径后缀区分来源
         let kinds = EchoShared.roleOfKind.filter { roles?.contains($0.value) ?? true }.keys.sorted()
         if shared, !kinds.isEmpty {
+            let appExpr = "COALESCE(f.app, CASE WHEN s.path LIKE '%/transcript_full.jsonl' THEN 'antigravity' ELSE 'claude' END)"
             var sc = " AND t.kind IN (" + kinds.map { "'\($0)'" }.joined(separator: ",") + ")", sa: [Any?] = []
             for t in short { sc += " AND t.text LIKE ?"; sa.append("%" + t + "%") }
+            if let app { sc += " AND \(appExpr) = ?"; sa.append(app) }
             if let files { sc += " AND f.id IN (" + files.sorted().map(String.init).joined(separator: ",") + ")" }
             if let from { sc += " AND t.ts >= ?"; sa.append(from) }
             if let until { sc += " AND t.ts < ?"; sa.append(until) }
             let role = "CASE t.kind " + EchoShared.roleOfKind.sorted { $0.key < $1.key }.map { "WHEN '\($0.key)' THEN '\($0.value)' " }.joined() + "END"
-            let sel = "SELECT COALESCE(f.id, -s.id), t.line, \(role), t.ts, t.text, COALESCE(f.title, ''), ?, 'claude', s.sid, COALESCE(f.path, s.path) FROM "
-            let join = " JOIN sh.src s ON s.id = t.src LEFT JOIN files f ON f.sid = s.sid AND f.app = 'claude' AND f.computer = ?"
+            let sel = "SELECT COALESCE(f.id, -s.id), t.line, \(role), t.ts, t.text, COALESCE(f.title, ''), ?, \(appExpr), s.sid, COALESCE(f.path, s.path) FROM "
+            let join = " JOIN sh.src s ON s.id = t.src LEFT JOIN files f ON f.sid = s.sid AND f.app IN (\(appIn)) AND f.computer = ?"
             if long.isEmpty { parts.append(sel + "sh.talk t" + join + " WHERE 1" + sc); args += [me, me] + sa }
             else { parts.append(sel + "sh.talk_fts JOIN sh.talk t ON t.id = talk_fts.rowid" + join + " WHERE talk_fts MATCH ?" + sc); args += [me, me, match] + sa }
         }

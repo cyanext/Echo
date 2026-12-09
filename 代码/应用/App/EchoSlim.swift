@@ -576,6 +576,88 @@ enum EchoSlim {
         return (.object(items), true)
     }
 
+    // MARK: Antigravity
+
+    private static let kStepIndex = RawJSON.quoted("step_index"), kCreatedAt = RawJSON.quoted("created_at")
+    private static let kThinking = RawJSON.quoted("thinking"), kToolCalls = RawJSON.quoted("tool_calls")
+    private static let kArgs = RawJSON.quoted("args"), kCommandLine = RawJSON.quoted("CommandLine")
+    private static let vRunCommand = RawJSON.quoted("run_command")
+    private static let vPlannerResponse = RawJSON.quoted("PLANNER_RESPONSE"), vGeneric = RawJSON.quoted("GENERIC"), vSystemMessage = RawJSON.quoted("SYSTEM_MESSAGE")
+
+    private static func scalarInt(_ v: RawJSON?) -> Int? {
+        guard case .scalar(let b)? = v else { return nil }
+        return Int(String(decoding: b, as: UTF8.self))
+    }
+
+    private static func agyGitCommand(_ tc: RawJSON) -> Bool {
+        guard tc[kName]?.stringRaw == vRunCommand, let args = tc[kArgs] else { return false }
+        if let raw = args[kCommandLine]?.stringRaw ?? args[RawJSON.quoted("command")]?.stringRaw, let cmd = decode(raw) {
+            return gitRe.firstMatch(in: cmd, range: NSRange(cmd.startIndex..., in: cmd)) != nil
+        }
+        if case .string(let raw) = args, let s = decode(raw) {
+            return codexGitRe.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+        }
+        return false
+    }
+
+    /// Antigravity 的一行（{"step_index":...}）按保留期限瘦身；严禁删行，保持与原文件行号 1:1 对齐
+    static func applyAntigravity(_ obj: RawJSON, _ policy: EchoPolicy, _ state: EchoSlimState, next: inout Double) -> (RawJSON, Bool) {
+        guard case .object(var items) = obj, let tRaw = obj[kType]?.stringRaw else { return (obj, false) }
+        let ts = (obj[kCreatedAt] ?? obj[kTimestamp])?.stringRaw.flatMap { EchoTime.parse(String(decoding: $0.dropFirst().dropLast(), as: UTF8.self)) }
+        let step = scalarInt(obj[kStepIndex])
+        var changed = false
+
+        if tRaw == vPlannerResponse {
+            if let ti = items.lastIndex(where: { $0.key == kThinking }), truthy(items[ti].value), !isCleaned(items[ti].value) {
+                if policy.expired(policy.thinking, ts) {
+                    items[ti].value = .string(jsonString(placeholder("思考过程", rawLen(items[ti].value))))
+                    changed = true
+                } else { next = min(next, policy.expiry(policy.thinking, ts)) }
+            }
+            if let ci = items.lastIndex(where: { $0.key == kToolCalls }), case .array(var calls) = items[ci].value {
+                var callsChanged = false
+                for (k, tc) in calls.enumerated() {
+                    guard case .object(var tci) = tc else { continue }
+                    if agyGitCommand(tc) {
+                        if let step { state.gitIds.insert(Array("agy:\(step + 1 + k)".utf8)) }
+                    } else if let ai = tci.lastIndex(where: { $0.key == kArgs }), !isNull(tci[ai].value), !isCleaned(tci[ai].value) {
+                        if policy.expired(policy.toolUse, ts) {
+                            tci[ai].value = cleanedObject("工具参数，原 \(sizeText(rawLen(tci[ai].value)))")
+                            calls[k] = .object(tci)
+                            callsChanged = true
+                        } else { next = min(next, policy.expiry(policy.toolUse, ts)) }
+                    }
+                }
+                if callsChanged {
+                    items[ci].value = .array(calls)
+                    changed = true
+                }
+            }
+        } else if tRaw == vGeneric {
+            let key = step.map { Array("agy:\($0)".utf8) }
+            if let key, state.gitIds.contains(key) {
+                state.gitDone.insert(key)
+            } else if let ci = items.lastIndex(where: { $0.key == kContent }), truthy(items[ci].value), !isCleaned(items[ci].value) {
+                if policy.expired(policy.toolResult, ts) {
+                    items[ci].value = .string(jsonString(placeholder("工具结果", rawLen(items[ci].value))))
+                    changed = true
+                } else { next = min(next, policy.expiry(policy.toolResult, ts)) }
+            }
+        } else if tRaw == vSystemMessage {
+            if let ci = items.lastIndex(where: { $0.key == kContent }), truthy(items[ci].value), !isCleaned(items[ci].value) {
+                let rawText = items[ci].value.stringRaw.flatMap(decode) ?? ""
+                if EchoAntigravity.parseSubagentMessage(rawText) == nil {
+                    if policy.expired(policy.system, ts) {
+                        items[ci].value = .string(jsonString(placeholder("系统记录", rawLen(items[ci].value))))
+                        changed = true
+                    } else { next = min(next, policy.expiry(policy.system, ts)) }
+                }
+            }
+        }
+
+        return (changed ? .object(items) : obj, changed)
+    }
+
     /// 处理一行（含换行符），结果追加到 out
     static func slimLine(_ line: UnsafeBufferPointer<UInt8>, into out: inout [UInt8], stats: inout Stats, policy: EchoPolicy, state: EchoSlimState) {
         stats.bytesIn += line.count
@@ -589,32 +671,43 @@ enum EchoSlim {
             return
         }
         var bytes: [UInt8]? = nil   // 改写过的这一行（不含换行），nil 表示原样
-        let codexJ = EchoLines.has(body, needlePayload) ? RawJSON.parse(body) : nil
         // 图片和文件按这一行的时间看到没到期：到期（默认 0 天，一律）换成占位，没到期原样留着、记下哪天到期
         func media(_ j: RawJSON, _ strip: (RawJSON) -> (RawJSON, Bool)) -> (RawJSON, Bool) {
             let (s, c) = strip(j)
             guard c else { return (j, false) }
-            let ts = j[kTimestamp]?.stringRaw.flatMap { EchoTime.parse(String(decoding: $0.dropFirst().dropLast(), as: UTF8.self)) }
+            let ts = (j[kTimestamp] ?? j[kCreatedAt])?.stringRaw.flatMap { EchoTime.parse(String(decoding: $0.dropFirst().dropLast(), as: UTF8.self)) }
             if policy.expired(policy.media, ts) { return (s, true) }
             stats.nextExpiry = min(stats.nextExpiry, policy.expiry(policy.media, ts))
             return (j, false)
         }
-        if let j = codexJ, isCodex(j) {
+        if EchoAntigravity.isLine(body), let j = RawJSON.parse(body) {
             let (a, c0) = media(j, stripDataURLs)
             let (b, c1) = media(a, stripBase64)
-            let (c, c2) = applyCodex(b, policy, state, next: &stats.nextExpiry)
+            let (c, c2) = applyAntigravity(b, policy, state, next: &stats.nextExpiry)
             if c0 || c1 || c2 {
                 var o = [UInt8]()
                 c.write(to: &o)
                 bytes = o
             }
-        } else if needlesParse.contains(where: { EchoLines.has(body, $0) }), let j = codexJ ?? RawJSON.parse(body) {
-            let (a, c1) = media(j, stripBase64)
-            let (b, c2) = applyPolicy(a, policy, state, next: &stats.nextExpiry)
-            if c1 || c2 {
-                var o = [UInt8]()
-                b.write(to: &o)
-                bytes = o
+        } else {
+            let codexJ = EchoLines.has(body, needlePayload) ? RawJSON.parse(body) : nil
+            if let j = codexJ, isCodex(j) {
+                let (a, c0) = media(j, stripDataURLs)
+                let (b, c1) = media(a, stripBase64)
+                let (c, c2) = applyCodex(b, policy, state, next: &stats.nextExpiry)
+                if c0 || c1 || c2 {
+                    var o = [UInt8]()
+                    c.write(to: &o)
+                    bytes = o
+                }
+            } else if needlesParse.contains(where: { EchoLines.has(body, $0) }), let j = codexJ ?? RawJSON.parse(body) {
+                let (a, c1) = media(j, stripBase64)
+                let (b, c2) = applyPolicy(a, policy, state, next: &stats.nextExpiry)
+                if c1 || c2 {
+                    var o = [UInt8]()
+                    b.write(to: &o)
+                    bytes = o
+                }
             }
         }
         let masked = EchoSecrets.mask(bytes ?? Array(body))

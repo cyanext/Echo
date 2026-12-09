@@ -302,9 +302,8 @@ struct EchoGeneralSettings: View {
 @MainActor
 final class EchoStorageModel: ObservableObject {
     @Published var backup: EchoStorage.Backup?
-    @Published var claude: (sessions: Int, bytes: Int64)?
-    @Published var codex: (sessions: Int, bytes: Int64)?
-    @Published var codexLoaded = false                 // Codex 统计完了（nil 表示本机没有 Codex 会话）
+    @Published var origins: [EchoSource: (sessions: Int, bytes: Int64)] = [:]
+    @Published var loadedSources: Set<EchoSource> = []
     @Published var codexAutoDelete: (count: Int, bytes: Int64)?
     @Published var freeable: Int64?
     @Published var autoDelete: (count: Int, bytes: Int64)?
@@ -316,10 +315,15 @@ final class EchoStorageModel: ObservableObject {
     func refresh() {
         let dir = EchoPrefs.computerDir
         Task.detached(priority: .userInitiated) {
-            let b = EchoStorage.backup(dir), c = EchoStorage.claude()
-            await MainActor.run { self.backup = b; self.claude = c }
-            let x = EchoStorage.codex()
-            await MainActor.run { self.codex = x; self.codexLoaded = true }
+            let b = EchoStorage.backup(dir)
+            await MainActor.run { self.backup = b }
+            for p in EchoProviders.all {
+                let st = p.originStorage()
+                await MainActor.run {
+                    if let st { self.origins[p.source] = st } else { self.origins.removeValue(forKey: p.source) }
+                    self.loadedSources.insert(p.source)
+                }
+            }
         }
         estimate()
         countAutoDelete()
@@ -396,7 +400,7 @@ struct EchoStorageSettings: View {
     }
 }
 
-/// 来源：一个应用一张卡片（Claude Code、Codex，WorkBuddy 暂无本地会话、灰着），应用自己的清理选项接在卡片里
+/// 来源：一个应用一张卡片（Claude Code、Codex、Antigravity，WorkBuddy 暂无本地会话、灰着），支持自动清理的应用把清理选项接在卡片里
 struct EchoSourcesBlock: View {
     @ObservedObject var model: EchoStorageModel
     @AppStorage("backupClaude") private var on = true
@@ -405,6 +409,7 @@ struct EchoSourcesBlock: View {
     @AppStorage("backupCodex") private var codexOn = true
     @AppStorage("autoDeleteCodex") private var codexAutoDelete = true
     @AppStorage("autoDeleteCodexDays") private var codexDays = 30
+    @AppStorage("backupAntigravity") private var antigravityOn = true
     /// 首次设置里：只画卡片头（第 3 步）或带清理选项（第 4 步），Claude 的自动清理用开关，点「完成」时才改
     var onboarding = false
     var showCleanup = true
@@ -413,14 +418,22 @@ struct EchoSourcesBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !onboarding { EchoBlockHeader(title: "来源", sum: "勾选要备份的应用") }
-            EchoSourceCard(icon: "claude", name: "Claude Code", meta: meta(model.claude, .claude), on: $on) {
-                if showCleanup { cleanup }
+            EchoSourceCard(icon: "claude", name: EchoSource.claude.title, meta: meta(model.origins[.claude], .claude), on: $on) {
+                if showCleanup && EchoSource.claude.caps.canAutoCleanOrigin { cleanup }
             }
-            if model.codexLoaded && model.codex == nil {
-                EchoSourceCard(icon: "codex", name: "Codex", meta: "暂无本地会话", on: .constant(false), enabled: false) {}
+            if model.loadedSources.contains(.codex) && model.origins[.codex] == nil {
+                EchoSourceCard(icon: "codex", name: EchoSource.codex.title, meta: "暂无本地会话", on: .constant(false), enabled: false) {}
             } else {
-                EchoSourceCard(icon: "codex", name: "Codex", meta: meta(model.codex, .codex), on: $codexOn) {
-                    if showCleanup { codexCleanup }
+                EchoSourceCard(icon: "codex", name: EchoSource.codex.title, meta: meta(model.origins[.codex], .codex), on: $codexOn) {
+                    if showCleanup && EchoSource.codex.caps.canAutoCleanOrigin { codexCleanup }
+                }
+            }
+            if model.loadedSources.contains(.antigravity) && model.origins[.antigravity] == nil {
+                EchoSourceCard(icon: "antigravity", name: EchoSource.antigravity.title, meta: "暂无本地会话", on: .constant(false), enabled: false) {}
+            } else {
+                EchoSourceCard(icon: "antigravity", name: EchoSource.antigravity.title, meta: meta(model.origins[.antigravity], .antigravity), on: $antigravityOn) {
+                    // canAutoCleanOrigin == false：首期对原库严格只读，不展示自动清理原会话开关
+                    if showCleanup && EchoSource.antigravity.caps.canAutoCleanOrigin { EmptyView() }
                 }
             }
             EchoSourceCard(icon: "workbuddy", scale: 0.86, name: "WorkBuddy", meta: "暂无本地会话", on: .constant(false), enabled: false) {}

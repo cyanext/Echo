@@ -58,6 +58,7 @@ enum EchoPrefs {
     /// 这台电脑 Claude 的备份：projects/、备份记录.json、移动记录.json（各应用分开放，见 EchoLayout）
     static var claudeDir: URL { EchoLayout.dir(computerDir, .claude) }
     static var codexDir: URL { EchoLayout.dir(computerDir, .codex) }
+    static var antigravityDir: URL { EchoLayout.dir(computerDir, .antigravity) }
 
     private static func int(_ key: String, _ def: Int) -> Int { d.object(forKey: key) == nil ? def : d.integer(forKey: key) }
 
@@ -83,6 +84,7 @@ enum EchoPrefs {
     /// 图标显示在哪：both 程序坞和菜单栏（默认）、menubar 只在菜单栏、dock 只在程序坞。改了调 EchoMenuBar.apply()
     static var iconPlace: String { get { d.string(forKey: "iconPlace") ?? "both" } set { d.set(newValue, forKey: "iconPlace") } }
     static var backupCodex: Bool { get { d.object(forKey: "backupCodex") == nil ? true : d.bool(forKey: "backupCodex") } set { d.set(newValue, forKey: "backupCodex") } }
+    static var backupAntigravity: Bool { get { d.object(forKey: "backupAntigravity") == nil ? true : d.bool(forKey: "backupAntigravity") } set { d.set(newValue, forKey: "backupAntigravity") } }
     static var hasCodex: Bool { FileManager.default.fileExists(atPath: EchoBackup.codexSource.appendingPathComponent("sessions").path) }
     /// 这次要备份的应用和各自的备份文件夹
     static var enabledSources: [(EchoSource, URL)] {

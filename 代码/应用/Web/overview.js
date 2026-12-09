@@ -20,12 +20,18 @@
 
   // 带版本号的提交算发版：说明开头（可带模块名、冒号）是 0.14.3 / v0.14.3 这样的号
   const VER = /^(?:[^\s:：]{1,12}[\s:：]+)?v?(\d+\.\d+\.\d+)\b[\s:：,，、-]*/;
-  // 模型显示名：claude-opus-5-5 → Opus 5.5
+  // 模型显示名：claude-opus-5-5 → Opus 5.5；先剥离 -low/-medium/-high/-xhigh 推理强度后缀
+  const EFFORT_RE = /-(?:low|medium|high|xhigh)$/i;
+  const stripEffort = (id) => String(id || "").replace(EFFORT_RE, "");
   const modelName = (id) => {
-    const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(id);
+    const base = stripEffort(id);
+    const m = /^claude-([a-z]+)-(\d+)(?:[-.](\d+))?/i.exec(base);
     if (m) return m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] && m[3].length < 3 ? "." + m[3] : "");
-    const g = /^gpt-([\d.]+)(?:-([a-z]+))?/.exec(id);   // gpt-6.1-sol → GPT-6.1 Sol
-    return g ? "GPT-" + g[1] + (g[2] ? " " + g[2][0].toUpperCase() + g[2].slice(1) : "") : id;
+    const g = /^gpt-([\d.]+)(?:-([a-z]+))?/i.exec(base);   // gpt-6.1-sol → GPT-6.1 Sol
+    if (g) return "GPT-" + g[1] + (g[2] ? " " + g[2][0].toUpperCase() + g[2].slice(1) : "");
+    const gm = /^gemini-([\d.]+)(?:-([a-z0-9-]+))?/i.exec(base);   // gemini-4-neon → Gemini 4 Neon
+    if (gm) return "Gemini " + gm[1] + (gm[2] ? " " + gm[2].split("-").map((w) => w ? w[0].toUpperCase() + w.slice(1) : "").join(" ") : "");
+    return base;
   };
 
   let DATA = null;   // 这次整理好的数据（备份卡片要用 data.backup）
@@ -33,9 +39,18 @@
   let prices = {}, TODAY, weeks = [], cur = 0, open = new Set();   // open：展开了全部会话的那几天（时间戳）
 
   function price(model) {
-    let best = null;
-    for (const k of Object.keys(prices)) if (model.startsWith(k) && (!best || k.length > best.length)) best = k;
-    return best ? prices[best] : null;
+    const low = String(model || "").toLowerCase();
+    const base = stripEffort(low);
+    const dashed = base.replace(/(\d)\.(\d)/g, "$1-$2");
+    for (const cand of [low, base, dashed]) {
+      if (prices[cand]) return prices[cand];
+    }
+    for (const cand of [low, base, dashed]) {
+      let best = null;
+      for (const k of Object.keys(prices)) if (cand.startsWith(k) && (!best || k.length > best.length)) best = k;
+      if (best) return prices[best];
+    }
+    return null;
   }
 
   // 一次回复的四项 Token 折合美元：[输入, 输出, 读缓存, 写缓存 5 分钟, 写缓存 1 小时]

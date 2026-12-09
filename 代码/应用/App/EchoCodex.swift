@@ -92,7 +92,7 @@ struct EchoCodexProvider: EchoProvider {
     }
 
     func firstUserText(_ url: URL) -> String? {
-        EchoExport.firstUserText(url)
+        EchoExport.claudeCodexFirstUserText(url)
     }
 
     func parseConversation(_ url: URL, computer: String) throws -> EchoTranscript {

@@ -60,10 +60,11 @@ enum EchoOnboarding {
         }
     }
 
-    /// 第 2 步点「继续」：先读一次 ~/.claude、~/.codex，写一次备份文件夹，让系统的授权弹窗在这一步弹完
+    /// 第 2 步点「继续」：先读一次各已登记应用的原会话目录，写一次备份文件夹，让系统的授权弹窗在这一步弹完
     static func askAccess() {
-        _ = try? FileManager.default.contentsOfDirectory(atPath: EchoBackup.source.path)
-        _ = try? FileManager.default.contentsOfDirectory(atPath: EchoBackup.codexSource.appendingPathComponent("sessions").path)
+        for p in EchoProviders.all {
+            _ = try? FileManager.default.contentsOfDirectory(atPath: p.origin.path)
+        }
         let dir = EchoPrefs.computerDir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let probe = dir.appendingPathComponent("回响-写入测试.tmp")
@@ -73,27 +74,18 @@ enum EchoOnboarding {
 
     /// 首次备份大约多大：按当前保留期限把勾选的应用的会话过一遍（只算不写），图片等不备份的文件不算
     static func estimate(policy: EchoPolicy) -> Int64 {
-        let codex = EchoPrefs.backupCodex && EchoPrefs.hasCodex
-            ? EchoParallel.map(EchoBackup.codexItems(EchoBackup.codexSource)) { it -> Int64 in
-                it.action == .copy ? it.stamp.size : Int64((try? EchoSlim.slimFile(it.url, to: nil, policy: policy).bytesOut) ?? 0)
-            }.reduce(0, +) : 0
-        return codex + (EchoPrefs.backupClaude ? claudeEstimate(policy: policy) : 0)
-    }
-
-    private static func claudeEstimate(policy: EchoPolicy) -> Int64 {
-        let fm = FileManager.default
-        guard let en = fm.enumerator(at: EchoBackup.source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return 0 }
-        let base = EchoBackup.source.standardizedFileURL.path + "/"
-        let files = en.compactMap { $0 as? URL }
-        // 多个文件同时算
-        return EchoParallel.map(files) { u -> Int64 in
-            guard let v = try? u.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), v.isRegularFile == true else { return 0 }
-            switch EchoBackupRule.action(for: String(u.standardizedFileURL.path.dropFirst(base.count))) {
-            case .slim: return Int64((try? EchoSlim.slimFile(u, to: nil, policy: policy).bytesOut) ?? 0)
-            case .copy, .mask: return Int64(v.fileSize ?? 0)
-            case .skip: return 0
-            }
-        }.reduce(0, +)
+        var total: Int64 = 0
+        for (src, _) in EchoPrefs.enabledSources {
+            let items = (try? src.items()) ?? []
+            total += EchoParallel.map(items) { it -> Int64 in
+                switch it.action {
+                case .slim: return Int64((try? EchoSlim.slimFile(it.url, to: nil, policy: policy).bytesOut) ?? 0)
+                case .copy, .mask: return it.stamp.size
+                case .skip: return 0
+                }
+            }.reduce(0, +)
+        }
+        return total
     }
 }
 
@@ -103,6 +95,7 @@ struct EchoOnboardingView: View {
     @StateObject private var model = EchoStorageModel()
     @AppStorage("backupClaude") private var backupClaude = true
     @AppStorage("backupCodex") private var backupCodex = true
+    @AppStorage("backupAntigravity") private var backupAntigravity = true
     @State private var closeClaude = true
     @State private var firstBackup: Int64?
 
@@ -127,6 +120,7 @@ struct EchoOnboardingView: View {
                         EchoSourcesBlock(model: model, onboarding: true, showCleanup: false)
                             .onChange(of: backupClaude) { _, _ in estimateFirst() }
                             .onChange(of: backupCodex) { _, _ in estimateFirst() }
+                            .onChange(of: backupAntigravity) { _, _ in estimateFirst() }
                         EchoBackupBlock(model: model, onboarding: true, onChange: { estimateFirst() })
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -169,7 +163,7 @@ struct EchoOnboardingView: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 104, height: 104)
             Text("帮你记住和 AI 的每次对话").font(.system(size: 24, weight: .semibold)).foregroundStyle(EchoColor.fg).padding(.top, 16)
             VStack(alignment: .leading, spacing: 12) {
-                feat("checkmark.icloud", "备份", "Claude Code、Codex 的会话自动备份，换台电脑也看得到")
+                feat("checkmark.icloud", "备份", "Claude Code、Codex、Antigravity 的会话自动备份，换台电脑也看得到")
                 // 精简：本机实测 Claude 7.9 GB 备份后 846 MB，Codex 3.6 GB 约 240 MB（11-22）
                 feat("rectangle.compress.vertical", "精简", "图片和过程数据按期限清理，备份只有原会话的十分之一，密钥自动打码")
                 feat("clock.arrow.circlepath", "回看", "按目录找会话，按版本、压缩点跳到当时做了什么")
@@ -214,7 +208,7 @@ struct EchoOnboardingView: View {
     /// 底部：左边步骤点（不能继续时换成原因），右边上一步、继续
     private var footer: some View {
         HStack {
-            if step == 2 && !backupClaude && !backupCodex {
+            if step == 2 && !backupClaude && !backupCodex && !backupAntigravity {
                 Text("至少勾选一个应用").font(.system(size: 12)).foregroundStyle(EchoColor.fg2)
             } else {
                 HStack(spacing: 8) {
@@ -227,7 +221,7 @@ struct EchoOnboardingView: View {
             if step > 0 { Button("上一步") { step -= 1 }.controlSize(.large) }
             Button(step == 0 ? "开始设置" : step == 3 ? "完成，开始备份" : "继续") { next() }
                 .buttonStyle(.borderedProminent).tint(EchoColor.accent).controlSize(.large)
-                .disabled(step == 2 && !backupClaude && !backupCodex)
+                .disabled(step == 2 && !backupClaude && !backupCodex && !backupAntigravity)
         }
         .padding(.horizontal, 32)
         .frame(height: 72)

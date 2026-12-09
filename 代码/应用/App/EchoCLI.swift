@@ -224,7 +224,7 @@ enum EchoCLI {
         let q = a.pos.joined(separator: " ").trimmed
         guard !q.isEmpty else { throw Fail(text: "用法：ech find <关键词>") }
         // 先把本机原记录新写的追进共享索引（十几毫秒），刚聊的不用等备份就找得到
-        if EchoPrefs.enabledSources.contains(where: { $0.0 == .claude }) { _ = try? EchoShared.catchUp() }
+        if EchoPrefs.enabledSources.contains(where: { $0.0.caps.supportsSharedIndex }) { _ = try? EchoShared.catchUp() }
         let db = try openIndex()
         let limit = Int(a.opt["limit"] ?? "20") ?? 20
         let from = try a.opt["since"].map { utcBound(try dayRange($0, $0).0, nextDay: false) }
@@ -302,8 +302,8 @@ enum EchoCLI {
     /// find、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
     static func staleNotice(_ cmd: String) -> String? {
         guard ["find", "list", "segs", "read", "context"].contains(cmd) else { return nil }
-        // find 找本机 Claude Code 的会话走共享索引，查之前已经追上了，只提还没备份的 Codex 会话
-        let sources = cmd == "find" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { $0.0 != .claude } : EchoPrefs.enabledSources
+        // find 找接入共享索引的本机来源时查之前已经追上了，只提还没备份的其他来源会话
+        let sources = cmd == "find" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { !$0.0.caps.supportsSharedIndex } : EchoPrefs.enabledSources
         let pending = EchoBackup.pending(sources)
         guard let latest = pending.map(\.changed).max() else { return nil }
         if cmd == "find" || cmd == "list" {
@@ -801,7 +801,7 @@ enum EchoCLI {
              "options": [["name": "--tools", "flag": true, "desc": "带上工具输出，每条前 2000 字"], page, json]],
             ["command": "context", "summary": "续上一个会话：最近一次压缩的阶段总结和之后的全部对话，新会话开头读它就能接着做（只读）。带轮次时从那一轮分支：只读到那一轮为止，写成压缩后摘要的样子，调它的会话之后再查原会话，那一轮之后的不出现",
              "args": [["name": "会话", "required": true], ["name": "轮次", "desc": "第几轮（我的第几条消息，和对话页「N 次提问」同一个数法）"]], "options": [["name": "--tools", "flag": true], page, json]],
-            ["command": "resume", "summary": "会话的恢复命令（cd <文件夹> && claude --resume <ID>，Codex 是 codex resume），贴到终端或其他能运行命令的应用里接着聊原会话；挪过文件夹的用新文件夹（只读）",
+            ["command": "resume", "summary": "会话的恢复命令（Claude 用 claude --resume，Codex 用 codex resume，Antigravity 用 agy -r），贴到终端或其他能运行命令的应用里接着聊原会话；挪过文件夹的用新文件夹（只读）",
              "args": [["name": "会话", "required": true]], "options": [json]],
             ["command": "mv", "summary": "改名或移动文件夹，本机的会话和 Claude 记忆随之移动（会写：访达里的文件夹、~/.claude 的会话和记忆位置、~/.codex/state_5.sqlite 的会话文件夹、备份）；旧路径已不存在时，或是指向新路径的软链时，只移动会话",
              "args": [["name": "旧路径", "required": true], ["name": "新路径", "required": true, "desc": "是已有的文件夹时移入其中，和 mv 一样"]],
@@ -809,7 +809,7 @@ enum EchoCLI {
             ["command": "backup", "summary": "备份、写本机仓库的提交记录、更新索引和总览数据（和回响的「立即备份」一样，会写备份目录；仓库只读）"],
             ["command": "index", "summary": "只更新索引和总览数据，不备份"],
             ["command": "schema", "summary": "各命令的参数（JSON）", "args": [["name": "命令", "required": false]]],
-            ["command": "install-skill", "summary": "装 ech skill 到 ~/.claude/skills/ech，本机有 Codex 时也装到 ~/.codex/skills/ech（同名的先删再装）"],
+            ["command": "install-skill", "summary": "装 ech skill 到 ~/.claude/skills/ech，本机有 Codex、Antigravity 时同步安装到各自技能目录（同名的先删再装）"],
         ]
     }()
 

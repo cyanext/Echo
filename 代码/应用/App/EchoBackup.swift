@@ -202,14 +202,14 @@ enum EchoBackup {
         return out
     }
 
-    /// Codex：sessions/年/月/日/ 和 archived_sessions/ 下的 rollout-*.jsonl（或 Codex 压过的 .jsonl.zst），解压后都放进
-    /// sessions/年/月/日/rollout-….jsonl（日期取文件名里的），压缩、归档前后写到同一处，不出两份；另外原样复制 session_index.jsonl（会话名）
-    /// 会话文件本身（Claude 项目目录下的 <会话>.jsonl、Codex 的 rollout 文件）里既没有你的消息、也没有 AI 回复。子代理和其他文件不判断
+    /// 会话文件本身（Claude 项目目录下的 <会话>.jsonl、Codex 的 rollout 文件、Antigravity 的 transcript_full.jsonl）里既没有你的消息、也没有 AI 回复。子代理和其他文件不判断
     static func isEmptySession(_ f: Item) -> Bool {
-        let parts = f.rel.split(separator: "/")
-        if f.out.hasPrefix("sessions/") { return (try? EchoSessionScan.readCodex(f.url))?.empty == true }
-        guard parts.count == 2, f.rel.hasSuffix(".jsonl") else { return false }
-        return (try? EchoSessionScan.read(f.url))?.empty == true
+        guard f.action == .slim else { return false }
+        if f.stamp.size == 0 {
+            return EchoProviders.all.contains { $0.isSession(f) }
+        }
+        guard let p = try? EchoProviders.detect(file: f.url), p.isSession(f) else { return false }
+        return (try? p.readMeta(f.url))?.empty == true
     }
 
     /// 上次备份之后又有新内容、还没备份的本机会话：原会话的大小或修改时间和备份记录对不上的（新开的也算，空会话不算）。

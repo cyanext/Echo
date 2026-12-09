@@ -26,6 +26,13 @@ struct EchoProviderDisplay: Equatable {
     var colorDark: String            // 深色主题柱状图/图例色
 }
 
+/// 外部元数据索引里可补全的字段（如 Codex/Antigravity 的 session_index.jsonl）
+struct EchoExternalMeta: Equatable {
+    var title: String?
+    var cwd: String?
+    var sub: Bool?
+}
+
 /// 接入一家 AI 编程应用要实现的协议（不引入 SwiftUI/AppKit，供核心层与测试共用）
 protocol EchoProvider {
     var source: EchoSource { get }
@@ -58,6 +65,8 @@ protocol EchoProvider {
 
     // MARK: 2. 外部元数据与列表扫描
     func loadTitles(appDir: URL) -> [String: String]
+    func loadExternalMeta(appDir: URL) -> [String: EchoExternalMeta]
+    func exportExternalIndex(from root: URL?, to appDir: URL)
     func readMeta(_ url: URL) throws -> EchoSessionMeta
 
     // MARK: 3. 对话解析、统计与存储分类
@@ -76,9 +85,17 @@ protocol EchoProvider {
     func backupOriginDBOnce()
 }
 
+extension EchoProvider {
+    func loadExternalMeta(appDir: URL) -> [String: EchoExternalMeta] {
+        loadTitles(appDir: appDir).mapValues { EchoExternalMeta(title: $0) }
+    }
+
+    func exportExternalIndex(from root: URL?, to appDir: URL) {}
+}
+
 /// 回响能备份的应用标识。具体行为和能力委托给 EchoProviders 登记的适配器
 enum EchoSource: String, CaseIterable, Codable, Identifiable {
-    case claude, codex
+    case claude, codex, antigravity
     var id: String { rawValue }
 
     var provider: any EchoProvider { EchoProviders.of(self) }
@@ -114,6 +131,7 @@ enum EchoProviders {
     static let all: [any EchoProvider] = [
         EchoClaudeProvider(),
         EchoCodexProvider(),
+        EchoAntigravityProvider(),
     ]
 
     static func of(_ source: EchoSource) -> any EchoProvider {

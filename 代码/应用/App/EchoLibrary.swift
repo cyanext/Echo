@@ -19,7 +19,11 @@ struct EchoSession: Identifiable, Hashable {
     var app: EchoSource = .claude
     var merged: String? = nil   // 几台电脑上都有这个会话时的说明（EchoMerge）：「在 <电脑> 上接着聊过」「分叉」
     var endDate: Date? { EchoTime.parse(meta.end) }
-    var projectPath: String { meta.cwd.isEmpty ? url.deletingLastPathComponent().lastPathComponent : meta.cwd }
+    var projectPath: String {
+        if !meta.cwd.isEmpty { return meta.cwd }
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        return parent == app.sessionsFolder ? "/其他" : parent
+    }
     /// 显示用的标题：没有标题时（标题就是会话 ID、或空着）写「未命名会话」
     var displayTitle: String { EchoSession.displayTitle(meta.title, id: sessionId) }
     static func displayTitle(_ title: String, id: String) -> String { title.isEmpty || title == id ? "未命名会话" : title }
@@ -81,7 +85,7 @@ enum EchoPath {
     }
 
     /// 左栏里归出来的目录（不是真的文件夹）：路径是「/」加名字
-    static func isGroup(_ path: String) -> Bool { ["/Codex 后台任务", "/Codex 临时对话", "/临时文件夹"].contains(path) }
+    static func isGroup(_ path: String) -> Bool { ["/Codex 后台任务", "/Codex 临时对话", "/临时文件夹", "/其他"].contains(path) }
 
     /// 真实存在、但名字看不出是什么的文件夹，左栏和总览换个名字显示，路径不变：Codex 默认建的「New project」
     static let alias = [NSHomeDirectory() + "/Documents/New project": "Codex 默认项目"]
@@ -387,10 +391,10 @@ enum EchoLibrary {
                 }
             }
         }
-        var titles: [String: [String: String]] = [:]   // (电脑/应用) → 外部索引里的会话名
+        var extMeta: [String: [String: EchoExternalMeta]] = [:]   // (电脑/应用) → 外部索引里的会话元数据（标题、cwd、子代理标记）
         for it in items where it.app.caps.hasExternalIndex {
             let key = it.c.path + "|" + it.app.rawValue
-            if titles[key] == nil { titles[key] = it.app.provider.loadTitles(appDir: EchoLayout.dir(it.c, it.app)) }
+            if extMeta[key] == nil { extMeta[key] = it.app.provider.loadExternalMeta(appDir: EchoLayout.dir(it.c, it.app)) }
         }
         var waiting: [String] = []
         let metas = EchoParallel.map(items) { it -> EchoSessionMeta? in
@@ -407,10 +411,14 @@ enum EchoLibrary {
             let stale = m == nil && skipCloud ? cache.entries[it.f.path] : nil
             guard var meta = m ?? stale?.meta else { continue }
             fresh.entries[it.f.path] = stale ?? .init(stamp: it.stamp, meta: meta)
-            if meta.start.isEmpty || meta.sub == true || meta.empty == true { continue }   // 空会话（没有你的消息也没有 AI 回复）、子代理会话不列
             let sid = meta.sid ?? it.app.provider.sessionID(from: it.f)
+            if it.app.caps.hasExternalIndex, let ext = extMeta[it.c.path + "|" + it.app.rawValue]?[sid] {
+                if ext.sub == true { meta.sub = true }
+                if let cwd = ext.cwd, !cwd.isEmpty { meta.cwd = cwd }
+                if let t = ext.title, !t.isEmpty { meta.title = t }
+            }
+            if meta.start.isEmpty || meta.sub == true || meta.empty == true { continue }   // 空会话（没有你的消息也没有 AI 回复）、子代理会话不列
             if let cwd = it.moved[sid] { meta.cwd = cwd }
-            if it.app.caps.hasExternalIndex, let t = titles[it.c.path + "|" + it.app.rawValue]?[sid] { meta.title = t }
             out.append(EchoSession(url: it.f, sessionId: sid, computer: it.c.lastPathComponent, size: it.stamp.size, meta: meta, app: it.app))
         }
         cache = fresh
