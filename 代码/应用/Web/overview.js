@@ -235,7 +235,34 @@
     return { list: assignModelColors(merged), keptNames: new Set(kept.map((x) => x[0])), total };
   }
 
-  // 2. 每日趋势卡（默认面积曲线 + 上周灰色虚线对照 + 竖向准星；可切堆叠柱图与美元/Token）
+  // 2. 独立精雕「模型分布」紧凑横条卡（10px 圆角微缝分段条 + Lane 官方品牌图标模型项，双向悬停联动）
+  function modelStrip() {
+    const w = weeks[cur];
+    const effectiveTok = metric === "tok" || (!w.usd && w.tot > 0);
+    const fmtVal = effectiveTok ? fmtM : fmtU;
+    if (!w.usd && !w.tot) {
+      $("mstrip").innerHTML = `<div class="mstrip-head"><h2>模型分布</h2></div><div class="empty">这周没有会话</div>`;
+      return;
+    }
+    const { list, total } = weekModels(w, effectiveTok);
+    const unpriced = !effectiveTok ? Object.entries(w.modelToks || {}).filter(([n, tk]) => tk > 0 && !(w.models[n] > 0)).sort((a, b) => b[1] - a[1]) : [];
+    const items = list.map((o) => ({ ...o, pct: o.val / total < 0.01 ? "<1%" : Math.round((o.val / total) * 100) + "%" }));
+    const modelCnt = Object.keys(effectiveTok ? w.modelToks : w.models).filter((k) => (effectiveTok ? w.modelToks[k] : w.models[k]) > 0).length;
+
+    $("mstrip").innerHTML = `<div class="mstrip-head"><h2>模型分布</h2><span class="ms-meta">${modelCnt} 个模型 · ${effectiveTok ? fmtM(w.tot) : fmtU(w.usd)}</span><div class="tools"><span class="seg sm" id="m-tog-2"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>折合美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></div>
+      <div class="ms-track">${items.map((item, idx) => `<i class="ms-seg" data-idx="${idx}" style="flex:${item.val};background:var(${item.cVar})" data-tip="${esc(item.name)}：${fmtVal(item.val)}（${item.pct}）"></i>`).join("")}</div>
+      <div class="ms-items">${items.map((item, idx) => `<div class="ms-item" data-idx="${idx}"><i class="ms-swatch" style="background:var(${item.cVar})"></i>${vendorIcon(item.vendor)}<span class="mn">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div>`).join("")}</div>${unpriced.length ? `<div class="unpriced-note">另有暂无单价模型（切换 Token 查看）：${unpriced.map(([n, tk]) => `${esc(n)} ${fmtM(tk)}`).join("、")}</div>` : ""}`;
+
+    const segs = $("mstrip").querySelectorAll(".ms-seg"), rows = $("mstrip").querySelectorAll(".ms-item");
+    const focus = (idx) => {
+      segs.forEach((s, i) => { s.classList.toggle("hi", idx !== null && i === idx); s.classList.toggle("dim", idx !== null && i !== idx); });
+      rows.forEach((r, i) => { r.classList.toggle("hi", idx !== null && i === idx); r.classList.toggle("dim", idx !== null && i !== idx); });
+    };
+    segs.forEach((s) => { s.onmouseenter = () => focus(+s.dataset.idx); s.onmouseleave = () => focus(null); });
+    rows.forEach((r) => { r.onmouseenter = () => focus(+r.dataset.idx); r.onmouseleave = () => focus(null); });
+  }
+
+  // 3. 通栏宽画布「每日趋势」卡（默认面积曲线 + 上周灰色虚线对照 + 竖向准星；可切堆叠柱图与美元/Token）
   function trend() {
     const curW = weeks[cur], prevW = cur > 0 ? weeks[cur - 1] : null;
     const effectiveTok = metric === "tok" || (!curW.usd && curW.tot > 0);
@@ -252,7 +279,7 @@
     const yMax = Math.max(stepBase, Math.ceil((maxVal * 1.16) / stepBase) * stepBase);
     const yTicks = [0, 0.5, 1].map((r) => yMax * r);
 
-    const W = 456, H = 180, padL = 42, padR = 14, padT = 14, padB = 26, plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 7;
+    const W = 852, H = 164, padL = 44, padR = 14, padT = 14, padB = 24, plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 7;
     const toY = (v) => padT + plotH - (v / yMax) * plotH;
 
     let svg = `<svg viewBox="0 0 ${W} ${H}">`;
@@ -283,7 +310,7 @@
       svg += `<circle class="crosshair-dot" id="ch-dot-prev" cx="0" cy="0" r="3" fill="var(--bg-card)" stroke="var(--line-prev)" stroke-width="1.8"/>`;
       svg += `<circle class="crosshair-dot" id="ch-dot-cur" cx="0" cy="0" r="4.8" fill="var(--line-cur)" stroke="var(--bg-card)" stroke-width="2"/>`;
     } else {
-      const barW = 24;
+      const barW = 36;
       curW.days.forEach((d, i) => {
         if (d.fut) return;
         const cx = padL + (i + 0.5) * slotW, x = cx - barW / 2;
@@ -302,13 +329,13 @@
           yCur = yTop;
         });
         const tot = dayVal(d);
-        if (tot > 0) svg += `<text x="${cx.toFixed(1)}" y="${(yCur - 5).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="500" fill="var(--fg-muted)">${effectiveTok ? fmtM(tot).replace(/\.0M$/, "M") : fmtU(tot)}</text>`;
+        if (tot > 0) svg += `<text x="${cx.toFixed(1)}" y="${(yCur - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="500" fill="var(--fg-muted)">${effectiveTok ? fmtM(tot).replace(/\.0M$/, "M") : fmtU(tot)}</text>`;
       });
     }
 
     curW.days.forEach((d, i) => {
       const cx = padL + (i + 0.5) * slotW, isT = +d.date === +TODAY;
-      svg += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="11" font-weight="${isT ? "600" : "400"}" fill="${isT ? "var(--accent-text)" : "var(--fg-faint)"}">${isT ? "今天" : `周${WD[d.date.getDay()]}`}</text>`;
+      svg += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="11" font-weight="${isT ? "600" : "400"}" fill="${isT ? "var(--accent-text)" : "var(--fg-faint)"}">${isT ? "今天" : `周${WD[d.date.getDay()]}`}</text>`;
       const pd = prevW ? prevW.days[i] : null, cv = dayVal(d), pv = pd ? dayVal(pd) : 0;
       const mMap = effectiveTok ? d.modelToks : d.models;
       const topM = Object.entries(mMap || {}).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -323,10 +350,9 @@
 
     const foot = chartType === "area"
       ? `<div class="trend-leg"><span class="tl-item"><i class="tl-line" style="background:var(--line-cur)"></i>${cur === weeks.length - 1 ? "本周" : "所选周"}</span>${prevW ? `<span class="tl-item"><i class="tl-line dashed"></i>上一周对照</span>` : ""}</div><span>点击任意日定位下方明细</span>`
-      : `<div class="trend-leg">${order.map((o) => `<span class="tl-item"><i class="tl-dot" style="background:var(${o.cVar})"></i>${esc(o.name)}</span>`).join("")}</div>`;
+      : `<div class="trend-leg">${order.map((o) => `<span class="tl-item"><i class="tl-dot" style="background:var(${o.cVar})"></i>${esc(o.name)}</span>`).join("")}</div><span>点击任意日定位下方明细</span>`;
 
-    $("trend").innerHTML = `<h2><span>每日趋势</span><div class="tools"><span class="seg sm" id="ct-tog"><b data-c="area"${chartType === "area" ? ' class="on"' : ""}>曲线</b><b data-c="bar"${chartType === "bar" ? ' class="on"' : ""}>堆叠</b></span><span class="seg sm" id="m-tog-1"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></h2>
-      <div class="trend-summary"><span class="ts-big" id="ts-big">${curSum ? fmtVal(curSum) : "0"}</span><span class="ts-sub" id="ts-sub">${cur === weeks.length - 1 ? `本周已累计 ${nDone} 天` : wname(curW)}</span>${pctVsPrev === null ? "" : `<span class="ts-delta${pctVsPrev < 0 ? " down" : ""}" id="ts-delta">${pctVsPrev >= 0 ? "+" : ""}${pctVsPrev}% 较上周同期</span>`}</div>
+    $("trend").innerHTML = `<div class="trend-top"><h2>每日趋势</h2><div class="trend-summary"><span class="ts-big" id="ts-big">${curSum ? fmtVal(curSum) : "0"}</span><span class="ts-sub" id="ts-sub">${cur === weeks.length - 1 ? `本周已累计 ${nDone} 天` : wname(curW)}</span>${pctVsPrev === null ? "" : `<span class="ts-delta${pctVsPrev < 0 ? " down" : ""}" id="ts-delta">${pctVsPrev >= 0 ? "+" : ""}${pctVsPrev}% 较上周同期</span>`}</div><div class="tools"><span class="seg sm" id="ct-tog"><b data-c="area"${chartType === "area" ? ' class="on"' : ""}>曲线</b><b data-c="bar"${chartType === "bar" ? ' class="on"' : ""}>堆叠</b></span><span class="seg sm" id="m-tog-1"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></div>
       <div class="trend-chart-wrap">${svg}</div><div class="trend-foot">${foot}</div>`;
 
     const chL = $("ch-line"), dC = $("ch-dot-cur"), dP = $("ch-dot-prev"), tB = $("ts-big"), tS = $("ts-sub"), tD = $("ts-delta");
@@ -343,46 +369,6 @@
         tB.textContent = oB; tS.textContent = oS; if (tD) tD.style.visibility = "";
       };
     });
-  }
-
-  // 3. 模型分布卡（10px 纤细环形图 + Lane 官方供应商品牌图标排行，双向悬停联动）
-  function donut() {
-    const w = weeks[cur];
-    const effectiveTok = metric === "tok" || (!w.usd && w.tot > 0);
-    const fmtVal = effectiveTok ? fmtM : fmtU;
-    if (!w.usd && !w.tot) {
-      $("donut").innerHTML = `<h2>模型分布</h2><div class="empty">这周没有会话</div>`;
-      return;
-    }
-    const { list, total } = weekModels(w, effectiveTok);
-    const unpriced = !effectiveTok ? Object.entries(w.modelToks || {}).filter(([n, tk]) => tk > 0 && !(w.models[n] > 0)).sort((a, b) => b[1] - a[1]) : [];
-    const items = list.map((o) => ({ ...o, pct: o.val / total < 0.01 ? "<1%" : Math.round((o.val / total) * 100) + "%", pctNum: (o.val / total) * 100 }));
-    const R = 51, C = 2 * Math.PI * R, gap = items.length > 1 ? 2.8 : 0;
-    let offset = 0;
-    const arcs = items.map((item, idx) => {
-      const len = (item.val / total) * C, dash = Math.max(2, len - gap);
-      const html = `<circle class="donut-seg" data-idx="${idx}" cx="63" cy="63" r="${R}" stroke="var(${item.cVar})" stroke-width="10" stroke-dasharray="${dash.toFixed(2)} ${(C - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/>`;
-      offset += len; return html;
-    }).join("");
-    const dVal = effectiveTok ? fmtM(w.tot) : fmtU(w.usd);
-    const modelCnt = Object.keys(effectiveTok ? w.modelToks : w.models).filter((k) => (effectiveTok ? w.modelToks[k] : w.models[k]) > 0).length;
-    const dLbl = `${modelCnt} 个模型`;
-
-    $("donut").innerHTML = `<h2><span>模型分布</span><div class="tools"><span class="seg sm" id="m-tog-2"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>折合美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></h2>
-      <div class="donut-body">
-        <div class="donut-wrap"><svg viewBox="0 0 126 126"><circle cx="63" cy="63" r="${R}" fill="none" stroke="var(--bg-subtle)" stroke-width="10"/>${arcs}</svg><div class="donut-center"><span class="dc-val" id="dc-val">${dVal}</span><span class="dc-lbl" id="dc-lbl">${dLbl}</span></div></div>
-        <div class="model-list">${items.map((item, idx) => `<div class="m-row" data-idx="${idx}" data-val="${esc(fmtVal(item.val))}" data-lbl="${esc(item.name)} · ${item.pct}"><div class="m-row-top">${vendorIcon(item.vendor)}<span class="mn" title="${esc(item.name)}">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div><div class="m-bar-track"><div class="m-bar-fill" style="width:${Math.max(4, Math.min(100, item.pctNum)).toFixed(1)}%;background:var(${item.cVar})"></div></div></div>`).join("")}</div>
-      </div>${unpriced.length ? `<div class="unpriced-note">另有暂无单价模型（切换 Token 查看）：${unpriced.map(([n, tk]) => `${esc(n)} ${fmtM(tk)}`).join("、")}</div>` : ""}`;
-
-    const segs = $("donut").querySelectorAll(".donut-seg"), rows = $("donut").querySelectorAll(".m-row"), dcV = $("dc-val"), dcL = $("dc-lbl");
-    const focus = (idx) => {
-      if (idx === null) { segs.forEach((s) => { s.style.opacity = ""; s.setAttribute("stroke-width", "10"); }); rows.forEach((r) => r.classList.remove("hi", "dim")); dcV.textContent = dVal; dcL.textContent = dLbl; return; }
-      segs.forEach((s, i) => { s.style.opacity = i === idx ? "1" : "0.24"; s.setAttribute("stroke-width", i === idx ? "13" : "9"); });
-      rows.forEach((r, i) => { r.classList.toggle("hi", i === idx); r.classList.toggle("dim", i !== idx); });
-      const r = rows[idx]; if (r) { dcV.textContent = r.dataset.val; dcL.textContent = r.dataset.lbl; }
-    };
-    segs.forEach((s) => { s.onmouseenter = () => focus(+s.dataset.idx); s.onmouseleave = () => focus(null); });
-    rows.forEach((r) => { r.onmouseenter = () => focus(+r.dataset.idx); r.onmouseleave = () => focus(null); });
   }
 
   // 4. 活跃日历（近 6 个月、31 列、清透强调绿 4 档 + 选中周框 + 今日标识）
@@ -624,7 +610,7 @@
     $("backup").hidden = !bk;
     document.querySelectorAll("#view b").forEach((x) => x.classList.toggle("on", x.dataset.v === view));
     appPick();
-    if (bk) backup(); else { hero(); trend(); donut(); cal(); sideViz(); week(); }
+    if (bk) backup(); else { hero(); modelStrip(); trend(); cal(); sideViz(); week(); }
   }
 
   const GRID = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg>';
@@ -690,14 +676,14 @@
   $("prev").onclick = () => { if (cur > 0) goWeek(cur - 1); };
   $("next").onclick = () => { if (cur < weeks.length - 1) goWeek(cur + 1); };
   $("kpis").onclick = (e) => { const b = e.target.closest(".sp-hit[data-i]"); if (b) goWeek(+b.dataset.i); };
+  $("mstrip").onclick = (e) => {
+    const m = e.target.closest("#m-tog-2 b");
+    if (m) { metric = m.dataset.m; modelStrip(); trend(); sideViz(); }
+  };
   $("trend").onclick = (e) => {
     const c = e.target.closest("#ct-tog b"); if (c) { chartType = c.dataset.c; trend(); return; }
-    const m = e.target.closest("#m-tog-1 b"); if (m) { metric = m.dataset.m; trend(); donut(); sideViz(); return; }
+    const m = e.target.closest("#m-tog-1 b"); if (m) { metric = m.dataset.m; modelStrip(); trend(); sideViz(); return; }
     const col = e.target.closest(".hit-col[data-t]"); if (col && col.dataset.t) showDay(+col.dataset.t);
-  };
-  $("donut").onclick = (e) => {
-    const m = e.target.closest("#m-tog-2 b");
-    if (m) { metric = m.dataset.m; trend(); donut(); sideViz(); }
   };
   $("cal").onclick = (e) => { const c = e.target.closest(".c[data-t]"); if (c) showDay(+c.dataset.t); };
   $("week").onclick = (e) => {
