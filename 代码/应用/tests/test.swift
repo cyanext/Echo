@@ -1001,8 +1001,8 @@ enum EchoTests {
         check(EchoCLI.iso("2026-11-20T02:00:00Z") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("2026-11-19T18:00:00-08:00") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("乱写") == "乱写", "JSON 里的时间应统一成北京时间")
         let help = EchoCLI.help
         let appOpts = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
-        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app \(appOpts)] [--detail]") && help.contains("ech search <关键词>") && !help.contains("ech find"), "用法说明应从 commands 生成，每条命令都有且不含已删除的 find：\(help)")
-        check(EchoCLI.main(["find", "测试"]) != 0, "已删除的 find 子命令不应再保留兼容别名")
+        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--agent \(appOpts)] [--detail]") && help.contains("ech search <关键词>") && help.contains("ech segments <会话>") && !help.contains("ech find") && !help.contains("ech segs") && !help.contains("--app"), "用法说明应从 commands 生成，每条命令都有且不含已删除的旧命令与参数：\(help)")
+        check(EchoCLI.main(["find", "测试"]) != 0 && EchoCLI.main(["segs", "s1"]) != 0, "已删除的 find/segs 子命令不应再保留兼容别名")
         check(EchoCLI.flagNames == ["help", "json", "tools", "dry-run", "detail"], "不带值的参数应从 commands 取：\(EchoCLI.flagNames.sorted())")
         let parsed = EchoCLI.Args(["list", "--detail", "--since", "7d", "--json"])
         check(parsed.flags == ["detail", "json"] && parsed.opt == ["since": "7d"], "参数解析：不带值的不该吃掉后面的词")
@@ -1199,8 +1199,8 @@ enum EchoTests {
         check(f1.contains("s9#2") && f2.contains("没有找到"), "ech search --project：和 list 同一个比法：\(f1)")
         let f3 = try found(["--until", "30d"]), f4 = try found(["--since", "4d", "--until", "1d"])
         check(f3.contains("没有找到") && f4.contains("s9#2"), "ech search --until：只找这天以前的：\(f4)")
-        let segsText = try EchoCLI.segs(EchoCLI.Args(["segs", "s9"]))
-        check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segs 和 ech list --detail 的分段应是同一种写法：\(segsText)")
+        let segsText = try EchoCLI.segments(EchoCLI.Args(["segments", "s9"]))
+        check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segments 和 ech list --detail 的分段应是同一种写法：\(segsText)")
     }
 
     /// 写操作的保护（需求 v0.17.0-写操作保护）：读不了就不判断、先备好再动本机那份、做到一半撤回、软链和不能动的文件夹不改名、
@@ -1615,7 +1615,7 @@ enum EchoTests {
         let raIsolated = try EchoShared.catchUp(root: root, extraRoots: [])
         let agyKept = try src(agySid)
         check(raIsolated.removed == 0 && agyKept != nil, "共享索引：只扫 Claude 目录时不得误删 Antigravity 记录")
-        // 按来源筛选搜索：未备份的 Antigravity 会话可按 --app antigravity 搜到，--app claude 搜不到
+        // 按来源筛选搜索：未备份的 Antigravity 会话可按 --agent antigravity 搜到，--agent claude 搜不到
         let agyHit = try EchoIndex.search(ix, "撤回后替换的新回复", limit: 10, app: "antigravity")
         let claudeMiss = try EchoIndex.search(ix, "撤回后替换的新回复", limit: 10, app: "claude")
         check(agyHit.count == 1 && agyHit[0].app == "antigravity" && agyHit[0].sid == agySid && claudeMiss.isEmpty,
@@ -2382,11 +2382,11 @@ enum EchoTests {
         check(!settingsText.contains("@AppStorage(\"backupCodex\")") && !settingsText.contains("@AppStorage(\"backupAntigravity\")") && settingsText.contains("ForEach(EchoProviders.all"), "设置页来源列表应由 EchoProviders.all 驱动，不应硬编码各家开关")
         check(EchoProviders.all.allSatisfy { !$0.backupPrefKey.isEmpty }, "每个供应商应声明 backupPrefKey")
 
-        // EchoCLI 的 --app 参数应从登记表动态生成
+        // EchoCLI 的 --agent 参数应从登记表动态生成
         let wantApp = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
         let searchCmd = EchoCLI.commands.first { $0["command"] as? String == "search" }
-        let appOpt = (searchCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--app" }
-        check(appOpt?["arg"] as? String == wantApp, "ech --app 参数应与登记表一致：\(String(describing: appOpt?["arg"]))")
+        let appOpt = (searchCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--agent" }
+        check(appOpt?["arg"] as? String == wantApp, "ech --agent 参数应与登记表一致：\(String(describing: appOpt?["arg"]))")
     }
 
 }

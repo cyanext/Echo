@@ -19,12 +19,12 @@
 <rect x="20.0" y="166" width="103.9" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
 <text x="28.0" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">search</text>
 <text x="76.2" y="182.0" font-size="11.5" fill="#646a73">search</text>
-<rect x="129.9" y="166" width="104.4" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
-<text x="137.9" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">segs</text>
-<text x="171.7" y="182.0" font-size="11.5" fill="#646a73">segments</text>
-<rect x="240.2" y="166" width="99.1" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
-<text x="248.2" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">read</text>
-<text x="282.0" y="182.0" font-size="11.5" fill="#646a73">full text</text>
+<rect x="129.9" y="166" width="133.2" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
+<text x="137.9" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">segments</text>
+<text x="200.5" y="182.0" font-size="11.5" fill="#646a73">segments</text>
+<rect x="269.0" y="166" width="99.1" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
+<text x="277.0" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">read</text>
+<text x="310.8" y="182.0" font-size="11.5" fill="#646a73">full text</text>
 <text x="452.0" y="158.0" font-size="12.5" fill="#1f2329" font-weight="600">Pick up</text>
 <rect x="452.0" y="166" width="176.9" height="23" rx="5" fill="#ffffff" stroke="#dde2e3"/>
 <text x="460.0" y="182.0" font-size="12" fill="#008081" font-weight="500" class="m">context</text>

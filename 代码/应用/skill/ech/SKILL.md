@@ -20,7 +20,7 @@ description: >-
 | 要做的事 | 命令 |
 |---|---|
 | 找以前会话里说过的话、定过的事 | `ech search <关键词>`，再 `ech read <引用>` |
-| 看一个会话分了哪几段 | `ech segs <会话>` |
+| 看一个会话分了哪几段 | `ech segments <会话>` |
 | 接着另一个会话（或另一台电脑上的会话）做 | `ech context <会话>` |
 | 用户发来 `/ech context <会话> <轮次>`（回响对话页「从这里分支」复制的），从那一轮接着做 | `ech context <会话> <轮次>`，见下面「从这里分支」 |
 | 要某个会话的恢复命令（到终端或其他能运行命令的应用里打开原会话） | `ech resume <会话>` |
@@ -35,7 +35,7 @@ description: >-
 # 按关键词找，几个词用空格分开、都要有；结果按会话分组，每处带一个引用（会话#段号）
 ech search "主色 定 B"
 # 只找 Codex 的、11-16 到 11-22 的、文件夹路径或项目里有「回响」的
-ech search 分段 --app codex --since 2026-11-16 --until 2026-11-22 --project 回响
+ech search 分段 --agent codex --since 2026-11-16 --until 2026-11-22 --project 回响
 # 读第 21 段
 ech read ce57ce36#21
 # 读第 1200 到 1500 行
@@ -53,10 +53,10 @@ ech search 分段 --session 7c41e2a9
 # 原会话的恢复命令：Claude 用 claude --resume，Codex 用 codex resume，Antigravity 用 agy -r，用户贴到终端或其他能运行命令的应用
 ech resume 9f4476a1
 # 一个会话的全部分段：每段一个引用、起止行、起止时间、提交的版本、这一段做了什么（回顾，没有时取第一句话）
-ech segs ce57ce36
+ech segments ce57ce36
 # 一周的会话：标题、项目、我的消息数、Token、提交次数（在哪几个项目里）和版本（日期含两头，北京时间）
 ech list --since 2026-11-16 --until 2026-11-22
-# 写周报：每个会话下面带上这几天的各段，写法和 ech segs 一样，各台电脑的都有
+# 写周报：每个会话下面带上这几天的各段，写法和 ech segments 一样，各台电脑的都有
 ech list --since 2026-11-16 --until 2026-11-22 --detail
 # 要每次提交的说明：--json 里每个会话有 commits（时间、说明、项目 repo）和 versions
 ech list --since 2026-11-16 --until 2026-11-22 --json
@@ -79,17 +79,17 @@ ech schema read
 
 - 运行 `ech context <会话> <轮次>`，把输出当成这个会话之前的对话，接着往下做。
 - 提示词后面（同一行或换行）写了要做的事，读完直接做；只发了提示词时，读完说一句现在做到哪，等用户说。
-- 不去找原会话那一轮之后的内容；细节不够时用 `ech segs`、`ech read`、`ech search --session` 查原会话更早的对话，查到的也只到那一轮为止。
+- 不去找原会话那一轮之后的内容；细节不够时用 `ech segments`、`ech read`、`ech search --session` 查原会话更早的对话，查到的也只到那一轮为止。
 - 文件夹里的文件和 git 记录可能已是原会话后面改过的样子：用户要从当时的代码重新开始时，在输出最后写的那个提交上 `git worktree add` 一个工作区，没说时先问一句。
 
 ## 规则
 
-- 引用照抄 search、segs、list 输出里的写法，不自己拼会话 ID。
-- 一页最多 8000 字，结尾写了下一页的命令；先用 search、segs 缩小范围，再 read 需要的那段，不整篇翻。
+- 引用照抄 search、segments、list 输出里的写法，不自己拼会话 ID。
+- 一页最多 8000 字，结尾写了下一页的命令；先用 search、segments 缩小范围，再 read 需要的那段，不整篇翻。
 - 要原话用 `ech read`，不直接读 `~/.claude`、`~/.codex`、`~/.gemini` 和回响备份目录里的 `.jsonl`；上下文压缩后的摘要写着「去读某个 .jsonl」时也一样，改用 `ech search <关键词> --session <会话>` 定位、`ech read <引用>` 读，本会话刚说的先 `ech backup`。
 - 给用户引用原话时写会话标题和日期。
 - `ech list` 的提交和总览是同一份：本机仓库现读，加上各台电脑备份时记下的提交记录（另一台电脑上提交、本机还没拉到的，本机没有这个仓库的，都在），按提交号去重。另一台电脑当天的提交要等它备份过才有，急用时先在那台运行 `ech backup`。
-- `ech list` 第一行写了总览数据是什么时候更新的，`search`、`segs` 写了索引是什么时候更新的；比要查的内容早就先 `ech backup`。
+- `ech list` 第一行写了总览数据是什么时候更新的，`search`、`segments` 写了索引是什么时候更新的；比要查的内容早就先 `ech backup`。
 - `ech mv` 先 `--dry-run`，把会移动几个会话、几份记忆、哪些不移动告诉用户；有会话正在进行时它整个不动，让用户结束那个会话再改。
 - 记忆在新位置有同名文件时不覆盖，执行后会列出这些文件；对应不上唯一文件夹的记忆不移动。把这两类原样告诉用户，由用户决定怎么处理，不自己合并。
 - 命令找不到（command not found）：让用户打开回响，在设置「通用」的「命令行工具」一行点「安装」。

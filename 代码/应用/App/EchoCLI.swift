@@ -45,7 +45,7 @@ enum EchoCLI {
             case "version", "-v": out = "ech \(appVersion ?? "开发版")"
             case "search": out = try search(a)
             case "list": out = try list(a)
-            case "segs": out = try segs(a)
+            case "segments": out = try segments(a)
             case "read": out = try read(a)
             case "context": out = try context(a)
             case "resume": out = try resume(a)
@@ -89,7 +89,7 @@ enum EchoCLI {
         }
         out.append("""
         日期写 2026-11-16、2026/11/16、11-16（今年），或 7d（最近 7 天，含今天），按北京时间、含两头。
-        <会话> 写会话 ID（前 8 位就够）或备份文件路径；find、segs、list 的每一条都带引用，复制给 read 就行。输出超过 \(pageChars) 字时分页，加 --page 2 看下一页；加 --json 输出 JSON，里面的时间都是北京时间（+08:00）。
+        <会话> 写会话 ID（前 8 位就够）或备份文件路径；search、segments、list 的每一条都带引用，复制给 read 就行。输出超过 \(pageChars) 字时分页，加 --page 2 看下一页；加 --json 输出 JSON，里面的时间都是北京时间（+08:00）。
         """)
         return out.joined(separator: "\n")
     }
@@ -201,7 +201,7 @@ enum EchoCLI {
         return f.string(from: d)
     }
 
-    /// --project：比对会话文件夹的路径和项目的写法（code/NAS、客户文档/示例客户），find 和 list 同一个
+    /// --project：比对会话文件夹的路径和项目的写法（code/NAS、客户文档/示例客户），search 和 list 同一个
     static func projectMatches(_ cwd: String, _ word: String) -> Bool {
         cwd.contains(word) || EchoStats.projectPath(cwd).contains(word)
     }
@@ -240,7 +240,7 @@ enum EchoCLI {
             files = (files ?? [f.fid]).intersection([f.fid])
         }
         // 默认只找对话（我说的、回顾、阶段总结、AI 回的）；--tools 连工具调用和命令一起找
-        var hits = try EchoIndex.search(db, q, limit: limit, app: a.opt["app"], files: files, from: from, until: until,
+        var hits = try EchoIndex.search(db, q, limit: limit, app: a.opt["agent"], files: files, from: from, until: until,
                                         roles: a.flags.contains("tools") ? nil : ["我", "回顾", "总结", "AI"])
         // 从这里分出来的会话：原会话分支那一轮之后的不出现
         let cut = hits.count
@@ -299,9 +299,9 @@ enum EchoCLI {
     nonisolated(unsafe) static var resolved: (sid: String, computer: String)?
 
     /// 读的是备份：本机的会话在上次备份之后又有新内容时提醒一句，要查到先 ech backup。
-    /// search、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
+    /// search、list 说有几个会话；segments、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
     static func staleNotice(_ cmd: String) -> String? {
-        guard ["search", "list", "segs", "read", "context"].contains(cmd) else { return nil }
+        guard ["search", "list", "segments", "read", "context"].contains(cmd) else { return nil }
         // search 找接入共享索引的本机来源时查之前已经追上了，只提还没备份的其他来源会话
         let sources = cmd == "search" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { !$0.0.caps.supportsSharedIndex } : EchoPrefs.enabledSources
         let pending = EchoBackup.pending(sources)
@@ -332,7 +332,7 @@ enum EchoCLI {
         return found[0]
     }
 
-    /// 一段：段号、起止行、起止时间、怎么分出来的、这一段做了什么、这一段里提交的版本。ech segs、ech list --detail、ech search 都从这里取，写法同一套
+    /// 一段：段号、起止行、起止时间、怎么分出来的、这一段做了什么、这一段里提交的版本。ech segments、ech list --detail、ech search 都从这里取，写法同一套
     struct Seg { var n: Int; var l0: Int; var l1: Int; var t0: String; var t1: String; var kind: String; var head: String; var versions: [String] }
 
     static func loadSegs(_ db: EchoDB, fid: Int, _ mods: Set<String>) throws -> [Seg] {
@@ -362,8 +362,8 @@ enum EchoCLI {
         ["n": s.n, "ref": "\(short(sid))#\(s.n)", "l0": s.l0, "l1": s.l1, "t0": iso(s.t0), "t1": iso(s.t1), "kind": s.kind, "head": s.head, "versions": s.versions]
     }
 
-    static func segs(_ a: Args) throws -> String {
-        guard let key = a.pos.first else { throw Fail(text: "用法：ech segs <会话>") }
+    static func segments(_ a: Args) throws -> String {
+        guard let key = a.pos.first else { throw Fail(text: "用法：ech segments <会话>") }
         let db = try openIndex()
         let f = try resolve(db, key)
         var list = try loadSegs(db, fid: f.fid, modules(db))
@@ -374,7 +374,7 @@ enum EchoCLI {
         for s in list { out += segText(s, sid: f.sid, indent: "  ") }
         if lim != nil { out.append("  （分支之后的内容不显示）") }
         out.append("\n读某一段：ech read \(short(f.sid))#<段号>")
-        return paged(out.joined(separator: "\n"), a, shell(["ech", "segs", key]))
+        return paged(out.joined(separator: "\n"), a, shell(["ech", "segments", key]))
     }
 
     // MARK: resume
@@ -412,7 +412,7 @@ enum EchoCLI {
         } else {
             let st = try db.prepare(which == nil ? "SELECT n, l0, l1 FROM segs WHERE fid=? ORDER BY n DESC LIMIT 1" : "SELECT n, l0, l1 FROM segs WHERE fid=? AND n=?")
             try st.bind(which == nil ? [f.fid] : [f.fid, Int(which!) ?? -1])
-            guard try st.step() else { throw Fail(text: "没有第 \(which ?? "") 段：ech segs \(short(f.sid)) 看有几段") }
+            guard try st.step() else { throw Fail(text: "没有第 \(which ?? "") 段：ech segments \(short(f.sid)) 看有几段") }
             lo = st.int(1)
             label = "第 \(st.int(0)) 段"
             // 段的终点延到下一段开始前，段尾的工具输出、回复都带上
@@ -540,7 +540,7 @@ enum EchoCLI {
         for s in sessions {
             let days = (s["days"] as? [String: [String: Any]] ?? [:]).filter { $0.key >= from && $0.key <= to }
             guard !days.isEmpty else { continue }
-            if let app = a.opt["app"], (s["a"] as? String ?? "claude") != app { continue }
+            if let app = a.opt["agent"], (s["a"] as? String ?? "claude") != app { continue }
             if let p = a.opt["project"], !projectMatches(s["w"] as? String ?? "", p) { continue }
             let id = s["id"] as? String ?? ""
             let cs = (byS[id] ?? []).sorted { $0.time < $1.time }
@@ -610,7 +610,7 @@ enum EchoCLI {
         return Set(n.filter { $0.value >= 2 }.keys)
     }
 
-    /// 一组提交的版本，ech list、segs、find 都用这一套：说明开头并列的几个都算；模块名里带着别的模块名的归过去（canonical）；
+    /// 一组提交的版本，ech list、segments、search 都用这一套：说明开头并列的几个都算；模块名里带着别的模块名的归过去（canonical）；
     /// 号码前面写的是一段说明（「验收记录改为 2.5.4」「增加2.5.0全量」）、又归不到模块的，当只写了号码；
     /// 冒号后的名字归不到模块、冒号前是（或带着）出现过的模块的，算冒号前的（「公共层：宽网页改记 v0.14.7」「主页版本改号：搜索框光圈两条 v0.10.8」）；
     /// 只写了号码的（v0.8.1 左栏日期筛选）是这个项目的版本，前面写上项目名，免得几个项目的号码混在一起；不重复
@@ -788,13 +788,13 @@ enum EchoCLI {
         return [
             ["command": "search", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的",
              "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
-             "options": [["name": "--app", "arg": appValues], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
+             "options": [["name": "--agent", "arg": appValues], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
                          ["name": "--session", "arg": "会话", "desc": "只在这个会话里搜"],
                          ["name": "--limit", "arg": "20", "default": 20], ["name": "--tools", "flag": true, "desc": "连工具调用和命令一起找"], page, json]],
             ["command": "list", "summary": "按时间列会话、我的消息、Token、提交和版本（只读，取总览数据，和总览一致；默认最近 7 天）。提交是各台电脑备份时记下的，本机没拉取的仓库也有；JSON 里每次提交带项目 repo",
-             "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--app", "arg": appValues],
-                         ["name": "--detail", "flag": true, "desc": "每个会话带上日期范围里的各段，写法和 ech segs 一样"], page, json]],
-            ["command": "segs", "summary": "列一个会话的全部分段：引用（如 ce57ce36#3）、起止行、时间、版本、这一段做了什么（回顾，没有时取第一句话；只读）。要一段时间里多个会话的分段用 ech list --detail",
+             "options": [["name": "--since", "arg": "日期", "default": "7d", "values": day], ["name": "--until", "arg": "日期", "default": "今天", "values": day], project, ["name": "--agent", "arg": appValues],
+                         ["name": "--detail", "flag": true, "desc": "每个会话带上日期范围里的各段，写法和 ech segments 一样"], page, json]],
+            ["command": "segments", "summary": "列一个会话的全部分段：引用（如 ce57ce36#3）、起止行、时间、版本、这一段做了什么（回顾，没有时取第一句话；只读）。要一段时间里多个会话的分段用 ech list --detail",
              "args": [["name": "会话", "required": true, "desc": "会话 ID 前 8 位或备份文件路径"]], "options": [page, json]],
             ["command": "read", "summary": "把一段读成对话文字（只读）：ce57ce36#3 第 3 段，ce57ce36#L1200-1500 这几行；只写会话读最后一段，要接着这个会话做用 ech context",
              "args": [["name": "引用", "required": true, "desc": "会话#段号、会话#L起-止，或只写会话"]],

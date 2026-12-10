@@ -122,8 +122,8 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 
 | Command | What it does |
 |---|---|
-| `ech search <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--app`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
-| `ech segs <session>` | All segments of one session: time range, versions committed, what each segment did |
+| `ech search <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--agent`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
+| `ech segments <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |
 | `ech context <session> <turn>` | Branch to new chat: reads only up to that reply; "Branch to new chat" under each reply in Echo copies this |

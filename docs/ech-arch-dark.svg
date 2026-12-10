@@ -19,12 +19,12 @@
 <rect x="20.0" y="166" width="110.2" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
 <text x="28.0" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">search</text>
 <text x="76.2" y="182.0" font-size="11.5" fill="#9aa4a5">搜关键词</text>
-<rect x="136.2" y="166" width="84.3" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
-<text x="144.2" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">segs</text>
-<text x="178.0" y="182.0" font-size="11.5" fill="#9aa4a5">看分段</text>
-<rect x="226.5" y="166" width="84.3" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
-<text x="234.5" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">read</text>
-<text x="268.3" y="182.0" font-size="11.5" fill="#9aa4a5">读原文</text>
+<rect x="136.2" y="166" width="113.1" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="144.2" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">segments</text>
+<text x="206.8" y="182.0" font-size="11.5" fill="#9aa4a5">看分段</text>
+<rect x="255.3" y="166" width="84.3" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
+<text x="263.3" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">read</text>
+<text x="297.1" y="182.0" font-size="11.5" fill="#9aa4a5">读原文</text>
 <text x="452.0" y="158.0" font-size="12.5" fill="#e6eaea" font-weight="600">接着做</text>
 <rect x="452.0" y="166" width="117.4" height="23" rx="5" fill="#1b2021" stroke="#364041"/>
 <text x="460.0" y="182.0" font-size="12" fill="#4ccaca" font-weight="500" class="m">context</text>
