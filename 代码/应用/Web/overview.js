@@ -84,8 +84,7 @@
 
   let DATA = null;
   let appF = "";
-  let metric = "usd";       // usd | tok（趋势与模型分布共享联动）
-  let chartType = "area";   // area | bar
+  let metric = "usd";       // usd | tok（趋势、模型分布、应用共享联动）
   let prices = {}, TODAY, weeks = [], cur = 0, open = new Set();
 
   function price(model) {
@@ -180,7 +179,7 @@
     return d;
   }
 
-  // 1. 4 张 KPI 英雄卡（带强调绿平滑微面积曲线 + 末端圆点，可点切周）
+  // 1. 4 张 KPI 英雄卡（底部 8 周迷你柱状图，当前周强调绿，可点切周）
   const KPI = [
     { l: "Token", f: (w) => w.tot, big: (w) => [fmtM(w.tot), ""], s: (w) => `折合 <em class="usd">${fmtU(w.usd)}</em>` },
     { l: "我的消息", f: (w) => w.msg, big: (w) => [fmtN(w.msg), "条"], s: (w) => `${w.sids.size} 个会话` },
@@ -191,20 +190,6 @@
   const DAYF = [(x) => x.tot, (x) => x.msg, (x) => x.ms / 3.6e6, (x) => x.commits.length];
   function upto(w, n, f) { return w.days.slice(0, n).reduce((a, x) => a + f(x), 0); }
 
-  function sparkSvg(win, curW, k, ki) {
-    const W = 176, H = 28, padX = 4, padY = 4;
-    const vals = win.map(k.f), mx = Math.max(...vals, 1), mn = Math.min(...vals, 0), span = (mx - mn) || 1;
-    const pts = win.map((x, i) => ({
-      x: padX + (win.length > 1 ? (i / (win.length - 1)) * (W - padX * 2) : (W - padX * 2) / 2),
-      y: padY + (1 - (vals[i] - mn) / span) * (H - padY * 2),
-      w: x, on: x === curW
-    }));
-    const dL = smoothPath(pts);
-    const dA = `${dL} L ${pts[pts.length - 1].x.toFixed(1)} ${H} L ${pts[0].x.toFixed(1)} ${H} Z`;
-    const gid = `sp-${ki}-${++gradSeq}`;
-    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--area-top)"/><stop offset="100%" stop-color="var(--area-bot)"/></linearGradient></defs><path d="${dA}" fill="url(#${gid})"/><path d="${dL}" fill="none" stroke="var(--line-cur)" stroke-width="1.6"/>${pts.map((p) => `<g class="sp-hit" data-i="${p.w.wi}" data-tip="${esc(wname(p.w))} · ${esc(k.big(p.w).join(" "))}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="7" fill="transparent"/>${p.on ? `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.4" fill="var(--bg-card)" stroke="var(--line-cur)" stroke-width="2"/>` : ""}</g>`).join("")}</svg>`;
-  }
-
   function hero() {
     const w = weeks[cur], isNow = cur === weeks.length - 1, prev = weeks.slice(Math.max(0, cur - 4), cur);
     $("wkName").innerHTML = wname(w) + (isNow ? `<span class="now">本周</span>` : "");
@@ -213,10 +198,11 @@
     const from = Math.max(0, cur - SPAN + 1), win = weeks.slice(from, from + SPAN);
     $("kpis").innerHTML = KPI.map((k, ki) => {
       const val = k.f(w), avg = prev.reduce((a, x) => a + upto(x, n, DAYF[ki]), 0) / (prev.length || 1), d = avg ? Math.round((val / avg - 1) * 100) : null;
+      const mx = Math.max(...win.map(k.f), 1);
       const [num, unit] = k.big(w);
       return `<div class="card kpi"><div class="l"><span>${k.l}</span>${d === null ? "" : `<span class="dl ${d >= 0 ? "up" : "down"}" data-tip="比前 ${prev.length} 周同期平均">${d >= 0 ? "+" : "-"}${Math.abs(d)}%</span>`}</div>
         <div class="v">${num}${unit ? `<small>${unit}</small>` : ""}</div><div class="s">${k.s(w)}</div>
-        <div class="kpi-spark">${sparkSvg(win, w, k, ki)}</div></div>`;
+        <div class="spark">${win.map((x) => `<i class="${x === w ? "on" : ""}" data-i="${x.wi}" data-tip="${esc(wname(x))} · ${esc(k.big(x).join(" "))}" style="height:${Math.max(3, Math.round((k.f(x) / mx) * 28))}px"></i>`).join("")}</div></div>`;
     }).join("");
   }
 
@@ -235,13 +221,13 @@
     return { list: assignModelColors(merged), keptNames: new Set(kept.map((x) => x[0])), total };
   }
 
-  // 2. 独立精雕「模型分布」紧凑横条卡（10px 圆角微缝分段条 + Lane 官方品牌图标模型项，双向悬停联动）
+  // 2. 独立精简「模型分布」单行横条卡（无分布条，直接呈现 Lane 官方品牌图标 + 模型名 + 金额/Token + 占比）
   function modelStrip() {
     const w = weeks[cur];
     const effectiveTok = metric === "tok" || (!w.usd && w.tot > 0);
     const fmtVal = effectiveTok ? fmtM : fmtU;
     if (!w.usd && !w.tot) {
-      $("mstrip").innerHTML = `<div class="mstrip-head"><h2>模型分布</h2></div><div class="empty">这周没有会话</div>`;
+      $("mstrip").innerHTML = `<div class="mstrip-row"><div class="mstrip-title"><h2>模型分布</h2><span class="ms-meta">这周没有会话</span></div></div>`;
       return;
     }
     const { list, total } = weekModels(w, effectiveTok);
@@ -249,20 +235,15 @@
     const items = list.map((o) => ({ ...o, pct: o.val / total < 0.01 ? "<1%" : Math.round((o.val / total) * 100) + "%" }));
     const modelCnt = Object.keys(effectiveTok ? w.modelToks : w.models).filter((k) => (effectiveTok ? w.modelToks[k] : w.models[k]) > 0).length;
 
-    $("mstrip").innerHTML = `<div class="mstrip-head"><h2>模型分布</h2><span class="ms-meta">${modelCnt} 个模型 · ${effectiveTok ? fmtM(w.tot) : fmtU(w.usd)}</span><div class="tools"><span class="seg sm" id="m-tog-2"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>折合美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></div>
-      <div class="ms-track">${items.map((item, idx) => `<i class="ms-seg" data-idx="${idx}" style="flex:${item.val};background:var(${item.cVar})" data-tip="${esc(item.name)}：${fmtVal(item.val)}（${item.pct}）"></i>`).join("")}</div>
-      <div class="ms-items">${items.map((item, idx) => `<div class="ms-item" data-idx="${idx}"><i class="ms-swatch" style="background:var(${item.cVar})"></i>${vendorIcon(item.vendor)}<span class="mn">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div>`).join("")}</div>${unpriced.length ? `<div class="unpriced-note">另有暂无单价模型（切换 Token 查看）：${unpriced.map(([n, tk]) => `${esc(n)} ${fmtM(tk)}`).join("、")}</div>` : ""}`;
-
-    const segs = $("mstrip").querySelectorAll(".ms-seg"), rows = $("mstrip").querySelectorAll(".ms-item");
-    const focus = (idx) => {
-      segs.forEach((s, i) => { s.classList.toggle("hi", idx !== null && i === idx); s.classList.toggle("dim", idx !== null && i !== idx); });
-      rows.forEach((r, i) => { r.classList.toggle("hi", idx !== null && i === idx); r.classList.toggle("dim", idx !== null && i !== idx); });
-    };
-    segs.forEach((s) => { s.onmouseenter = () => focus(+s.dataset.idx); s.onmouseleave = () => focus(null); });
-    rows.forEach((r) => { r.onmouseenter = () => focus(+r.dataset.idx); r.onmouseleave = () => focus(null); });
+    $("mstrip").innerHTML = `<div class="mstrip-row">
+      <div class="mstrip-title"><h2>模型分布</h2><span class="ms-meta">${modelCnt} 个</span></div>
+      <span class="ms-div"></span>
+      <div class="ms-items">${items.map((item) => `<div class="ms-item" data-tip="${esc(item.name)}：${fmtVal(item.val)}（占 ${item.pct}）">${vendorIcon(item.vendor)}<span class="mn">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div>`).join("")}</div>
+      <div class="tools"><span class="seg sm" id="m-tog-2"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>折合美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div>
+    </div>${unpriced.length ? `<div class="unpriced-note">另有暂无单价模型（切换 Token 查看）：${unpriced.map(([n, tk]) => `${esc(n)} ${fmtM(tk)}`).join("、")}</div>` : ""}`;
   }
 
-  // 3. 通栏宽画布「每日趋势」卡（默认面积曲线 + 上周灰色虚线对照 + 竖向准星；可切堆叠柱图与美元/Token）
+  // 3. 通栏宽画布「每日趋势」卡（纯净面积曲线 + 上周灰色虚线对照 + 竖向准星动态读数）
   function trend() {
     const curW = weeks[cur], prevW = cur > 0 ? weeks[cur - 1] : null;
     const effectiveTok = metric === "tok" || (!curW.usd && curW.tot > 0);
@@ -273,7 +254,6 @@
     const prevSame = prevW ? prevW.days.slice(0, nDone).reduce((a, d) => a + dayVal(d), 0) : 0;
     const pctVsPrev = prevSame ? Math.round((curSum / prevSame - 1) * 100) : null;
 
-    const { list: order, keptNames } = weekModels(curW, effectiveTok);
     const maxVal = Math.max(...curW.days.map(dayVal), ...(prevW ? prevW.days.map(dayVal) : []), 1);
     const stepBase = effectiveTok ? (maxVal >= 2e8 ? 1e8 : maxVal >= 2e7 ? 1e7 : 1e6) : (maxVal >= 200 ? 100 : maxVal >= 40 ? 20 : 5);
     const yMax = Math.max(stepBase, Math.ceil((maxVal * 1.16) / stepBase) * stepBase);
@@ -290,48 +270,28 @@
       svg += `<text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--fg-faint)">${lbl}</text>`;
     });
 
-    if (chartType === "area") {
-      if (prevW) {
-        const pPts = prevW.days.map((d, i) => ({ x: padL + (i + 0.5) * slotW, y: toY(dayVal(d)) }));
-        svg += `<path d="${smoothPath(pPts)}" fill="none" stroke="var(--line-prev)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+    if (prevW) {
+      const pPts = prevW.days.map((d, i) => ({ x: padL + (i + 0.5) * slotW, y: toY(dayVal(d)) }));
+      svg += `<path d="${smoothPath(pPts)}" fill="none" stroke="var(--line-prev)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+    }
+    const cPts = activeDays.map((d, i) => ({ x: padL + (i + 0.5) * slotW, y: toY(dayVal(d)), d }));
+    if (cPts.length) {
+      const gid = `ta-${++gradSeq}`, dL = smoothPath(cPts), bY = toY(0).toFixed(1);
+      const dA = `${dL} L ${cPts[cPts.length - 1].x.toFixed(1)} ${bY} L ${cPts[0].x.toFixed(1)} ${bY} Z`;
+      svg += `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--area-top)"/><stop offset="100%" stop-color="var(--area-bot)"/></linearGradient></defs>`;
+      if (cPts.length >= 2) {
+        svg += `<path class="trend-area" d="${dA}" fill="url(#${gid})"/>`;
+        svg += `<path class="trend-line" d="${dL}" pathLength="100" fill="none" stroke="var(--line-cur)" stroke-width="2"/>`;
       }
-      const cPts = activeDays.map((d, i) => ({ x: padL + (i + 0.5) * slotW, y: toY(dayVal(d)), d }));
-      if (cPts.length) {
-        const gid = `ta-${++gradSeq}`, dL = smoothPath(cPts), bY = toY(0).toFixed(1);
-        svg += `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--area-top)"/><stop offset="100%" stop-color="var(--area-bot)"/></linearGradient></defs>`;
-        if (cPts.length >= 2) svg += `<path d="${dL} L ${cPts[cPts.length - 1].x.toFixed(1)} ${bY} L ${cPts[0].x.toFixed(1)} ${bY} Z" fill="url(#${gid})"/>`;
-        if (cPts.length >= 2) svg += `<path d="${dL}" fill="none" stroke="var(--line-cur)" stroke-width="2"/>`;
-        cPts.forEach((p) => {
-          const isT = +p.d.date === +TODAY;
-          svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isT ? 4 : 2.7}" fill="var(--bg-card)" stroke="var(--line-cur)" stroke-width="${isT ? 2.1 : 1.6}"/>`;
-        });
-      }
-      svg += `<line class="crosshair-line" id="ch-line" x1="0" y1="${padT}" x2="0" y2="${toY(0).toFixed(1)}"/>`;
-      svg += `<circle class="crosshair-dot" id="ch-dot-prev" cx="0" cy="0" r="3" fill="var(--bg-card)" stroke="var(--line-prev)" stroke-width="1.8"/>`;
-      svg += `<circle class="crosshair-dot" id="ch-dot-cur" cx="0" cy="0" r="4.8" fill="var(--line-cur)" stroke="var(--bg-card)" stroke-width="2"/>`;
-    } else {
-      const barW = 36;
-      curW.days.forEach((d, i) => {
-        if (d.fut) return;
-        const cx = padL + (i + 0.5) * slotW, x = cx - barW / 2;
-        const rawMap = effectiveTok ? d.modelToks : d.models;
-        const bucket = {};
-        for (const [m, v] of Object.entries(rawMap || {})) {
-          if (!(v > 0)) continue;
-          const k = keptNames.has(m) ? m : "其他";
-          bucket[k] = (bucket[k] || 0) + v;
-        }
-        const segs = order.map((o) => [o, bucket[o.name] || 0]).filter((s) => s[1] > 0);
-        let yCur = toY(0);
-        segs.forEach(([o, v], si) => {
-          const h = Math.max(2.5, (v / yMax) * plotH), yTop = yCur - h, gap = si > 0 ? 1.8 : 0, drawH = Math.max(1.8, h - gap), rx = si === segs.length - 1 ? 4 : 1.5;
-          svg += `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW}" height="${drawH.toFixed(1)}" rx="${rx}" fill="var(${o.cVar})"/>`;
-          yCur = yTop;
-        });
-        const tot = dayVal(d);
-        if (tot > 0) svg += `<text x="${cx.toFixed(1)}" y="${(yCur - 5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="500" fill="var(--fg-muted)">${effectiveTok ? fmtM(tot).replace(/\.0M$/, "M") : fmtU(tot)}</text>`;
+      cPts.forEach((p) => {
+        const isT = +p.d.date === +TODAY;
+        if (isT) svg += `<circle class="trend-pulse" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4"/>`;
+        svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isT ? 4 : 2.7}" fill="var(--bg-card)" stroke="var(--line-cur)" stroke-width="${isT ? 2.1 : 1.6}"/>`;
       });
     }
+    svg += `<line class="crosshair-line" id="ch-line" x1="0" y1="${padT}" x2="0" y2="${toY(0).toFixed(1)}"/>`;
+    svg += `<circle class="crosshair-dot" id="ch-dot-prev" cx="0" cy="0" r="3" fill="var(--bg-card)" stroke="var(--line-prev)" stroke-width="1.8"/>`;
+    svg += `<circle class="crosshair-dot" id="ch-dot-cur" cx="0" cy="0" r="4.8" fill="var(--line-cur)" stroke="var(--bg-card)" stroke-width="2"/>`;
 
     curW.days.forEach((d, i) => {
       const cx = padL + (i + 0.5) * slotW, isT = +d.date === +TODAY;
@@ -348,11 +308,9 @@
     });
     svg += `</svg>`;
 
-    const foot = chartType === "area"
-      ? `<div class="trend-leg"><span class="tl-item"><i class="tl-line" style="background:var(--line-cur)"></i>${cur === weeks.length - 1 ? "本周" : "所选周"}</span>${prevW ? `<span class="tl-item"><i class="tl-line dashed"></i>上一周对照</span>` : ""}</div><span>点击任意日定位下方明细</span>`
-      : `<div class="trend-leg">${order.map((o) => `<span class="tl-item"><i class="tl-dot" style="background:var(${o.cVar})"></i>${esc(o.name)}</span>`).join("")}</div><span>点击任意日定位下方明细</span>`;
+    const foot = `<div class="trend-leg"><span class="tl-item"><i class="tl-line" style="background:var(--line-cur)"></i>${cur === weeks.length - 1 ? "本周" : "所选周"}</span>${prevW ? `<span class="tl-item"><i class="tl-line dashed"></i>上一周对照</span>` : ""}</div><span>点击任意日定位下方明细</span>`;
 
-    $("trend").innerHTML = `<div class="trend-top"><h2>每日趋势</h2><div class="trend-summary"><span class="ts-big" id="ts-big">${curSum ? fmtVal(curSum) : "0"}</span><span class="ts-sub" id="ts-sub">${cur === weeks.length - 1 ? `本周已累计 ${nDone} 天` : wname(curW)}</span>${pctVsPrev === null ? "" : `<span class="ts-delta${pctVsPrev < 0 ? " down" : ""}" id="ts-delta">${pctVsPrev >= 0 ? "+" : ""}${pctVsPrev}% 较上周同期</span>`}</div><div class="tools"><span class="seg sm" id="ct-tog"><b data-c="area"${chartType === "area" ? ' class="on"' : ""}>曲线</b><b data-c="bar"${chartType === "bar" ? ' class="on"' : ""}>堆叠</b></span><span class="seg sm" id="m-tog-1"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></div>
+    $("trend").innerHTML = `<div class="trend-top"><h2>每日趋势</h2><div class="trend-summary"><span class="ts-big" id="ts-big">${curSum ? fmtVal(curSum) : "0"}</span><span class="ts-sub" id="ts-sub">${cur === weeks.length - 1 ? `本周已累计 ${nDone} 天` : wname(curW)}</span>${pctVsPrev === null ? "" : `<span class="ts-delta${pctVsPrev < 0 ? " down" : ""}" id="ts-delta">${pctVsPrev >= 0 ? "+" : ""}${pctVsPrev}% 较上周同期</span>`}</div><div class="tools"><span class="seg sm" id="m-tog-1"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div></div>
       <div class="trend-chart-wrap">${svg}</div><div class="trend-foot">${foot}</div>`;
 
     const chL = $("ch-line"), dC = $("ch-dot-cur"), dP = $("ch-dot-prev"), tB = $("ts-big"), tS = $("ts-sub"), tD = $("ts-delta");
@@ -417,13 +375,13 @@
     const pTot = w.parts.reduce((a, b) => a + b, 0) || 1;
     const cachePct = Math.round(((w.parts[2] + w.parts[3]) / pTot) * 100);
 
-    let html = `<h2><span>${showApps ? "应用与缓存" : "缓存与用途"}</span><span class="note">${effectiveTok ? "按 Token" : "按折合美元"}</span></h2>`;
+    let html = `<h2><span>${showApps ? "应用与缓存" : "缓存与用途"}</span><span class="note">${effectiveTok ? "按 Token" : "按折合美元"}</span></h2><div class="sideviz-grid${showApps && w.usd && pDefs.length ? "" : " solo"}">`;
     if (showApps) {
-      html += `<div class="sub-h"><span>按工具应用</span><span style="color:var(--fg-faint);font-weight:400">${appEntries.length} 个来源</span></div>
+      html += `<div><div class="sub-h"><span>按工具应用</span><span style="color:var(--fg-faint);font-weight:400">${appEntries.length} 个来源</span></div>
         <div class="app-bars">${appEntries.map((a) => {
           const pctNum = (a.val / appTot) * 100, pct = pctNum < 1 ? "<1%" : Math.round(pctNum) + "%";
           return `<div class="app-bar-row" data-tip="${esc(a.title)}：${fmtVal(a.val)}（${pct}）"><div class="app-bar-top"><img class="al" src="app-${esc(a.id)}.svg" alt=""><span class="an">${esc(a.title)}</span><span class="av">${fmtVal(a.val)}</span><span class="ap">${pct}</span></div><div class="app-track"><div class="app-fill" style="width:${Math.max(4, pctNum).toFixed(1)}%;background:var(--app-${esc(a.id)})"></div></div></div>`;
-        }).join("")}</div>`;
+        }).join("")}</div></div>`;
     }
     if (w.usd && pDefs.length) {
       html += `<div class="cache-sec${showApps ? "" : " solo"}"><div class="sub-h"><span>缓存与用途构成</span><span class="cache-pill">缓存占 ${cachePct}%</span></div>
@@ -432,7 +390,7 @@
     } else if (!showApps) {
       html += `<div class="empty">暂无折合美元拆分数据</div>`;
     }
-    $("sideviz").innerHTML = html;
+    $("sideviz").innerHTML = html + `</div>`;
   }
 
   // 6. 本周明细（每日会话表：保留全部现有字段、版本号、Git 提交、已删除与删统计）
@@ -675,13 +633,12 @@
   }, true);
   $("prev").onclick = () => { if (cur > 0) goWeek(cur - 1); };
   $("next").onclick = () => { if (cur < weeks.length - 1) goWeek(cur + 1); };
-  $("kpis").onclick = (e) => { const b = e.target.closest(".sp-hit[data-i]"); if (b) goWeek(+b.dataset.i); };
+  $("kpis").onclick = (e) => { const b = e.target.closest(".spark i[data-i]"); if (b) goWeek(+b.dataset.i); };
   $("mstrip").onclick = (e) => {
     const m = e.target.closest("#m-tog-2 b");
     if (m) { metric = m.dataset.m; modelStrip(); trend(); sideViz(); }
   };
   $("trend").onclick = (e) => {
-    const c = e.target.closest("#ct-tog b"); if (c) { chartType = c.dataset.c; trend(); return; }
     const m = e.target.closest("#m-tog-1 b"); if (m) { metric = m.dataset.m; modelStrip(); trend(); sideViz(); return; }
     const col = e.target.closest(".hit-col[data-t]"); if (col && col.dataset.t) showDay(+col.dataset.t);
   };
