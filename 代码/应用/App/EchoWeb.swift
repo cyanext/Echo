@@ -36,6 +36,14 @@ extension WKWebView {
 
 // MARK: - 右栏：对话
 
+/// 整理好的一份对话页数据：JSON 字节、内嵌图片表、会话目录与是否本机
+struct EchoSessionPayload: @unchecked Sendable {
+    var json: Data
+    var media: [String: EchoMedia]
+    var cwd: String
+    var local: Bool
+}
+
 /// 右栏显示的东西：一个会话，或一个合集（几个会话连起来）
 enum EchoTarget: Hashable {
     case session(EchoSession)
@@ -67,13 +75,15 @@ enum EchoTarget: Hashable {
         }
     }
 
-    func load() throws -> [String: Any] {
+    func loadPayload() throws -> EchoSessionPayload {
         switch self {
         case .session(let s):
-            // 本机会话、原文件还在：从原会话整理，备份里不存的思考过程也看得到；原会话删了才读备份
-            var d = try EchoExport.export(EchoRename.originalURL(for: s) ?? s.url, computer: s.computer)
+            // 本机会话、原文件还在：从原会话整理，备份里不存的思考过程和图片也看得到；原会话删了才读备份
+            let res = try EchoExport.exportWeb(EchoRename.originalURL(for: s) ?? s.url, computer: s.computer)
+            var d = res.json
             var meta = d["meta"] as! [String: Any]
-            meta["local"] = s.computer == EchoPrefs.computerName
+            let isLocal = s.computer == EchoPrefs.computerName
+            meta["local"] = isLocal
             meta["size"] = ByteCountFormatter.string(fromByteCount: s.size, countStyle: .file)   // 标题栏写电脑和大小（左栏会话行不写）
             if s.url.path.contains("/.Trash/") { meta["trash"] = s.url.path }
             // 从这里分支：这个会话从哪一轮分出来的、从它分出去了哪些（对话页标题下面、每一轮的分支按钮旁边写）
@@ -82,11 +92,15 @@ enum EchoTarget: Hashable {
             if let of = rel.of { meta["branchOf"] = of }
             if !rel.branches.isEmpty { meta["branches"] = rel.branches }   // 最近删除里打开的：标题下面写「在废纸篓里，只能查看」加「恢复」
             if !s.meta.cwd.isEmpty { meta["cwd"] = s.meta.cwd }   // 挪过文件夹的，恢复命令用新文件夹
-            meta["resume"] = EchoResume.command(s.app, cwd: meta["cwd"] as? String ?? "", id: meta["id"] as? String ?? s.sessionId)
+            let cwd = meta["cwd"] as? String ?? ""
+            meta["resume"] = EchoResume.command(s.app, cwd: cwd, id: meta["id"] as? String ?? s.sessionId)
             d["meta"] = meta
-            return d
+            let data = try JSONSerialization.data(withJSONObject: d)
+            return EchoSessionPayload(json: data, media: res.media, cwd: cwd, local: isLocal)
         case .collection(let c, let m):
-            return try EchoExport.exportCollection(m.map { ($0.url, $0.computer) }, id: c.id, title: c.title)
+            let d = try EchoExport.exportCollection(m.map { ($0.url, $0.computer) }, id: c.id, title: c.title)
+            let data = try JSONSerialization.data(withJSONObject: d)
+            return EchoSessionPayload(json: data, media: [:], cwd: "", local: false)
         }
     }
 }
@@ -143,6 +157,8 @@ struct EchoWebView: NSViewRepresentable {
         private var currentAt: Double?
         private var currentSeq = 0
         private var waiting: String?   // 正在整理、还没打开的会话（key）
+        private var currentCwd = ""
+        private var currentLocal = false
 
         func show(_ t: EchoTarget, at: Double?, q: String?, ver: String?, seq: Int, loading: Binding<Bool>, failed: Binding<String?>) {
             let key = t.key
@@ -189,19 +205,21 @@ struct EchoWebView: NSViewRepresentable {
 
         private func load(_ t: EchoTarget, key: String, keep: Bool, jump: String, loading: Binding<Bool>, failed: Binding<String?>) {
             Task.detached(priority: .userInitiated) {
-                let r = Result { () -> Data in
-                    if let d = Self.cached(key) { return d }
-                    let d = try JSONSerialization.data(withJSONObject: t.load())
-                    Self.remember(key, d)
-                    return d
+                let r = Result { () -> EchoSessionPayload in
+                    if let p = Self.cached(key) { return p }
+                    let p = try t.loadPayload()
+                    Self.remember(key, p)
+                    return p
                 }
                 await MainActor.run {
                     guard self.current == key else { return }   // 整理期间又点了别的会话
                     loading.wrappedValue = false
                     self.waiting = nil
                     switch r {
-                    case .success(let data):
-                        if keep { self.swapKeeping(data, key: key, fallback: jump) } else { self.open(data, jump) }
+                    case .success(let payload):
+                        self.currentCwd = payload.cwd
+                        self.currentLocal = payload.local
+                        if keep { self.swapKeeping(payload, key: key, fallback: jump) } else { self.open(payload, jump) }
                     case .failure(let e):
                         failed.wrappedValue = e.localizedDescription
                         self.web?.loadHTMLString("", baseURL: nil)   // 换掉占位，只留出错说明
@@ -211,36 +229,36 @@ struct EchoWebView: NSViewRepresentable {
         }
 
         // 最近打开过的几个会话整理好的数据留在内存里，来回切换时不用再读一遍（key 带着文件状态，会话又写了就换新的）
-        nonisolated(unsafe) private static var recent: [(String, Data)] = []
+        nonisolated(unsafe) private static var recent: [(String, EchoSessionPayload)] = []
         nonisolated private static let lock = NSLock()
-        nonisolated static func cached(_ key: String) -> Data? {
+        nonisolated static func cached(_ key: String) -> EchoSessionPayload? {
             lock.lock(); defer { lock.unlock() }
             return recent.first { $0.0 == key }?.1
         }
-        nonisolated static func remember(_ key: String, _ d: Data) {
+        nonisolated static func remember(_ key: String, _ p: EchoSessionPayload) {
             lock.lock(); defer { lock.unlock() }
             recent.removeAll { $0.0 == key }
-            recent.insert((key, d), at: 0)
+            recent.insert((key, p), at: 0)
             if recent.count > 6 { recent.removeLast() }
         }
 
-        private func open(_ data: Data, _ jump: String) {
+        private func open(_ payload: EchoSessionPayload, _ jump: String) {
             let token = UUID().uuidString
-            scheme.sessions = [token: data]
+            scheme.sessions = [token: payload]
             web?.load(URLRequest(url: URL(string: "echo://app/index.html?s=\(token)\(jump)")!))
         }
 
         /// 同一个会话又写了：新内容整理好以后，在换页前一刻问网页读到哪（echoKeep），新页面停回原处。
         /// 用户正在滚动时网页回答 busy，半秒后再问，免得换页时丢掉这期间滚过的距离；网页还没加载好时用原来的跳转
-        private func swapKeeping(_ data: Data, key: String, fallback: String) {
+        private func swapKeeping(_ payload: EchoSessionPayload, key: String, fallback: String) {
             web?.evaluateJavaScript("window.echoKeep ? window.echoKeep() : ''") { r, _ in
                 guard self.current == key else { return }
                 let keep = r as? String ?? ""
                 if keep == "busy" {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.swapKeeping(data, key: key, fallback: fallback) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.swapKeeping(payload, key: key, fallback: fallback) }
                     return
                 }
-                self.open(data, keep.isEmpty ? fallback : keep)
+                self.open(payload, keep.isEmpty ? fallback : keep)
             }
         }
 
@@ -265,6 +283,23 @@ struct EchoWebView: NSViewRepresentable {
             if let path = body["open"] as? String {   // 「接自…」、新对话列表：打开那个会话，跳到那一轮
                 EchoState.shared.openAt = (body["at"] as? NSNumber)?.doubleValue
                 EchoState.shared.openSessionID = path
+                return
+            }
+            if let raw = body["openFile"] as? String {   // 点击文件/文件夹药丸：本机存在时打开或访达定位
+                guard currentLocal else {
+                    web?.evaluateJavaScript("window.echoToast && window.echoToast(\"非本机会话的文件无法直接打开\")")
+                    return
+                }
+                guard let url = EchoScheme.resolveLocalPath(raw, cwd: currentCwd),
+                      FileManager.default.fileExists(atPath: url.path) else {
+                    web?.evaluateJavaScript("window.echoToast && window.echoToast(\"文件已移动或不存在\")")
+                    return
+                }
+                if (body["reveal"] as? Bool) == true {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } else {
+                    NSWorkspace.shared.open(url)
+                }
                 return
             }
             guard let cmd = body["copy"] as? String else { return }
@@ -320,22 +355,61 @@ struct EchoOverviewWeb: NSViewRepresentable {
     }
 }
 
-/// echo://app/<文件>：页面文件取自 .app 的 Resources/Web，session.json 是当前会话整理好的数据，overview.json 是总览的数据
+/// echo://app/<文件>：页面文件取自 .app 的 Resources/Web，session.json 是当前会话整理好的数据，pic 是会话内嵌图片，file-img 是本机图片文件只读代理，overview.json 是总览的数据
 final class EchoScheme: NSObject, WKURLSchemeHandler {
-    var sessions: [String: Data] = [:]
+    var sessions: [String: EchoSessionPayload] = [:]
     var overview: Data?
+
+    /// 解析路径：展开 ~，相对路径基于会话文件夹 cwd；返回标准化本地 URL
+    static func resolveLocalPath(_ raw: String, cwd: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: (expanded as NSString).standardizingPath)
+        }
+        guard !cwd.isEmpty else { return nil }
+        let joined = (cwd as NSString).appendingPathComponent(expanded)
+        return URL(fileURLWithPath: (joined as NSString).standardizingPath)
+    }
+
+    private static let imageMimes: [String: String] = [
+        "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+        "webp": "image/webp", "svg": "image/svg+xml", "bmp": "image/bmp",
+        "tif": "image/tiff", "tiff": "image/tiff", "heic": "image/heic",
+    ]
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let name = url.lastPathComponent
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func q(_ k: String) -> String { query.first { $0.name == k }?.value ?? "" }
+
         var body: Data?
+        var mime: String?
         if name == "session.json" {
-            let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "s" }?.value ?? ""
-            body = sessions[token]
+            body = sessions[q("s")]?.json
+            mime = "application/json; charset=utf-8"
+        } else if name == "pic" {
+            if let m = sessions[q("s")]?.media[q("id")] {
+                body = m.data
+                mime = m.mime
+            }
+        } else if name == "file-img" {
+            if let sess = sessions[q("s")], sess.local,
+               let fileURL = Self.resolveLocalPath(q("path"), cwd: sess.cwd),
+               let imgMime = Self.imageMimes[fileURL.pathExtension.lowercased()],
+               let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+               vals.isRegularFile == true, (vals.fileSize ?? 0) <= 30 * 1024 * 1024 {
+                body = try? Data(contentsOf: fileURL)
+                mime = imgMime
+            }
         } else if name == "overview.json" {
             body = overview ?? Data("{}".utf8)   // 还没整理好：空对象，网页画占位
+            mime = "application/json; charset=utf-8"
         } else if name == "prices.json" {
             body = EchoPrices.merged()          // 内置的加上每周拉到的
+            mime = "application/json; charset=utf-8"
         } else if let res = Bundle.main.resourceURL {
             body = try? Data(contentsOf: res.appendingPathComponent("Web").appendingPathComponent(name))
         }
@@ -344,9 +418,9 @@ final class EchoScheme: NSObject, WKURLSchemeHandler {
             return
         }
         let types = ["html": "text/html", "css": "text/css", "js": "text/javascript", "json": "application/json", "svg": "image/svg+xml"]
-        let mime = (types[url.pathExtension] ?? "application/octet-stream") + "; charset=utf-8"
+        let contentType = mime ?? ((types[url.pathExtension] ?? "application/octet-stream") + "; charset=utf-8")
         task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                        headerFields: ["Content-Type": mime, "Cache-Control": "no-store"])!)
+                                        headerFields: ["Content-Type": contentType, "Cache-Control": "no-store"])!)
         task.didReceive(body)
         task.didFinish()
     }

@@ -76,6 +76,97 @@ enum EchoExport {
         try conversation(url, computer: computer).webJSON()
     }
 
+    /// 给网页的完整载荷：JSON 与按需懒加载的图片表（不把 base64 塞进 session.json）
+    static func exportWeb(_ url: URL, computer: String) throws -> (json: [String: Any], media: [String: EchoMedia]) {
+        try conversation(url, computer: computer).webPayload()
+    }
+
+    /// 从 PNG / GIF / JPEG / WebP 头部解析像素宽高，解析不出返回 (0, 0)
+    static func imageSize(_ data: Data) -> (Int, Int) {
+        let b = [UInt8](data.prefix(65536))
+        if b.count >= 24, b[0] == 0x89, b[1] == 0x50, b[2] == 0x4E, b[3] == 0x47 {
+            let w = (Int(b[16]) << 24) | (Int(b[17]) << 16) | (Int(b[18]) << 8) | Int(b[19])
+            let h = (Int(b[20]) << 24) | (Int(b[21]) << 16) | (Int(b[22]) << 8) | Int(b[23])
+            return (w, h)
+        }
+        if b.count >= 10, b[0] == 0x47, b[1] == 0x49, b[2] == 0x46, b[3] == 0x38 {
+            return (Int(b[6]) | (Int(b[7]) << 8), Int(b[8]) | (Int(b[9]) << 8))
+        }
+        if b.count >= 30, b[0] == 0x52, b[1] == 0x49, b[2] == 0x46, b[3] == 0x46, b[8] == 0x57, b[9] == 0x45, b[10] == 0x42, b[11] == 0x50 {
+            let chunk = String(bytes: b[12..<16], encoding: .ascii)
+            if chunk == "VP8X" {
+                let w = 1 + (Int(b[24]) | (Int(b[25]) << 8) | (Int(b[26]) << 16))
+                let h = 1 + (Int(b[27]) | (Int(b[28]) << 8) | (Int(b[29]) << 16))
+                return (w, h)
+            }
+            if chunk == "VP8L", b.count >= 25, b[20] == 0x2F {
+                let bits = UInt32(b[21]) | (UInt32(b[22]) << 8) | (UInt32(b[23]) << 16) | (UInt32(b[24]) << 24)
+                return (Int(bits & 0x3FFF) + 1, Int((bits >> 14) & 0x3FFF) + 1)
+            }
+            if chunk == "VP8 ", b.count >= 30, b[23] == 0x9D, b[24] == 0x01, b[25] == 0x2A {
+                let w = (Int(b[26]) | (Int(b[27]) << 8)) & 0x3FFF
+                let h = (Int(b[28]) | (Int(b[29]) << 8)) & 0x3FFF
+                return (w, h)
+            }
+        }
+        if b.count >= 4, b[0] == 0xFF, b[1] == 0xD8 {
+            var i = 2
+            while i + 8 < b.count {
+                if b[i] != 0xFF { i += 1; continue }
+                while i < b.count, b[i] == 0xFF { i += 1 }
+                guard i < b.count else { break }
+                let m = b[i]; i += 1
+                if m == 0xD9 || m == 0xDA { break }
+                if m == 0x01 || (m >= 0xD0 && m <= 0xD7) { continue }
+                guard i + 1 < b.count else { break }
+                let len = (Int(b[i]) << 8) | Int(b[i + 1])
+                guard len >= 2, i + len <= b.count else { break }
+                if (m >= 0xC0 && m <= 0xC3) || (m >= 0xC5 && m <= 0xC7) || (m >= 0xC9 && m <= 0xCB) || (m >= 0xCD && m <= 0xCF), len >= 7 {
+                    let h = (Int(b[i + 3]) << 8) | Int(b[i + 4])
+                    let w = (Int(b[i + 5]) << 8) | Int(b[i + 6])
+                    return (w, h)
+                }
+                i += len
+            }
+        }
+        return (0, 0)
+    }
+
+    static func decodeDataURLImage(_ urlStr: String, id: String) -> EchoMedia? {
+        guard urlStr.hasPrefix("data:image/"), let comma = urlStr.firstIndex(of: ",") else { return nil }
+        let header = String(urlStr[urlStr.index(urlStr.startIndex, offsetBy: 5)..<comma])
+        guard header.hasSuffix(";base64") else { return nil }
+        let mime = String(header.dropLast(7))
+        let b64 = String(urlStr[urlStr.index(after: comma)...])
+        guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters), !data.isEmpty else { return nil }
+        let (w, h) = imageSize(data)
+        return EchoMedia(id: id, mime: mime, data: data, width: w, height: h)
+    }
+
+    static func claudeImages(from content: Any?, prefix: String) -> [EchoMedia] {
+        var out: [EchoMedia] = []
+        for (i, b) in (content as? [[String: Any]] ?? []).enumerated() where b["type"] as? String == "image" {
+            guard let src = b["source"] as? [String: Any], src["type"] as? String == "base64",
+                  let raw = src["data"] as? String, !raw.isEmpty,
+                  let data = Data(base64Encoded: raw, options: .ignoreUnknownCharacters), !data.isEmpty else { continue }
+            let mime = (src["media_type"] as? String).flatMap { $0.hasPrefix("image/") ? $0 : nil } ?? "image/png"
+            let (w, h) = imageSize(data)
+            out.append(EchoMedia(id: "\(prefix)-\(i)", mime: mime, data: data, width: w, height: h))
+        }
+        return out
+    }
+
+    static func codexImages(from content: Any?, prefix: String) -> [EchoMedia] {
+        var out: [EchoMedia] = []
+        for (i, c) in (content as? [Any] ?? []).enumerated() {
+            guard let b = c as? [String: Any], b["type"] as? String == "input_image",
+                  let u = b["image_url"] as? String,
+                  let m = decodeDataURLImage(u, id: "\(prefix)-\(i)") else { continue }
+            out.append(m)
+        }
+        return out
+    }
+
     /// 整理一个会话：按文件特征交给对应供应商解析成统一的 EchoTranscript
     static func conversation(_ url: URL, computer: String) throws -> EchoTranscript {
         try EchoProviders.detect(file: url).parseConversation(url, computer: computer)
@@ -150,18 +241,25 @@ enum EchoExport {
 
             // user：工具结果挂到对应的工具调用下面
             if let list = message["content"] as? [[String: Any]], list.contains(where: { $0["type"] as? String == "tool_result" }) {
-                for b in list where b["type"] as? String == "tool_result" {
+                for (ri, b) in list.enumerated() where b["type"] as? String == "tool_result" {
                     if let id = b["tool_use_id"] as? String, let at = tools[id] {
                         turns[at.turn].blocks[at.block].result = toolResultText(b)
                         turns[at.turn].blocks[at.block].isError = truthy(b["is_error"])
+                        let imgs = claudeImages(from: b["content"], prefix: "tr\(ln)-\(ri)")
+                        if !imgs.isEmpty { turns[at.turn].blocks[at.block].media += imgs }
                     }
                 }
                 return
             }
-            guard let (role, text) = userRole(d), let r = EchoTurn.Role(rawValue: role) else { return }
-            var turn = EchoTurn(role: r, ts: ts, text: text, line: ln)
-            if r == .summary { turn.trigger = trigger; trigger = "" }
-            add(turn)
+            let imgs = claudeImages(from: message["content"], prefix: "u\(ln)")
+            if let (role, text) = userRole(d), let r = EchoTurn.Role(rawValue: role) {
+                var turn = EchoTurn(role: r, ts: ts, text: text, line: ln)
+                if r == .user { turn.media = imgs }
+                if r == .summary { turn.trigger = trigger; trigger = "" }
+                add(turn)
+            } else if !imgs.isEmpty {
+                add(EchoTurn(role: .user, ts: ts, text: "", line: ln, media: imgs))
+            }
         }
 
         turns.removeAll { $0.role == .assistant && $0.blocks.isEmpty }
@@ -355,9 +453,10 @@ extension EchoExport {
             let pt = p["type"] as? String
             if pt == "message", p["role"] as? String == "user" {
                 let (human, system) = codexUserParts(p)
+                let imgs = codexImages(from: p["content"], prefix: "u\(ln)")
                 if !system.isEmpty { turns.append(EchoTurn(role: .system, ts: ts, text: system, line: ln)) }
-                if !human.isEmpty { turns.append(EchoTurn(role: .user, ts: ts, text: human, line: ln)) }
-                if !human.isEmpty || !system.isEmpty {
+                if !human.isEmpty || !imgs.isEmpty { turns.append(EchoTurn(role: .user, ts: ts, text: human, line: ln, media: imgs)) }
+                if !human.isEmpty || !system.isEmpty || !imgs.isEmpty {
                     if meta.start.isEmpty { meta.start = ts }
                     meta.end = ts
                     cur = nil
@@ -391,7 +490,11 @@ extension EchoExport {
                 if let id = p["call_id"] as? String, !id.isEmpty { tools[id] = (ti, turns[ti].blocks.count) }
                 turns[ti].blocks.append(blk)
             case "function_call_output", "custom_tool_call_output":
-                if let id = p["call_id"] as? String, let at = tools[id] { turns[at.turn].blocks[at.block].result = codexOutput(p["output"]) }
+                if let id = p["call_id"] as? String, let at = tools[id] {
+                    turns[at.turn].blocks[at.block].result = codexOutput(p["output"])
+                    let imgs = codexImages(from: p["output"], prefix: "tr\(ln)")
+                    if !imgs.isEmpty { turns[at.turn].blocks[at.block].media += imgs }
+                }
             default: break
             }
         }
@@ -411,16 +514,28 @@ struct EchoTranscript {
     var meta: Meta
     var turns: [EchoTurn]
 
-    /// 给网页的：json() 加上网页要用、规则在 Swift 里的几项，网页脚本只显示，不再自己算。
-    /// 工具调用是 git 提交时带上说明第一行（commit）和版本号（ver，和 ech 同一套写法，EchoCLI.versionNames：模块名按索引里出现过的归并）；合并提交不带
-    func webJSON() -> [String: Any] {
+    /// 给网页的：json() 加上网页要用、规则在 Swift 里的几项（提交、版本号、内嵌图片索引），网页脚本只显示，不再自己算。
+    func webJSON() -> [String: Any] { webPayload().json }
+
+    func webPayload() -> (json: [String: Any], media: [String: EchoMedia]) {
         var d = json()
         var made: [Int: String] = [:]   // 行号 → 这一行第一次提交的说明
         for c in EchoIndex.commits(turns, cwd: meta.cwd) where made[c.line] == nil { made[c.line] = c.subject }
-        guard !made.isEmpty else { return d }
-        let mods = EchoCLI.modules(try? EchoCLI.openIndex())
+        let hasMedia = turns.contains { !$0.media.isEmpty || $0.blocks.contains { !$0.media.isEmpty } }
+        guard !made.isEmpty || hasMedia else { return (d, [:]) }
+        let mods = made.isEmpty ? Set<String>() : EchoCLI.modules(try? EchoCLI.openIndex())
+        var mediaMap: [String: EchoMedia] = [:]
+        func picRefs(_ list: [EchoMedia]) -> [[String: Any]] {
+            list.map { m in
+                mediaMap[m.id] = m
+                var x: [String: Any] = ["id": m.id]
+                if m.width > 0 && m.height > 0 { x["w"] = m.width; x["h"] = m.height }
+                return x
+            }
+        }
         d["turns"] = turns.map { t -> [String: Any] in
             var x = t.json()
+            if !t.media.isEmpty { x["pics"] = picRefs(t.media) }
             guard t.role == .assistant else { return x }
             x["blocks"] = t.blocks.map { b -> [String: Any] in
                 var y = b.json()
@@ -428,11 +543,12 @@ struct EchoTranscript {
                     y["commit"] = s
                     if let v = EchoCLI.versionNames([(subject: s, repo: "")], mods).first { y["ver"] = v }
                 }
+                if !b.media.isEmpty { y["pics"] = picRefs(b.media) }
                 return y
             }
             return x
         }
-        return d
+        return (d, mediaMap)
     }
 
     /// 整理结果原样转成 JSON（回归测试拿它对照预期文件）
@@ -442,6 +558,15 @@ struct EchoTranscript {
         if let app = meta.app { m["app"] = app }
         return ["meta": m, "turns": turns.map { $0.json() }]
     }
+}
+
+/// 会话里保留的图片附件（不进预期 JSON，只给网页懒加载）
+struct EchoMedia {
+    let id: String
+    let mime: String
+    let data: Data
+    let width: Int
+    let height: Int
 }
 
 /// 一条消息：回复（assistant）由几个块组成，其余只有文字。line 是在会话文件里第几行（从 1 起）
@@ -454,6 +579,7 @@ struct EchoTurn {
     var trigger: String?   // 阶段总结：压缩是自动（auto）还是手动（manual）触发的
     var blocks: [EchoBlock] = []
     var line = 0
+    var media: [EchoMedia] = []
 
     func json() -> [String: Any] {
         if role == .assistant { return ["role": role.rawValue, "ts": ts, "blocks": blocks.map { $0.json() }] }
@@ -473,6 +599,7 @@ struct EchoBlock {
     var result: String?         // 工具结果，没等到时是 nil
     var isError = false
     var line = 0
+    var media: [EchoMedia] = []
 
     func json() -> [String: Any] {
         if kind == .tool { return ["kind": "tool", "name": name, "input": input, "result": result ?? NSNull(), "isError": isError] }

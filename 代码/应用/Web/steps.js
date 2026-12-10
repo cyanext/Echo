@@ -5,6 +5,7 @@
 
   const Diff = root.EchoDiff || (typeof require === "function" ? require("./diff.js") : null);
   const Md = root.EchoMarkdown || (typeof require === "function" ? require("./markdown.js") : null);
+  const Refs = root.EchoRefs || (typeof require === "function" ? require("./refs.js") : null);
   const esc = Diff ? Diff.escapeHtml : (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const chips = Md ? Md.chips : (s) => s;
 
@@ -23,6 +24,7 @@
     file: '<svg class="fold-ic" viewBox="0 0 24 24"><path d="M6 21a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5L19 8.5V19a2 2 0 0 1-2 2z"/><path d="M13.5 3v5.5H19"/><path d="M8.5 13h7M8.5 17h5"/></svg>',
     sys: '<svg class="fold-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>',
     chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+    stepChev: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
     chevDown: '<svg class="fold-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
   };
 
@@ -240,24 +242,28 @@
     return `<span class="step-stat">${stat.plus ? `<span class="plus">+${stat.plus}</span>` : ""}${stat.minus ? `<span class="minus">−${stat.minus}</span>` : ""}</span>`;
   }
 
-  function renderStep(b, index) {
+  function renderStep(b, index, opts = {}) {
     const kid = b._kid ? ` id="${esc(b._kid)}"` : "";
+    const chev = `<span class="step-chevron">${STEP_ICONS.stepChev}</span>`;
     if (b.kind === "thinking" && b.cleaned) {
-      return `<li class="step thinking"><div class="static">${STEP_ICONS.think}<span class="name">思考过程</span><span class="cleaned">已清理 · ${esc(b.cleaned)}</span></div></li>`;
+      return `<li class="step thinking"><div class="static">${STEP_ICONS.think}<span class="step-text"><span class="name">思考过程</span> <span class="cleaned">已清理 · ${esc(b.cleaned)}</span></span></div></li>`;
     }
     if (b.kind === "thinking") {
-      const preview = firstLine(b.text).slice(0, 100);
-      return `<li class="step thinking"><details data-i="${index}"><summary>${STEP_ICONS.think}<span class="name">思考过程</span>${preview ? `<span class="desc">${esc(preview)}</span>` : ""}${STEP_ICONS.chev}</summary><div class="io"></div></details></li>`;
+      const preview = firstLine(b.text).slice(0, 140);
+      return `<li class="step thinking"><details data-i="${index}"><summary>${STEP_ICONS.think}<span class="step-text"><span class="name">思考过程</span>${preview ? `<span class="desc">${esc(preview)}</span>` : ""}${chev}</span></summary><div class="io"></div></details></li>`;
     }
     const info = normalizeTool(b);
     const stat = (info.kind === "edit" || info.kind === "write") && Diff ? Diff.editStat(b) : null;
     const icon = STEP_ICONS[info.icon] || STEP_ICONS.tool;
     const cls = `step tool${b.isError ? " error" : ""}${b._kid ? " commit" : ""}${info.quiet ? " quiet" : ""}`;
-    return `<li class="${cls}"${kid}><details data-i="${index}"><summary>${icon}<span class="name">${esc(info.title)}</span>${renderStatHtml(stat)}${info.sub ? `<span class="desc">${esc(info.sub)}</span>` : ""}${STEP_ICONS.chev}</summary><div class="io"></div></details></li>`;
+    // 工具结果带图片时，行尾给一个轻巧的图片药丸，可直接点开看大图
+    const picPill = (b.pics && b.pics.length && Refs && opts.picUrl)
+      ? `<span class="step-pic-wrap">${Refs.picPillHtml(0, opts.picUrl(b.pics[0].id))}</span>` : "";
+    return `<li class="${cls}"${kid}><details data-i="${index}"><summary>${icon}<span class="step-text"><span class="name">${esc(info.title)}</span>${info.sub ? `<span class="desc">${esc(info.sub)}</span>` : ""}${renderStatHtml(stat)}${chev}</span>${picPill}</summary><div class="io"></div></details></li>`;
   }
 
   // 一串连续的思考和工具调用收成一行摘要；展开后噪音工具自动折到末尾的可展开项里
-  function renderSteps(steps, allocIndex) {
+  function renderSteps(steps, allocIndex, opts = {}) {
     const sumText = summarizeSteps(steps);
     const normal = [];
     const quiet = [];
@@ -267,15 +273,15 @@
     }
     // 如果全部都是噪音步骤，则直接平铺显示，不再套一层折叠
     const useQuietFold = quiet.length > 0 && normal.length > 0;
-    const mainItems = (useQuietFold ? normal : steps).map((b) => renderStep(b, allocIndex(b))).join("");
+    const mainItems = (useQuietFold ? normal : steps).map((b) => renderStep(b, allocIndex(b), opts)).join("");
     const quietHtml = useQuietFold
-      ? `<li class="step-quiet-wrap"><details class="step-quiet"><summary>${STEP_ICONS.chev}<span>另有 ${quiet.length} 步辅助操作</span></summary><ol class="step-list quiet-list">${quiet.map((b) => renderStep(b, allocIndex(b))).join("")}</ol></details></li>`
+      ? `<li class="step-quiet-wrap"><details class="step-quiet"><summary>${STEP_ICONS.chev}<span>另有 ${quiet.length} 步辅助操作</span></summary><ol class="step-list quiet-list">${quiet.map((b) => renderStep(b, allocIndex(b), opts)).join("")}</ol></details></li>`
       : "";
     return `<details class="steps"><summary>${STEP_ICONS.chev}<span class="sum">${esc(sumText)}</span></summary><ol class="step-list">${mainItems}${quietHtml}</ol></details>`;
   }
 
   // 单步点开后的详情体（按需懒加载）
-  function renderStepBody(b) {
+  function renderStepBody(b, opts = {}) {
     if (!b) return "";
     if (b.kind === "thinking") return chips(esc(b.text));
 
@@ -312,14 +318,19 @@
       if (file) parts.push(`<div class="label">${esc(file)}</div>`);
     } else if (info.kind === "ask" && Array.isArray(x.questions) && x.questions.length) {
       const qs = x.questions.map((q) => {
-        const opts = (q.options || []).map((o, idx) => `${idx + 1}. ${typeof o === "string" ? o : (o.label || "")}`).join("\n");
-        return `${q.question || ""}${opts ? "\n" + opts : ""}`;
+        const optsList = (q.options || []).map((o, idx) => `${idx + 1}. ${typeof o === "string" ? o : (o.label || "")}`).join("\n");
+        return `${q.question || ""}${optsList ? "\n" + optsList : ""}`;
       }).join("\n\n");
       parts.push(`<div class="label">提问</div><pre>${esc(qs)}</pre>`);
     } else {
       const jsonStr = JSON.stringify(x, null, 2);
       const codeHtml = Diff ? Diff.highlight(jsonStr, "json") : esc(jsonStr);
       parts.push(`<div class="label">输入</div><pre class="step-code"><code>${codeHtml}</code></pre>`);
+    }
+
+    if (b.pics && b.pics.length && Refs && opts.picUrl) {
+      const items = b.pics.map((p, i) => ({ src: opts.picUrl(p.id), w: p.w, h: p.h, name: `图片 ${i + 1}` }));
+      parts.push(`<div class="label">图片</div>${Refs.picsGridHtml(items)}`);
     }
 
     if (result != null) {

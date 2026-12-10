@@ -2387,6 +2387,25 @@ enum EchoTests {
         let searchCmd = EchoCLI.commands.first { $0["command"] as? String == "search" }
         let appOpt = (searchCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--agent" }
         check(appOpt?["arg"] as? String == wantApp, "ech --agent 参数应与登记表一致：\(String(describing: appOpt?["arg"]))")
+
+        // 图片尺寸解析与网页载荷导出（不污染 expected json）
+        var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52])
+        png.append(contentsOf: [0x00, 0x00, 0x01, 0x40, 0x00, 0x00, 0x00, 0xF0]) // 320x240
+        let (pw, ph) = EchoExport.imageSize(png)
+        check(pw == 320 && ph == 240, "PNG 宽高解析不对：\(pw)x\(ph)")
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("echo-media-\(UUID().uuidString).jsonl")
+        defer { try? fm.removeItem(at: tmp) }
+        let b64 = png.base64EncodedString()
+        let row = #"{"type":"user","uuid":"m1","timestamp":"2026-12-10T01:00:00Z","cwd":"/tmp","message":{"role":"user","content":[{"type":"text","text":"看这张图 [Image #1]"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"\#(b64)"}}]},"origin":{"kind":"human"}}"#
+        try (row + "\n").write(to: tmp, atomically: true, encoding: .utf8)
+        let tr = try EchoExport.conversation(tmp, computer: "测试机")
+        let plainTurns = tr.json()["turns"] as? [[String: Any]] ?? []
+        let web = tr.webPayload()
+        let webTurns = web.json["turns"] as? [[String: Any]] ?? []
+        let webPics = webTurns.first?["pics"] as? [[String: Any]] ?? []
+        check(plainTurns.first?["pics"] == nil && webPics.count == 1 && (webPics[0]["w"] as? Int) == 320 && (webPics[0]["h"] as? Int) == 240 && web.media.count == 1,
+              "内嵌图片应仅出现在 webPayload 且带正确宽高：\(webPics)")
     }
 
 }

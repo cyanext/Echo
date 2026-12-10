@@ -52,5 +52,29 @@ const rk = keyPoints([
 eq(rk.map((k) => `${k.kind}:${k.kind === "compact" ? k.sub : k.label}`).join(" | "), "recap:A 做完了 | compact:在做 B | recap:在做 C",
    "回顾每 2 小时一段留最后一条，压缩前 1 小时内的回顾并进压缩那一行");
 eq(rk[0].full, "A 做完了；下一步发版", "回顾悬停写全文");
+
+// 文件药丸、彩色图标、图片引用与步骤渲染单元测试
+const path = require("path");
+const webDir = path.dirname(process.argv[2]);
+const Icons = require(path.join(webDir, "fileicons.js"));
+const Refs = require(path.join(webDir, "refs.js"));
+const Steps = require(path.join(webDir, "steps.js"));
+const Md = require(path.join(webDir, "markdown.js"));
+
+eq(Icons.fileIcon("report.pdf", false).includes("PDF"), true, "PDF 文件应返回 PDF 彩色图标");
+eq(Icons.fileIcon("docs", true), Icons.FOLDER, "文件夹应返回黄色文件夹图标");
+eq(Icons.fileIcon("shot.png", false) !== Icons.fileIcon("a.bin", false), true, "图片应返回独立图标");
+eq(Refs.midCut("报价单 2026 Q4 第三版修订很长的名字.xlsx", 16), "报价单 2026 Q….xlsx", "超长文件名应中间截断并保留后缀");
+eq(Refs.filePath("/Users/demo/code/app.swift:42:8"), "/Users/demo/code/app.swift", "行内路径应去掉末尾行号列号");
+eq(Refs.filePath("https://example.com/a.png"), null, "网址不应误判为本地文件路径");
+eq(Refs.fileLinkPath("file:///Users/demo/%E5%9B%BE.png#L1"), "/Users/demo/图.png", "file:/// 链接应解码为路径");
+eq(Refs.findPaths('看下 "/Users/demo/设计 稿.png" 和 docs/a.md，不要误认 github.com/foo.md').map((p) => p.path).join("|"),
+   "/Users/demo/设计 稿.png|docs/a.md", "用户消息路径识别应支持引号空格与相对路径并跳过域名");
+eq(Refs.splitPics("先看 [Image #20] 再看 [Image #21]", 2).map((p) => (p.text != null ? p.text : `#${p.pic}`)).join("|"),
+   "先看 |#0| 再看 |#1", "递增编号的 [Image #N] 应按名次对应到 0..N-1");
+eq(Refs.cleanedHtml("图片", "420 KB").includes("ref-cleaned"), true, "已清理图片占位应升级为统一胶囊");
+eq(Md.chips("[已清理：文件，原 1.2 MB]").includes("ref-cleaned"), true, "Markdown 芯片替换应支持文件胶囊");
+eq(Steps.renderStep({ kind: "tool", name: "Edit", input: { file_path: "/a/b.swift", old_string: "a", new_string: "b\nc" } }, 0).includes("step-chevron"), true, "工具步骤应使用新版内联折叠箭头结构");
+
 console.log(`  要点 ${count} 项`);
 if (failed) { console.log(`失败 ${failed} 项`); process.exit(1); }

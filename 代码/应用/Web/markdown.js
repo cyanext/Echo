@@ -1,16 +1,19 @@
-// 纯渲染模块：完整 Markdown 渲染（marked + DOMPurify）、代码块语法高亮与复制按钮、[已清理] 占位标签。
+// 纯渲染模块：完整 Markdown 渲染（marked + DOMPurify）、文件药丸与图片卡片、代码语法高亮与悬浮复制按钮、[已清理] 占位胶囊。
 // 复用自 Lane web/said.js，不依赖应用状态，可在浏览器离线运行，Node 环境下安全降级。
 (function (root) {
   "use strict";
 
   const Diff = root.EchoDiff || (typeof require === "function" ? require("./diff.js") : null);
+  const Refs = root.EchoRefs || (typeof require === "function" ? require("./refs.js") : null);
   const esc = Diff ? Diff.escapeHtml : (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  // 备份里清理掉的内容（占位「[已清理：类别，原 大小]」，旧版的「[图片已移除]」）显示成灰色小标签
+  // 备份里清理掉的内容（占位「[已清理：类别，原 大小]」，旧版的「[图片已移除]」）显示成统一胶囊或轻标签
   const CLEANED = /\[已清理：([^，\]]+)，原 ([^\]]+)\]|\[(图片|文件)已移除\]/g;
   function chips(html) {
-    return String(html == null ? "" : html).replace(CLEANED, (_, kind, size, old) =>
-      `<span class="cleaned">${esc(kind || old)}已清理${size ? " · " + esc(size) : ""}</span>`);
+    return String(html == null ? "" : html).replace(CLEANED, (_, kind, size, old) => {
+      const k = kind || old;
+      return Refs ? Refs.cleanedHtml(k, size) : `<span class="cleaned">${esc(k)}已清理${size ? " · " + esc(size) : ""}</span>`;
+    });
   }
 
   const COPY_SVG = '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>';
@@ -34,6 +37,9 @@
           return `<pre><code data-lang="${esc(cleanLang)}">${esc(body)}</code></pre>\n`;
         },
         link({ href, title, tokens }) {
+          // Markdown 的 file:/// 链接先解成路径放进 <code>，经清理后照行内路径统一画成文件药丸和图片缩略图
+          const fp = Refs ? Refs.fileLinkPath(href) : "";
+          if (fp) return `<code>${esc(fp)}</code>`;
           const body = this.parser.parseInline(tokens);
           const t = title ? ` title="${esc(title)}"` : "";
           return `<a href="${esc(href == null ? "" : href)}"${t}>${body}</a>`;
@@ -52,14 +58,20 @@
     });
   }
 
-  // 在 DOM 树内把文本节点里的「[已清理：...]」占位替换成灰色芯片，跳过按钮
+  function htmlToNode(html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    return tpl.content.firstElementChild;
+  }
+
+  // 在 DOM 树内把文本节点里的「[已清理：...]」占位替换成胶囊，跳过按钮和已有药丸
   function applyChipsToDom(container) {
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => {
         if (!n.nodeValue || !CLEANED.test(n.nodeValue)) return NodeFilter.FILTER_REJECT;
         CLEANED.lastIndex = 0;
         const p = n.parentElement;
-        if (p && p.closest("button, .cleaned")) return NodeFilter.FILTER_REJECT;
+        if (p && p.closest("button, .cleaned, .ref")) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
     });
@@ -73,12 +85,17 @@
       let m;
       while ((m = CLEANED.exec(text)) !== null) {
         if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
-        const span = document.createElement("span");
-        span.className = "cleaned";
         const kind = m[1] || m[3];
         const size = m[2];
-        span.textContent = `${kind}已清理${size ? " · " + size : ""}`;
-        frag.appendChild(span);
+        const el = Refs ? htmlToNode(Refs.cleanedHtml(kind, size)) : null;
+        if (el) {
+          frag.appendChild(el);
+        } else {
+          const span = document.createElement("span");
+          span.className = "cleaned";
+          span.textContent = `${kind}已清理${size ? " · " + size : ""}`;
+          frag.appendChild(span);
+        }
         last = m.index + m[0].length;
       }
       if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
@@ -86,7 +103,7 @@
     }
   }
 
-  function render(src) {
+  function render(src, opts = {}) {
     const text = String(src == null ? "" : src);
     const md = getMarked();
     if (!md) {
@@ -108,7 +125,41 @@
       a.rel = "noopener noreferrer";
     }
 
-    // 代码块：语法高亮 + 包装语言头与复制按钮
+    // 行内代码是文件路径时换成文件药丸；本机会话里的图片路径，在所在段落下方生成缩略图网格
+    if (Refs) {
+      const shots = new Map();
+      const clickable = !!opts.local;
+      for (const c of [...box.querySelectorAll("code")]) {
+        if (c.closest("pre")) continue;
+        const fp = Refs.filePath(c.textContent);
+        if (!fp) continue;
+        const isImg = !fp.endsWith("/") && Refs.isPicture(fp);
+        const picSrc = isImg && clickable && opts.fileImgUrl ? opts.fileImgUrl(fp) : "";
+        const pill = htmlToNode(Refs.filePillHtml(fp, Refs.baseName(fp), {
+          dir: fp.endsWith("/"),
+          clickable,
+          picSrc,
+        }));
+        if (!pill) continue;
+        c.replaceWith(pill);
+        if (!picSrc) continue;
+        const block = pill.closest("p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6") || pill;
+        if (!shots.has(block)) shots.set(block, []);
+        const list = shots.get(block);
+        if (!list.some((x) => x.path === fp)) list.push({ path: fp, src: picSrc, name: Refs.baseName(fp) });
+      }
+      for (const [block, items] of shots) {
+        const grid = htmlToNode(Refs.picsGridHtml(items));
+        if (!grid) continue;
+        if (block.matches("li, td, th")) block.append(grid);
+        else block.after(grid);
+      }
+    }
+
+    applyChipsToDom(box);
+    if (Refs) Refs.glue(box);
+
+    // 代码块：语法高亮 + 右上角悬浮轻复制按钮（对齐 Lane，去掉厚重顶栏）
     for (const pre of box.querySelectorAll("pre")) {
       const code = pre.querySelector(":scope > code");
       const rawLang = code ? (code.getAttribute("data-lang") || "") : "";
@@ -117,24 +168,15 @@
         code.innerHTML = Diff.highlight(code.textContent, lang);
       }
       const wrap = document.createElement("div");
-      wrap.className = "code-wrap";
-      const bar = document.createElement("div");
-      bar.className = "code-bar";
-      if (rawLang) {
-        const tag = document.createElement("span");
-        tag.className = "code-lang";
-        tag.textContent = rawLang;
-        bar.appendChild(tag);
-      }
+      wrap.className = "code";
       const btn = document.createElement("button");
       btn.className = "code-copy";
       btn.type = "button";
-      btn.dataset.tip = "复制代码";
+      btn.dataset.tip = rawLang ? `复制 ${rawLang} 代码` : "复制代码";
       btn.setAttribute("aria-label", "复制代码");
       btn.innerHTML = COPY_SVG;
-      bar.appendChild(btn);
       pre.replaceWith(wrap);
-      wrap.append(bar, pre);
+      wrap.append(pre, btn);
     }
 
     // 表格横向滚动容器
@@ -145,7 +187,6 @@
       wrap.appendChild(table);
     }
 
-    applyChipsToDom(box);
     return box.outerHTML;
   }
 

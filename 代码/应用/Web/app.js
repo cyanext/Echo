@@ -20,8 +20,9 @@
 
   const Md = typeof window !== "undefined" ? window.EchoMarkdown : null;
   const Steps = typeof window !== "undefined" ? window.EchoSteps : null;
+  const Refs = typeof window !== "undefined" ? window.EchoRefs : null;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  // 备份里清理掉的内容（占位「[已清理：类别，原 大小]」，旧版的「[图片已移除]」）显示成灰色小标签。用在转义之后的 HTML 上
+  // 备份里清理掉的内容（占位「[已清理：类别，原 大小]」，旧版的「[图片已移除]」）显示成统一胶囊或轻标签。用在转义之后的 HTML 上
   const CLEANED = Md ? Md.CLEANED : /\[已清理：([^，\]]+)，原 ([^\]]+)\]|\[(图片|文件)已移除\]/g;
   const chips = Md ? Md.chips : (html) => html.replace(CLEANED, (_, kind, size, old) => `<span class="cleaned">${kind || old}已清理${size ? " · " + size : ""}</span>`);
   const p2 = (n) => String(n).padStart(2, "0");
@@ -31,22 +32,29 @@
   const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   const day = (d) => (d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`) + `${md0(d)} 周${WEEK[d.getDay()]}`;
 
-  // 完整 Markdown 渲染（marked + DOMPurify + 代码高亮 + [已清理] 标签，见 markdown.js）
+  // 当前会话媒体上下文（start 初始化）：控制本机路径可点与图片按需代理地址
+  let CTX = { local: false, token: "", picUrl: () => "", fileImgUrl: () => "" };
+  const COPY_BANK = [];
+  const stashCopy = (text) => COPY_BANK.push(String(text == null ? "" : text)) - 1;
+
+  // 完整 Markdown 渲染（marked + DOMPurify + 文件药丸/图片卡片 + 代码高亮 + [已清理] 胶囊，见 markdown.js）
   function md(src) {
-    return Md ? Md.render(src) : `<div class="md"><p>${chips(esc(src))}</p></div>`;
+    return Md ? Md.render(src, { local: CTX.local, fileImgUrl: CTX.fileImgUrl }) : `<div class="md"><p>${chips(esc(src))}</p></div>`;
   }
 
   // 思考和工具的内容可能很长，先只记下来，点开时才生成，几千条的会话也不卡
   const STEPS = [];
+  let enhanceNode = () => {};
   function fillStep(det) {
     const io = det.querySelector(":scope > .io");
     if (io && !io.dataset.done && Steps) {
-      io.innerHTML = Steps.renderStepBody(STEPS[det.dataset.i]);
+      io.innerHTML = Steps.renderStepBody(STEPS[det.dataset.i], { picUrl: CTX.picUrl });
       io.dataset.done = "1";
+      enhanceNode(io);
     }
   }
   function renderSteps(steps) {
-    return Steps ? Steps.renderSteps(steps, (b) => STEPS.push(b) - 1) : "";
+    return Steps ? Steps.renderSteps(steps, (b) => STEPS.push(b) - 1, { picUrl: CTX.picUrl }) : "";
   }
 
   // 要点栏的要点（方案 需求文档/版本需求/v0.3.0-浏览窗口改版.html）：标四类
@@ -129,13 +137,103 @@
 
   const tsMark = (ts) => (ts ? `<i class="ts" data-ts="${esc(ts)}"></i>` : "");
 
-  // 从这里分支（设计稿 设计/从这里分支/）：每一轮回答下面一行，分支按钮和这一轮的时间；悬停这一轮时出现，最后一轮一直在。
-  // 轮次按我的消息数，和标题栏「N 次提问」同一个数法；从这一轮开过新对话的，后面写几个，点了列出来
+  // 用户消息气泡：支持「!」终端命令、长文本折叠、路径文件药丸、[Image #N] 图片药丸与原比例缩略图卡片
+  function withPillsHtml(text, imgOut) {
+    if (!Refs) return chips(esc(text));
+    const found = Refs.findPaths(text);
+    if (!found.length) return chips(esc(text));
+    let out = "", last = 0;
+    for (const p of found) {
+      if (p.start > last) out += chips(esc(text.slice(last, p.start)));
+      const isImg = !p.dir && Refs.isPicture(p.path);
+      const picSrc = isImg && CTX.local ? CTX.fileImgUrl(p.path) : "";
+      out += Refs.filePillHtml(p.path, p.name, { dir: p.dir, clickable: CTX.local, picSrc });
+      if (picSrc && imgOut && !imgOut.some((x) => x.path === p.path)) {
+        imgOut.push({ path: p.path, src: picSrc, name: p.name });
+      }
+      last = p.end;
+    }
+    if (last < text.length) out += chips(esc(text.slice(last)));
+    return out;
+  }
+
+  function renderUserBubble(t) {
+    const text = String(t.text == null ? "" : t.text);
+    const pics = Array.isArray(t.pics) ? t.pics : [];
+    const shell = !pics.length && /^!/.test(text);
+    if (shell) return { long: false, html: `<div class="bubble shell">${esc(text)}</div>` };
+    const long = Steps ? Steps.isLongUserText(text) : (text.length > 900 || text.split("\n").length > 16);
+    if (long && Steps) {
+      const picGrid = pics.length && Refs
+        ? Refs.picsGridHtml(pics.map((p, i) => ({ src: CTX.picUrl(p.id), w: p.w, h: p.h, name: `图片 ${i + 1}` })))
+        : "";
+      return { long: true, html: `<div class="bubble">${Steps.renderFoldedCard(text, "user")}${picGrid ? `<div class="fold-pics">${picGrid}</div>` : ""}</div>` };
+    }
+    const hasPath = Refs && Refs.findPaths(text).length > 0;
+    const hasCleaned = (CLEANED.lastIndex = 0, CLEANED.test(text));
+    if (!pics.length && !hasPath) {
+      return { long: false, html: `<div class="bubble${hasCleaned ? " rich-inline" : ""}">${chips(esc(text))}</div>` };
+    }
+    if (!Refs) return { long: false, html: `<div class="bubble">${chips(esc(text))}</div>` };
+
+    const parts = Refs.splitPics(text, pics.length);
+    const shown = new Set();
+    const out = [];
+    const embItem = (k) => {
+      const p = pics[k];
+      return p ? { src: CTX.picUrl(p.id), w: p.w, h: p.h, name: `图片 ${k + 1}` } : null;
+    };
+    const buildGrid = (idxList, pathImgs) => {
+      const items = [];
+      const fresh = [...new Set(idxList)].filter((n) => !shown.has(n)).sort((a, b) => a - b);
+      for (const n of fresh) {
+        shown.add(n);
+        const it = embItem(n);
+        if (it && it.src) items.push(it);
+      }
+      if (pathImgs && pathImgs.length) items.push(...pathImgs);
+      return items.length ? Refs.picsGridHtml(items) : "";
+    };
+
+    if (parts.some((p) => p.text && p.text.trim())) {
+      let line = [], here = [];
+      const flush = () => {
+        const pathImgs = [];
+        if (line.length) {
+          const inner = line.map((p) => (p.text != null ? withPillsHtml(p.text, pathImgs) : Refs.picPillHtml(p.pic, CTX.picUrl(pics[p.pic] && pics[p.pic].id)))).join("");
+          out.push(`<div class="said-line">${inner}</div>`);
+        }
+        const grid = buildGrid(here, pathImgs);
+        if (grid) out.push(grid);
+        line = [];
+        here = [];
+      };
+      for (const p of parts) {
+        if (p.text == null) { line.push(p); here.push(p.pic); continue; }
+        p.text.split(/(\n[ \t]*\n\s*)/).forEach((seg, idx) => {
+          if (idx % 2 && (here.length || (CTX.local && Refs.findPaths(line.map((x) => x.text || "").join("")).some((x) => !x.dir && Refs.isPicture(x.path))))) {
+            flush();
+          } else if (seg) {
+            line.push({ text: seg });
+          }
+        });
+      }
+      flush();
+    }
+    const rest = buildGrid(pics.map((_, i) => i), null);
+    if (rest) out.push(rest);
+    return { long: false, html: `<div class="bubble rich">${out.join("")}</div>` };
+  }
+
+  // 每一轮回答下面一行：分支按钮、复制回复、时间和已分出的分支菜单；悬停这一轮时出现，最后一轮一直在
   let BR = { ok: false, total: 0, branches: [] };
-  function branchRow(k, ts) {
+  function replyFooter(k, ts, copyIdx, allowBranch) {
     const d = ts ? new Date(ts) : null;
-    const bs = BR.branches.filter((b) => b.turn === k);
-    return `<div class="br-row${k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}"><button class="br-btn" type="button" data-tip="分支到新聊天">${ICON.branch}</button><span class="br-time">${d ? hm(d) : ""}</span>`
+    const bs = allowBranch ? BR.branches.filter((b) => b.turn === k) : [];
+    const copyBtn = copyIdx >= 0 ? `<button class="br-btn msg-copy" type="button" data-copy-i="${copyIdx}" data-tip="复制回复">${ICON.copy}</button>` : "";
+    const brBtn = allowBranch ? `<button class="br-btn br-go" type="button" data-tip="分支到新聊天">${ICON.branch}</button>` : "";
+    if (!brBtn && !copyBtn && !d) return "";
+    return `<div class="br-row${allowBranch && k === BR.total ? " last" : ""}${bs.length ? " has" : ""}" data-turn="${k}">${brBtn}${copyBtn}<span class="br-time">${d ? hm(d) : ""}</span>`
       + (bs.length ? `<span class="br-wrap"><button class="br-n" type="button">${bs.length} 个分支对话</button><span class="br-menu" hidden>${bs.map((b) => `<button type="button" data-open="${esc(b.path)}">${esc(b.title)}</button>`).join("")}</span></span>` : "")
       + `</div>`;
   }
@@ -168,11 +266,17 @@
         let later = false;
         for (let j = i + 1; j < turns.length && turns[j].role !== "user"; j++) if (turns[j].role === "assistant") { later = true; break; }
         const k = userNo, ts = turns[i].ts;
-        out.push(() => renderAI(blocks) + (BR.ok && k > 0 && !later ? branchRow(k, ts) : ""));
+        const plainReply = blocks.filter((b) => b.kind === "text" && b.text && b.text.trim()).map((b) => b.text.trim()).join("\n\n");
+        const copyIdx = plainReply ? stashCopy(plainReply) : -1;
+        const allowBranch = BR.ok && k > 0 && !later;
+        out.push(() => renderAI(blocks) + replyFooter(k, ts, copyIdx, allowBranch));
       } else if (t.role === "user") {
-        const long = Steps ? Steps.isLongUserText(t.text) : (t.text.length > 900 || t.text.split("\n").length > 16);
-        const body = long && Steps ? Steps.renderFoldedCard(t.text, "user") : chips(esc(t.text));
-        out.push(() => tsMark(t.ts) + `<div class="msg user${long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}><div class="bubble">${body}</div><div class="stamp">${d ? hm(d) : ""}</div></div>`);
+        const copyIdx = t.text && t.text.trim() ? stashCopy(t.text) : -1;
+        out.push(() => {
+          const b = renderUserBubble(t);
+          const copyBtn = copyIdx >= 0 ? `<button class="msg-copy" type="button" data-copy-i="${copyIdx}" data-tip="复制">${ICON.copy}</button>` : "";
+          return tsMark(t.ts) + `<div class="msg user${b.long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}>${b.html}<div class="msg-meta"><span class="stamp">${d ? hm(d) : ""}</span>${copyBtn}</div></div>`;
+        });
       } else if (t.role === "session") {
         // 合集里每个会话的开头
         out.push(() => `<div class="divider part" id="${t._kid}"><span><b>${esc(t.text)}</b>${t.computer ? "　" + esc(t.computer) : ""}</span></div>`);
@@ -194,6 +298,14 @@
 
   function start(S) {
     const m = S.meta;
+    const token = new URLSearchParams(location.search).get("s") || "";
+    CTX = {
+      local: !!m.local,
+      token,
+      picUrl: (id) => (token && id ? `pic?s=${encodeURIComponent(token)}&id=${encodeURIComponent(id)}` : ""),
+      fileImgUrl: (p) => (m.local && token && p ? `file-img?s=${encodeURIComponent(token)}&path=${encodeURIComponent(p)}` : ""),
+    };
+    COPY_BANK.length = 0;
     const s0 = m.start ? new Date(m.start) : null, s1 = m.end ? new Date(m.end) : null;
     let span = "";
     if (s0 && s1) span = `${md0(s0)} ${hm(s0)} 至 ${dayKey(s0) === dayKey(s1) ? "" : md0(s1) + " "}${hm(s1)}`;
@@ -223,10 +335,54 @@
         </div>
       </div></header>
       <div class="c-body"><nav class="c-rail left" id="rail"></nav><main class="c-main" id="turns"></main><nav class="c-rail right" id="urail"></nav></div>
-      <div class="toast" id="toast"></div>`;
+      <div class="toast" id="toast"></div>
+      <div class="lightbox" id="lightbox" hidden>
+        <div class="lb-bar"><span class="lb-name" id="lb-name"></span><div class="lb-acts"><button class="lb-btn" id="lb-reveal" type="button" hidden>在访达中显示</button><button class="lb-btn icon" id="lb-close" type="button" aria-label="关闭">${ICON.close}</button></div></div>
+        <div class="lb-stage" id="lb-stage"><img id="lb-img" alt=""></div>
+      </div>`;
 
     const $ = (id) => document.getElementById(id);
     const all = (sel) => root.querySelectorAll(sel);
+
+    // 图片按需懒加载：滚到可视区前 300px 时取图，加载失败（文件已删除或移动）静默移除卡片不留破图
+    const picIO = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        const btn = e.target;
+        picIO.unobserve(btn);
+        const src = btn.dataset.picSrc;
+        if (!src) { btn.remove(); continue; }
+        const img = document.createElement("img");
+        img.alt = btn.dataset.picName || "";
+        img.onload = () => {
+          if (!btn.dataset.ar && img.naturalWidth && img.naturalHeight) {
+            btn.style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
+          }
+          btn.classList.remove("loading");
+        };
+        img.onerror = () => {
+          const wrap = btn.closest(".pics");
+          btn.remove();
+          if (wrap && !wrap.children.length) wrap.remove();
+        };
+        img.src = src;
+        btn.appendChild(img);
+      }
+    }, { rootMargin: "300px" });
+
+    enhanceNode = (scope) => {
+      if (!scope) return;
+      if (Refs) {
+        scope.querySelectorAll(".bubble.rich:not([data-glued]), .bubble.rich-inline:not([data-glued])").forEach((b) => {
+          Refs.glue(b);
+          b.dataset.glued = "1";
+        });
+      }
+      scope.querySelectorAll(".pic.loading:not([data-obs])").forEach((btn) => {
+        btn.dataset.obs = "1";
+        picIO.observe(btn);
+      });
+    };
 
     const keys = keyPoints(S.turns);
     const myMsgs = [];   // 你的消息，右边我的消息栏用
@@ -247,6 +403,7 @@
       hi = end;
       if (hi < parts.length) $("turns").appendChild(sentinel);
       applyToggles();
+      enhanceNode($("turns"));
     }
     function drawUp(n) {   // 往上补 n 段，补完看到的内容不动
       if (lo <= 0) return;
@@ -257,6 +414,7 @@
       if (lo > 0) $("turns").prepend(above);
       window.scrollTo(0, y0 + document.documentElement.scrollHeight - h0);
       applyToggles();
+      enhanceNode($("turns"));
     }
     // 画到第 p 段；离画好的那截太远时从 p 重新画，中间的不画
     const reach = (p) => {
@@ -576,8 +734,59 @@
       if (window.webkit && window.webkit.messageHandlers.echo) window.webkit.messageHandlers.echo.postMessage({ copy: text });
       else if (navigator.clipboard) navigator.clipboard.writeText(text);
     };
+    const flashCopied = (btn) => {
+      btn.classList.add("done");
+      btn.innerHTML = Md ? Md.CHECK_SVG : ICON.check;
+      clearTimeout(btn._t);
+      btn._t = setTimeout(() => { btn.classList.remove("done"); btn.innerHTML = Md ? Md.COPY_SVG : ICON.copy; }, 1600);
+    };
+
+    // 大图灯箱预览
+    let lbPath = "";
+    function openLightbox(src, name, path) {
+      if (!src) return;
+      const lb = $("lightbox"), img = $("lb-img");
+      lbPath = path || "";
+      $("lb-name").textContent = name || (path && Refs ? Refs.baseName(path) : "图片");
+      $("lb-reveal").hidden = !(CTX.local && lbPath);
+      img.classList.remove("zoomed");
+      img.onerror = () => { closeLightbox(); toast("图片无法加载，可能已被移动或删除"); };
+      img.src = src;
+      lb.hidden = false;
+    }
+    function closeLightbox() {
+      const lb = $("lightbox");
+      if (!lb || lb.hidden) return;
+      lb.hidden = true;
+      $("lb-img").removeAttribute("src");
+      lbPath = "";
+    }
+    $("lb-close").addEventListener("click", closeLightbox);
+    $("lb-stage").addEventListener("click", (e) => {
+      if (e.target === $("lb-img")) $("lb-img").classList.toggle("zoomed");
+      else closeLightbox();
+    });
+    $("lb-reveal").addEventListener("click", () => { if (lbPath) post({ openFile: lbPath, reveal: true }); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("lightbox").hidden) closeLightbox(); });
 
     $("turns").addEventListener("click", (e) => {
+      const pic = e.target.closest(".pic");
+      if (pic) {
+        openLightbox(pic.dataset.picSrc, pic.dataset.picName, pic.dataset.path);
+        return;
+      }
+      const ref = e.target.closest(".ref");
+      if (ref && !ref.classList.contains("ref-cleaned") && !ref.classList.contains("ref-static")) {
+        if (ref.closest("summary")) { e.preventDefault(); e.stopPropagation(); }
+        if (ref.dataset.picSrc && !e.metaKey && !e.altKey) {
+          openLightbox(ref.dataset.picSrc, ref.dataset.picName, ref.dataset.path);
+          return;
+        }
+        if (ref.dataset.path) {
+          post({ openFile: ref.dataset.path, dir: ref.dataset.dir === "1", reveal: !!(e.metaKey || e.altKey) });
+          return;
+        }
+      }
       const fh = e.target.closest(".fold-head");
       if (fh) {
         const box = fh.closest(".folded");
@@ -589,13 +798,17 @@
       }
       const cp = e.target.closest(".code-copy");
       if (cp) {
-        const pre = cp.closest(".code-wrap") && cp.closest(".code-wrap").querySelector("pre");
+        const host = cp.closest(".code") || cp.closest(".code-wrap");
+        const pre = host && host.querySelector("pre");
         const text = pre ? pre.textContent.replace(/\n$/, "") : "";
         copyText(text);
-        cp.classList.add("done");
-        if (Md) cp.innerHTML = Md.CHECK_SVG;
-        clearTimeout(cp._t);
-        cp._t = setTimeout(() => { cp.classList.remove("done"); if (Md) cp.innerHTML = Md.COPY_SVG; }, 1600);
+        flashCopied(cp);
+        return;
+      }
+      const mc = e.target.closest(".msg-copy");
+      if (mc) {
+        const text = COPY_BANK[+mc.dataset.copyI] || "";
+        if (text) { copyText(text); flashCopied(mc); }
         return;
       }
       const b = e.target.closest(".more");
@@ -612,13 +825,14 @@
       clearTimeout(toast.t);
       toast.t = setTimeout(() => el.classList.remove("show"), 1800);
     }
+    window.echoToast = toast;
 
     // 废纸篓里那份：「恢复」交给回响放回原处，浏览窗口跟到放回的位置
     const post = (x) => window.webkit && window.webkit.messageHandlers.echo && window.webkit.messageHandlers.echo.postMessage(x);
 
     // 从这里分支：点分支按钮交给回响复制提示词（顺手备份一次），复制好后这一行显示「✓ 已复制」和提示词，3 秒后或鼠标离开后恢复
     root.addEventListener("click", (e) => {
-      const b = e.target.closest(".br-btn");
+      const b = e.target.closest(".br-go");
       if (b) { post({ branch: +b.closest(".br-row").dataset.turn, sid: m.id }); return; }
       const n = e.target.closest(".br-n");
       if (n) { e.stopPropagation(); const menu = n.nextElementSibling; menu.hidden = !menu.hidden; n.closest(".br-row").classList.toggle("open", !menu.hidden); return; }
@@ -668,10 +882,10 @@
       if (!q) { $("hits").textContent = ""; return; }
       const lower = q.toLowerCase();
       drawAll();
-      // 只在对话里找：你的消息、AI 回复的正文、回顾、阶段总结；思考过程、工具调用、系统消息、折叠头、代码块栏不找
+      // 只在对话里找：你的消息、AI 回复的正文、回顾、阶段总结；思考过程、工具调用、系统消息、折叠头、复制按钮不找
       const SAID = ".msg.user .bubble, .msg.ai > .md, .recap-text, details.compact > .md";
       const walker = document.createTreeWalker($("turns"), NodeFilter.SHOW_TEXT, {
-        acceptNode: (n) => (n.parentElement && n.parentElement.closest(SAID) && !n.parentElement.closest(".step, summary, .fold-head, .code-bar") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+        acceptNode: (n) => (n.parentElement && n.parentElement.closest(SAID) && !n.parentElement.closest(".step, summary, .fold-head, .code-copy, .msg-meta, .br-row") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
       });
       const nodes = [];
       while (walker.nextNode()) if (walker.currentNode.nodeValue.toLowerCase().includes(lower)) nodes.push(walker.currentNode);
