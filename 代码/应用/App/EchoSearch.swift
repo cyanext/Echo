@@ -77,7 +77,7 @@ struct EchoSearchField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(EchoColor.fg3)
+            EchoDuotoneIcon(kind: .search, active: focused.wrappedValue || !text.isEmpty, size: 14.5)
             // 占位字自己画：macOS 的 TextField 不认 prompt 的颜色
             TextField("", text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13))

@@ -57,11 +57,10 @@
     return Steps ? Steps.renderSteps(steps, (b) => STEPS.push(b) - 1, { picUrl: CTX.picUrl }) : "";
   }
 
-  // 要点栏的要点（方案 需求文档/版本需求/v0.3.0-浏览窗口改版.html）：标四类
+  // 要点栏的要点（方案 需求文档/版本需求/v0.3.0-浏览窗口改版.html）：标三类
   // 1. 手动压缩：阶段总结的 trigger 是 manual；自动压缩不标
   // 2. 版本提交：同一个「模块 + 版本号」只标最后一次；会话里一次版本提交都没有时，每次提交都标
-  // 3. 合集里每个会话的开头
-  // 4. 回顾（Claude 的 recap）：隔 2 小时以上算新的一段，每段留最后一条；手动压缩前 1 小时内有回顾时，压缩那一行用回顾的话，这条回顾不再单列
+  // 3. 回顾（Claude 的 recap）：隔 2 小时以上算新的一段，每段留最后一条；手动压缩前 1 小时内有回顾时，压缩那一行用回顾的话，这条回顾不再单列
   const RECAP_GAP = 2 * 3600e3, RECAP_NEAR = 3600e3;
   // 回顾的第一句：到第一个句号或分号为止
   const firstSentence = (s) => { const m = s.replace(/\s+/g, " ").trim().match(/^.+?[。；;!！?？]/); return (m ? m[0] : s).replace(/[。；;]$/, "").slice(0, 80); };
@@ -81,8 +80,6 @@
         if (r) used.add(r.i);
         found.push({ obj: t, turn: i, kind: "compact", ts: t.ts, label: "手动压缩", sub: r ? firstSentence(r.t.text) : lastAsk || lastShort || summaryLine(t.text), full: r ? r.t.text : "" });
         lastAsk = lastShort = "";
-      } else if (t.role === "session") {
-        found.push({ obj: t, turn: i, kind: "part", ts: t.ts, label: t.text });
       } else if (t.role === "assistant") {
         t.blocks.forEach((b) => {
           // git 提交由回响认好（b.commit 说明第一行、b.ver 版本号，和 ech 分段同一套规则），这里不再自己认
@@ -277,9 +274,6 @@
           const copyBtn = copyIdx >= 0 ? `<button class="msg-copy" type="button" data-copy-i="${copyIdx}" data-tip="复制">${ICON.copy}</button>` : "";
           return tsMark(t.ts) + `<div class="msg user${b.long ? " long" : ""}"${t._uid ? ` id="${t._uid}"` : ""}>${b.html}<div class="msg-meta"><span class="stamp">${d ? hm(d) : ""}</span>${copyBtn}</div></div>`;
         });
-      } else if (t.role === "session") {
-        // 合集里每个会话的开头
-        out.push(() => `<div class="divider part" id="${t._kid}"><span><b>${esc(t.text)}</b>${t.computer ? "　" + esc(t.computer) : ""}</span></div>`);
       } else if (t.role === "command") {
         out.push(() => `<div class="event">${ICON.cmd}<code>${esc(t.text)}</code></div>`);
       } else if (t.role === "recap") {
@@ -310,11 +304,11 @@
     let span = "";
     if (s0 && s1) span = `${md0(s0)} ${hm(s0)} 至 ${dayKey(s0) === dayKey(s1) ? "" : md0(s1) + " "}${hm(s1)}`;
     const asks = S.turns.filter((t) => t.role === "user").length;
-    BR = { ok: m.kind !== "collection" && !m.trash, total: asks, branches: m.branches || [] };
+    BR = { ok: !m.trash, total: asks, branches: m.branches || [] };
     const from = m.branchOf ? `<span class="c-branch" data-open="${esc(m.branchOf.path)}" data-at="${m.branchOf.at || ""}">接自「${esc(m.branchOf.title)}」第 ${m.branchOf.turn} 轮</span>` : "";
-    const meta = [span, m.kind === "collection" ? `合并查看 ${m.count} 个会话` : "", m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
+    const meta = [span, m.gitBranch && m.gitBranch !== "HEAD" ? m.gitBranch : "", `${asks} 次提问`].filter(Boolean);
     // 标题后面一直写：应用图标、电脑、大小（第二行滚动时换成当前要点，这几项不跟着换）
-    const side = m.kind === "collection" ? "" : `<div class="c-side" data-tip="${esc(m.cwd + "\n" + m.id)}"><img class="c-app" src="app-${m.app || "claude"}.svg" alt="">${[m.computer, m.size].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
+    const side = `<div class="c-side" data-tip="${esc(m.cwd + "\n" + m.id)}"><img class="c-app" src="app-${m.app || "claude"}.svg" alt="">${[m.computer, m.size].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>`;
 
     root.innerHTML = `
       <header class="c-head"><div class="c-head-in">
@@ -330,7 +324,7 @@
               <hr><button type="button" id="expand-all">全部展开</button>
             </div>
           </div>
-          <button class="c-btn icon${m.kind === "collection" || m.trash ? " hidden" : ""}" id="copy-resume" type="button" data-tip="复制恢复命令">${ICON.copy}</button>
+          <button class="c-btn icon${m.trash ? " hidden" : ""}" id="copy-resume" type="button" data-tip="复制恢复命令">${ICON.copy}</button>
           <button class="c-btn hidden" id="utoggle" type="button" data-tip="展开我的消息（⌘⇧F）">${ICON.msgs}<span class="lbl">我的消息</span></button>
         </div>
       </div></header>
@@ -553,8 +547,8 @@
 
     const rails = [];
 
-    // 要点栏：版本、手动压缩、合集里的会话开头。一个要点是它前面那一段的终点（提交「0.1.0」之前的对话都属于 0.1.0），
-    // 所以读到哪，就看前面遇到的下一个要点；合集里的会话开头相反，是后面那一段的起点
+    // 要点栏：版本、手动压缩、回顾。一个要点是它前面那一段的终点（提交「0.1.0」之前的对话都属于 0.1.0），
+    // 所以读到哪，就看前面遇到的下一个要点
     if (keys.length) {
       root.classList.add("has-rail");
       const verOf = (k) => (k.ver || "").split(" ").pop();
@@ -578,11 +572,10 @@
       const noteText = (k) => {
         if (k.kind === "compact") return `<span class="n-tag">压缩</span><span class="n-text">${esc(k.sub || "")}</span>`;
         if (k.kind === "recap") return `<span class="n-tag">回顾</span><span class="n-text">${esc(k.label)}</span>`;
-        if (k.kind === "part") return `<span class="n-text"><b>${esc(k.label)}</b></span>`;
         if (!k.ver) return `<span class="n-text">${esc(k.label.replace(PREFIX, ""))}</span>`;
         return `<span class="n-ver">${esc(verOf(k))}</span><span class="n-text">${esc(brief(k))}</span>`;
       };
-      const full = (k) => (k.kind === "compact" ? `手动压缩：${esc(k.full || k.sub || "")}` : k.kind === "recap" ? `回顾：${esc(k.full)}` : k.kind === "part" ? esc(k.label) : esc(k.label).replace(/(v\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+)/i, '<b class="ver">$1</b>'));
+      const full = (k) => (k.kind === "compact" ? `手动压缩：${esc(k.full || k.sub || "")}` : k.kind === "recap" ? `回顾：${esc(k.full)}` : esc(k.label).replace(/(v\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+)/i, '<b class="ver">$1</b>'));
 
       // 标题栏固定两行：标题一直写会话标题；小字写当前所在的要点和时间，读到第一个要点之前写会话的信息
       const homeMeta = $("h-meta").innerHTML;
@@ -601,20 +594,16 @@
       })), {
         head: "",
         onChange: (it) => setHead(it && keys.find((k) => k.id === it.id)),
-        // 点一项跳到这一段的开头：上一个要点之后；会话开头就跳到它自己
+        // 点一项跳到这一段的开头：上一个要点之后
         jump: (it) => {
           const n = keys.findIndex((k) => k.id === it.id), k = keys[n], prev = keys[n - 1];
-          if (k.kind === "part") return goTo(partOf[k.turn], k.id);
-          let start = prev ? partOf[prev.turn] + (prev.kind === "part" ? 0 : 1) : 0;
+          let start = prev ? partOf[prev.turn] + 1 : 0;
           start = Math.min(start, partOf[k.turn]);
           goTo(partOf[k.turn], "p" + start);
         },
         cur: () => {
           const next = keys.find((k) => posOf(k.id, k.turn) > LINE);
-          if (next && next.kind !== "part") return next.id;
-          let part = null;
-          keys.forEach((k) => { if (k.kind === "part" && posOf(k.id, k.turn) <= LINE) part = k; });
-          return part ? part.id : null;
+          return next ? next.id : null;
         },
       }));
     }

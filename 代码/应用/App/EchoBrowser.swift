@@ -1,4 +1,4 @@
-// 浏览窗口：左栏多级目录树（合集、目录、会话），右栏总览或对话（网页见 EchoWeb.swift）。
+// 浏览窗口：左栏多级目录树（总览、目录、会话），右栏总览或对话（网页见 EchoWeb.swift）。
 // 照设计稿 设计/浏览窗口/：外框照伙伴云NAS应用（左栏灰底、右边白区、青绿强调色），列表不用系统 List。
 import AppKit
 import SwiftUI
@@ -14,8 +14,7 @@ struct EchoBrowserView: View {
     @State var multiApp = false                               // 有几个应用的会话，才显示应用筛选和会话行图标
     @AppStorage("dirState") var dirStateRaw = ""               // 用户点过的目录：一行「路径\t1」展开、「路径\t0」收起
     @State var sessionID: String?
-    @State var collectionID: String?
-    @State var picked: Set<String> = []                        // ⌘ 点选的会话，用来连起来看
+    @State var picked: Set<String> = []                        // ⌘ 点选的会话，用来批量移动或删除
     @State var renaming: EchoTarget?
     @State var newTitle = ""
     @State var editError: String?
@@ -76,10 +75,7 @@ struct EchoBrowserView: View {
         return tree.lazy.flatMap(\.all).max { ($0.endDate ?? .distantPast) < ($1.endDate ?? .distantPast) }
     }
     var target: EchoTarget? {
-        if let id = collectionID, let c = state.collections.first(where: { $0.id == id }) {
-            return .collection(c, EchoCollections.sessions(c, in: state.sessions, root: EchoPrefs.backupRoot))
-        }
-        return session.map { .session($0) }
+        session.map { .session($0) }
     }
 
     var body: some View {
@@ -122,7 +118,6 @@ struct EchoBrowserView: View {
             guard let id else { return }
             state.openSessionID = nil
             picked = []
-            collectionID = nil
             sessionID = id
             jumpAt = state.openAt
             jumpVer = state.openVer
@@ -176,7 +171,7 @@ struct EchoBrowserView: View {
             .background(EchoColor.surface)
             .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
         }
-        .background(EchoColor.side)
+        .background(EchoColor.sideGradient)
         .foregroundStyle(EchoColor.fg)
         .ignoresSafeArea()
         .frame(minWidth: 860, minHeight: 560)

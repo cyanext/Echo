@@ -1,4 +1,4 @@
-// 浏览窗口的操作和右键菜单：改名、删除、移动、目录改名和移动、同步到本机、交给另一台电脑、合集
+// 浏览窗口的操作和右键菜单：改名、删除、移动、目录改名和移动、同步到本机、交给另一台电脑
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -15,9 +15,6 @@ extension EchoBrowserView {
         do {
             switch t {
             case .session(let s): try state.rename(s, to: newTitle)
-            case .collection(let c, _):
-                guard !newTitle.trimmed.isEmpty else { return }
-                try state.saveCollections(state.collections.map { $0.id == c.id ? EchoCollection(id: c.id, title: newTitle.trimmed, members: c.members, created: c.created) : $0 })
             }
         } catch { editError = error.localizedDescription }
     }
@@ -427,29 +424,11 @@ extension EchoBrowserView {
         doMove(list, u.path)
     }
 
-    func link(_ list: [EchoSession]) {
-        do {
-            let c = try state.addCollection(list)
-            picked = []
-            collectionID = c.id
-        } catch { editError = error.localizedDescription }
-    }
-
-    func unlink(_ c: EchoCollection) {
-        do {
-            try state.saveCollections(state.collections.filter { $0.id != c.id })
-            if collectionID == c.id { collectionID = nil }
-        } catch { editError = error.localizedDescription }
-    }
-
-    /// 右键菜单：选了几个时连起来看，单个时改名
+    /// 右键菜单：单个时改名/同步/交接，多选时批量移动或删除
     @ViewBuilder
     func sessionMenu(_ s: EchoSession) -> some View {
         let group = picked.contains(s.id) && picked.count > 1
             ? state.sessions.filter { picked.contains($0.id) } : []
-        if group.count > 1 {
-            Button("将 \(group.count) 个会话合并查看") { link(group) }
-        }
         // 菜单在每次画行时就会构造，这里只按是不是本机的会话判断，不查文件；点下去时改名、删除、挪各自再查
         let local = s.computer == EchoPrefs.computerName
         let targets = group.count > 1 ? group : [s]

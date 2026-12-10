@@ -15,7 +15,7 @@ enum EchoTests {
 
     /// 各组规则测试，按名字能只跑几组（test --rules <假会话> [组名…]）；一组中途抛错只记这一组失败，后面的照跑
     static func groups(fixture: URL) -> [(String, () throws -> Void)] {
-        [("备份规则", { rules() }), ("改名合集删除移动", { try renameTest(fixture: fixture) }), ("总览统计", { try statsTest() }),
+        [("备份规则", { rules() }), ("改名删除移动", { try renameTest(fixture: fixture) }), ("总览统计", { try statsTest() }),
          ("提交挂会话", { try commitMatchTest() }), ("时间解析", { timeTest() }), ("清理", { try cleanTest() }), ("备份布局", { try layoutTest() }),
          ("备份位置", { try backupRootTest() }), ("目录路径", { try pathTest() }), ("ech mv 软链", { try mvLinkTest() }), ("ech", { try echTest() }),
          ("ech list", { try listTest() }), ("提交记录进备份", { try gitLogTest() }), ("上次备份之后的新内容", { try pendingTest() }), ("写操作的保护", { try guardTest() }),
@@ -1344,10 +1344,6 @@ enum EchoTests {
         check(gone.contains("old.txt") && !fm.fileExists(atPath: cdir.appendingPathComponent("projects/-p/s1/tool-results/old.txt").path), "清理：超过工具结果期限的输出文本应移走：\(gone)")
         check(!((try? String(contentsOf: raw, encoding: .utf8)) ?? secret).contains("9f8e7d6c5b4a39281706f5e4d3c2b1a0") && fm.fileExists(atPath: out1.path), "清理：规则变了全部重过时，以前原样复制的应补上打码，没到期的留着")
 
-        // 合集：会话移动后新旧键是同一种写法
-        let nb = root.appendingPathComponent("本机/claude/projects/-新/c1.jsonl")
-        check(EchoCollections.key(nb, root: root) == "本机/projects/-新/c1.jsonl", "合集的键：移动后的备份位置应按同一种写法算：\(EchoCollections.key(nb, root: root))")
-
         // 目录改名：旧路径是软链（不指向新路径）不改；放数据的文件夹和包着它的不改；只改大小写可以
         let desk = t.appendingPathComponent("桌面").path, realDir = t.appendingPathComponent("真实/客户文档").path
         try fm.createDirectory(atPath: realDir, withIntermediateDirectories: true)
@@ -1844,7 +1840,6 @@ enum EchoTests {
         let s1 = list.first { $0.sessionId == "s1" }, s2 = list.first { $0.sessionId == "s2" }
         check(list.count == 2 && s1?.url.path.contains("/-新/") == true, "备份布局：同一台电脑两个文件夹下都有的会话只留最后写过的，实际 \(list.map(\.url.path))")
         check(s2?.projectPath == "/tmp/挪过", "备份布局：移动记录照用")
-        check(s1.map { EchoCollections.key($0, root: root) } == "本机/projects/-新/s1.jsonl", "备份布局：合集的键是相对备份目录的路径（不写 claude/ 这一级），实际 \(s1.map { EchoCollections.key($0, root: root) } ?? "")")
         check((try EchoClean.run(computerDir: me, policy: EchoPolicy(), dryRun: true)).files == 2, "备份布局：清理应找到 claude/ 里的会话")
     }
 
@@ -2052,17 +2047,6 @@ enum EchoTests {
         let before = try Data(contentsOf: f)
         check((try? EchoRename.appendTitle(to: f, sessionId: "s1", title: "再改")) == nil, "写到一半时应该报错")
         check(try Data(contentsOf: f) == before, "写到一半时不应该动文件")
-
-        // 合集：按开始时间排，每个会话前一条分隔，消息数相加
-        let g = dir.appendingPathComponent("s2.jsonl")
-        try Data(String(decoding: body, as: UTF8.self).replacingOccurrences(of: "2026-11-20", with: "2026-11-21").utf8).write(to: g)
-        let a = try EchoExport.export(fixture, computer: "甲"), b = try EchoExport.export(g, computer: "乙")
-        let c = try EchoExport.exportCollection([(fixture, "甲"), (g, "乙")], id: "c1", title: "合集")
-        let turns = c["turns"] as! [[String: Any]]
-        let parts = turns.filter { $0["role"] as? String == "session" }
-        check(turns.count == (a["turns"] as! [Any]).count + (b["turns"] as! [Any]).count + 2, "合集消息数不对")
-        check(parts.map { $0["computer"] as! String } == ["甲", "乙"], "合集没按开始时间排")
-        check((c["meta"] as! [String: Any])["kind"] as? String == "collection", "合集 meta 不对")
 
         // 删除：原会话和备份连同目录移走，备份记录去掉；还在写的不删
         let home = dir.appendingPathComponent("claude/-p"), bak = dir.appendingPathComponent("备份/机/projects/-p"), bin = dir.appendingPathComponent("废纸篓")

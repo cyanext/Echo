@@ -13,7 +13,6 @@ extension EchoTests {
         case "browser":   // 浏览窗口：读 ECHO_SHOT_ROOT 这个备份目录；ECHO_SHOT_MENU=computer、app 时展开那个筛选菜单
             UserDefaults.standard.set(ProcessInfo.processInfo.environment["ECHO_SHOT_APP"] ?? "", forKey: "filterApp")   // 先选好的应用筛选
             EchoState.shared.sessions = EchoLibrary.scan(backupRoot: URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
-            EchoState.shared.collections = EchoCollections.load(URL(fileURLWithPath: ProcessInfo.processInfo.environment["ECHO_SHOT_ROOT"] ?? "/tmp"))
             EchoState.shared.lastSuccess = Date(timeIntervalSinceNow: -600)   // 底部写「10 分钟前备份」
             if ProcessInfo.processInfo.environment["ECHO_SHOT_TRASH"] != nil {   // 左栏换成最近删除：拿前 5 个会话当删掉的
                 EchoState.shared.recent = EchoState.shared.sessions.prefix(5).enumerated().map { i, s in

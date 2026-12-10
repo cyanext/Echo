@@ -44,34 +44,30 @@ struct EchoSessionPayload: @unchecked Sendable {
     var local: Bool
 }
 
-/// 右栏显示的东西：一个会话，或一个合集（几个会话连起来）
+/// 右栏显示的东西：一个会话
 enum EchoTarget: Hashable {
     case session(EchoSession)
-    case collection(EchoCollection, [EchoSession])
 
     var title: String {
         switch self {
         case .session(let s): return s.meta.title
-        case .collection(let c, _): return c.title
         }
     }
 
-    /// 哪个会话（合集）：内容变了 key 跟着变，id 不变
+    /// 哪个会话：内容变了 key 跟着变，id 不变
     var id: String {
         switch self {
         case .session(let s): return s.id
-        case .collection(let c, _): return c.id
         }
     }
 
-    /// 内容变了（会话又写了、合集成员变了、改了名）才重新整理
+    /// 内容变了（会话又写了、改了名）才重新整理
     var key: String {
         switch self {
         case .session(let s):
             // 读原会话时，原会话又写了也要重新整理
             let o = EchoRename.originalURL(for: s).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? -1
             return "\(s.id)|\(s.size)|\(o)"
-        case .collection(let c, let m): return "\(c.id)|\(c.title)|" + m.map { "\($0.id):\($0.size)" }.joined(separator: ",")
         }
     }
 
@@ -97,10 +93,6 @@ enum EchoTarget: Hashable {
             d["meta"] = meta
             let data = try JSONSerialization.data(withJSONObject: d)
             return EchoSessionPayload(json: data, media: res.media, cwd: cwd, local: isLocal)
-        case .collection(let c, let m):
-            let d = try EchoExport.exportCollection(m.map { ($0.url, $0.computer) }, id: c.id, title: c.title)
-            let data = try JSONSerialization.data(withJSONObject: d)
-            return EchoSessionPayload(json: data, media: [:], cwd: "", local: false)
         }
     }
 }

@@ -32,7 +32,6 @@ final class EchoState: ObservableObject {
     var cloudWaiting: Set<String> { Set(waitList + waitIndex + waitStats) }
     private var cloudTimer: Timer?
     private var refreshing = false
-    @Published var collections: [EchoCollection] = []
     @Published var recent: [EchoTrashed] = EchoRecentDeleted.load()   // 最近删除（还在废纸篓里的），浏览窗口左栏点「最近删除」后显示
     @Published var showTrash = 0                                       // 点了菜单里的「最近删除」：浏览窗口左栏换成最近删除列表
     @Published var restored: [String: String] = [:]                    // 恢复了的：废纸篓里那份的路径 → 放回的路径，浏览窗口开着那份时跟过去
@@ -106,7 +105,7 @@ final class EchoState: ObservableObject {
             }
             let r = job.result
             // 备份完更新 ech 的索引（只处理变了的备份文件），扫出的列表直接给左栏用，不再扫一遍
-            var fresh: (EchoScanResult, [String], [EchoCollection])?
+            var fresh: (EchoScanResult, [String])?
             if case .success = r {
                 await MainActor.run { EchoState.shared.indexing = true }
                 fresh = EchoState.scanAndIndex(EchoPrefs.backupRoot)
@@ -127,23 +126,22 @@ final class EchoState: ObservableObject {
                 case .failure(let e):
                     s.error = e.localizedDescription
                 }
-                if let settled { s.apply(settled.0, waitIndex: settled.1, collections: settled.2) } else { s.reloadSessions() }
+                if let settled { s.apply(settled.0, waitIndex: settled.1) } else { s.reloadSessions() }
             }
         }
     }
 
     /// 扫列表、更新索引，在后台线程调用。只在 iCloud 云端的文件先跳过
-    nonisolated static func scanAndIndex(_ root: URL) -> (EchoScanResult, [String], [EchoCollection]) {
+    nonisolated static func scanAndIndex(_ root: URL) -> (EchoScanResult, [String]) {
         let scan = EchoLibrary.scan(backupRoot: root, skipCloud: true)
         var waitIndex: [String] = []
         do { waitIndex = try EchoIndex.update(scan).waiting } catch { NSLog("回响：更新索引失败：%@", error.localizedDescription) }
-        return (scan, waitIndex, EchoCollections.load(root))
+        return (scan, waitIndex)
     }
 
     /// 用扫好的列表刷新左栏，再整理总览
-    private func apply(_ scan: EchoScanResult, waitIndex: [String]? = nil, collections cols: [EchoCollection]) {
+    private func apply(_ scan: EchoScanResult, waitIndex: [String]? = nil) {
         sessions = scan.sessions
-        collections = cols
         waitList = scan.waiting
         if let waitIndex { self.waitIndex = waitIndex }
         watchCloud()
@@ -168,7 +166,7 @@ final class EchoState: ObservableObject {
             await MainActor.run {
                 let s = EchoState.shared
                 s.refreshing = false
-                if let fresh { s.apply(fresh.0, waitIndex: fresh.1, collections: fresh.2) }
+                if let fresh { s.apply(fresh.0, waitIndex: fresh.1) }
             }
         }
     }
@@ -180,10 +178,9 @@ final class EchoState: ObservableObject {
         let root = EchoPrefs.backupRoot
         Task.detached(priority: .userInitiated) {
             let scan = EchoLibrary.scan(backupRoot: root, skipCloud: true)
-            let cols = EchoCollections.load(root)
             await MainActor.run {
                 EchoState.shared.scanning = false
-                EchoState.shared.apply(scan, collections: cols)
+                EchoState.shared.apply(scan)
                 EchoState.shared.recent = EchoRecentDeleted.load()   // 废纸篓清倒了的去掉
                 if !EchoState.shared.running { EchoState.shared.lastSuccess = EchoPrefs.lastSuccess }
             }
@@ -210,7 +207,7 @@ final class EchoState: ObservableObject {
         }
     }
 
-    // MARK: 改名、合集
+    // MARK: 改名、移动
 
     /// 写回原会话后立刻增量备份，列表里马上看到新名字
     func rename(_ s: EchoSession, to title: String) throws {
@@ -318,26 +315,11 @@ final class EchoState: ObservableObject {
         rebuildOverview()
     }
 
-    /// 挪到 dir：一个个挪，出错的跳过。挪成的记进移动记录、合集成员换成新路径。返回挪成的和第一个错
+    /// 挪到 dir：一个个挪，出错的跳过。挪成的记进移动记录。返回挪成的和第一个错
     func move(_ list: [EchoSession], to dir: String) -> (done: [EchoSession], error: Error?) {
         let r = EchoMove.moveSessions(list, to: dir)
-        collections = EchoCollections.load(EchoPrefs.backupRoot)
         reloadSessions()
         return r
-    }
-
-    func saveCollections(_ list: [EchoCollection]) throws {
-        try EchoCollections.save(list, EchoPrefs.backupRoot)
-        collections = list
-    }
-
-    func addCollection(_ members: [EchoSession]) throws -> EchoCollection {
-        let root = EchoPrefs.backupRoot
-        let sorted = members.sorted { $0.meta.start < $1.meta.start }
-        let c = EchoCollection(title: "\(sorted.first?.meta.title ?? "合集") 等 \(sorted.count) 个会话",
-                               members: sorted.map { EchoCollections.key($0, root: root) })
-        try saveCollections(EchoCollections.load(root) + [c])
-        return c
     }
 
     /// 超过 3 天没成功备份

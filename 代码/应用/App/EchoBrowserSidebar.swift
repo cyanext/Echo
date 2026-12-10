@@ -1,57 +1,15 @@
-// 浏览窗口的左栏：合集、总览一行、多级目录和会话、搜索结果
+// 浏览窗口的左栏：总览一行、多级目录和会话、搜索结果
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 extension EchoBrowserView {
-    // MARK: 合集
-
-    @ViewBuilder
-    var collectionSection: some View {
-        let list = state.collections.sorted { $0.created > $1.created }
-        if !list.isEmpty {
-            HStack(spacing: 8) {
-                EchoIcon(kind: .stack).foregroundStyle(EchoColor.fg2)
-                Text("合集").font(.system(size: 13, weight: .semibold)).foregroundStyle(EchoColor.fg)
-            }
-            .padding(.horizontal, 10).frame(height: 30)
-            ForEach(list) { c in
-                let members = EchoCollections.sessions(c, in: state.sessions, root: EchoPrefs.backupRoot)
-                let on = !showOverview && c.id == collectionID
-                EchoRow(fill: nil) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(c.title).font(.system(size: 13)).lineLimit(1)
-                            .foregroundStyle(on ? EchoColor.accentText : EchoColor.fg)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack(spacing: 6) {
-                            Text("\(members.count) 个会话")
-                            Spacer(minLength: 4)
-                            Text(EchoTime.short(members.compactMap(\.endDate).max()))
-                        }
-                        .font(.system(size: 12)).foregroundStyle(EchoColor.fg3).monospacedDigit()
-                    }
-                    .padding(.leading, 24).padding(.vertical, 5)
-                } action: {
-                    collectionID = c.id
-                    picked = []
-                    jumpAt = nil; jumpQuery = nil; jumpVer = nil
-                    showOverview = false
-                }
-                .contextMenu {
-                    Button("改名…") { startRename(.collection(c, members)) }
-                    Button("拆开") { unlink(c) }
-                }
-            }
-        }
-    }
-
     /// 左栏顶上一行「总览」（设计稿 设计/总览/）
     var overviewRow: some View {
         EchoRow(fill: nil) {
-            HStack(spacing: 6) {
-                Image(systemName: "house").font(.system(size: 12, weight: .medium)).frame(width: 12)
-                    .foregroundStyle(showOverview ? EchoColor.accent : EchoColor.fg2)
-                Text("总览").font(.system(size: 13))
+            HStack(spacing: 8) {
+                EchoDuotoneIcon(kind: .home, active: showOverview, size: 16)
+                Text("总览").font(.system(size: 13, weight: showOverview ? .medium : .regular))
                     .foregroundStyle(showOverview ? EchoColor.accentText : EchoColor.fg)
                 Spacer()
             }
@@ -99,7 +57,7 @@ extension EchoBrowserView {
     /// 目录展开收起：点过的按点的来；没点过的，顶层默认展开，当前会话所在的那几级也展开
     func isOpen(_ d: EchoDir, level: Int) -> Bool {
         if let v = openState[d.path] { return v }
-        return level == 0 || (collectionID == nil && d.contains(currentID))
+        return level == 0 || d.contains(currentID)
     }
 
     /// 展开收起 0.15 秒（规范「动效」）：openState 在同一次动画里改，不等 onChange
@@ -138,7 +96,7 @@ extension EchoBrowserView {
                 }
                 // 图标后写当前范围，默认近 30 天；左栏太窄时只留图标，悬停仍显示范围
                 EchoPickButton(on: false, help: "按最后使用时间筛选（\(EchoDateFilter.title(dateFilter))）", label: sideW >= dateLabelLimit ? EchoDateFilter.short(dateFilter) : nil) {
-                    Image(systemName: "calendar").font(.system(size: 13))   // 从几组候选里选的（试过时钟、漏斗、三条线、滑杆）
+                    EchoDuotoneIcon(kind: .calendar, active: !dateFilter.isEmpty, size: 15)
                 } action: { pickMenu = pickMenu == "date" ? nil : "date" }
                 }
             }
@@ -166,7 +124,6 @@ extension EchoBrowserView {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         overviewRow
-                        collectionSection
                         ForEach(tree) { d in dirSection(d, level: 0) }
                         if tree.isEmpty {
                             Text(dateFilter.isEmpty ? "没有符合筛选条件的会话" : "\(EchoDateFilter.title(dateFilter))没有用过的会话")
@@ -231,7 +188,7 @@ extension EchoBrowserView {
     }
 
     func trashRow(_ t: EchoTrashed) -> some View {
-        let on = trashPicked.contains(t.id) || (trashPicked.isEmpty && !showOverview && collectionID == nil && t.view != nil && t.view == session?.id)
+        let on = trashPicked.contains(t.id) || (trashPicked.isEmpty && !showOverview && t.view != nil && t.view == session?.id)
         let dir = (EchoStats.localized(t.meta.cwd) as NSString).lastPathComponent
         return EchoRow(fill: nil) {
             VStack(alignment: .leading, spacing: 2) {
@@ -348,7 +305,6 @@ extension EchoBrowserView {
     /// 点会话（左栏的会话行、搜索结果里会话那一行）：打开会话，停在最底下一条（会话名命中不算聊天里的命中，不跳）；已开着、翻到上面时也回到最底下
     func openSession(_ s: EchoSession) {
         picked = []
-        collectionID = nil
         sessionID = s.id
         jumpAt = nil; jumpQuery = nil; jumpVer = nil
         jumpSeq += 1
@@ -359,7 +315,6 @@ extension EchoBrowserView {
     /// 打开命中的会话，跳到那一处：按那一行的时间找到它所在的一段，页面里查找关键词，停在那一段之后的第一个
     func openHit(_ s: EchoSession, _ h: EchoIndex.Hit) {
         picked = []
-        collectionID = nil
         sessionID = s.id
         jumpAt = EchoTime.fastEpoch(h.ts).map { $0 * 1000 }
         jumpQuery = EchoIndex.anchor(query.trimmed)
@@ -419,7 +374,7 @@ extension EchoBrowserView {
         return AnyView(Group {
             EchoRow(fill: nil) {
                 HStack(spacing: 6) {
-                    // 展开按钮：照 NAS 网站目录树，收起朝右、展开朝下，自己有悬停底
+                    // 展开按钮：照 NAS 网站目录树，收起朝右、展开朝下，不加文件夹图标
                     EchoTwist(open: open) { toggle(d, level: level) }
                     let gone = missingDirs.contains(d.path)
                     // 几级接起来的名字（网站/需求文档/画板）只写最里面一级，前面几级在悬停提示的路径里
@@ -475,7 +430,7 @@ extension EchoBrowserView {
     }
 
     func sessionRow(_ s: EchoSession, indent: CGFloat) -> some View {
-        let on = picked.contains(s.id) || (!showOverview && picked.isEmpty && collectionID == nil && s.id == currentID)
+        let on = picked.contains(s.id) || (!showOverview && picked.isEmpty && s.id == currentID)
         return EchoRow(fill: nil) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -497,7 +452,7 @@ extension EchoBrowserView {
         } action: {
             // ⌘ 点选：挑几个会话连起来看；普通点击打开
             if NSEvent.modifierFlags.contains(.command) {
-                if picked.isEmpty, collectionID == nil, let cur = session { picked.insert(cur.id) }
+                if picked.isEmpty, let cur = session { picked.insert(cur.id) }
                 if picked.contains(s.id) { picked.remove(s.id) } else { picked.insert(s.id) }
             } else {
                 openSession(s)

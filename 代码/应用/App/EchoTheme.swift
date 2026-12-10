@@ -13,8 +13,22 @@ enum EchoColor {
         })
     }
     // 颜色令牌：界面里只引用这些名字，不写色值；和网页的 Web/base.css、overview.css 同名同值
-    static let side = dyn(0xf9fcfb, 0x1f2725)           // 左栏：几乎白的淡绿（#f2f5f5 太灰，#f0f8f5、#f5faf8 还嫌绿重；渐变太丑，不要）
-    static let sideGuide = dyn(0xe9f0ed, 0x2b3331)      // 左栏目录树的竖线：比 line 淡，带一点绿（竖线太灰压压）
+    static let side = dyn(0xfafbfb, 0x17191c)           // 左栏纯色兜底（拖拽遮罩等复用）
+    static let sideTop = dyn(0xf7f9f9, 0x1a1c20)        // 左栏微渐变起点：极轻近白 / 极轻深炭（不发绿）
+    static let sideMid = dyn(0xfafbfb, 0x17191c)        // 左栏微渐变中段：纯净近白 / 中性深炭
+    static let sideBot = dyn(0xfdfefe, 0x151619)        // 左栏微渐变落点：柔白 / 沉静墨底
+    static var sideGradient: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: sideTop, location: 0.0),
+                .init(color: sideMid, location: 0.50),
+                .init(color: sideBot, location: 1.0),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+    static let sideGuide = dyn(0xeceff0, 0x282b31)      // 左栏目录树的竖线：极轻中性细线
     static let sideFg = dyn(0x4b5468, 0xb4b9c5)
     static let surface = dyn(0xffffff, 0x1d1e23)
     static let fg = dyn(0x1f2329, 0xe6e8ec)
@@ -213,9 +227,9 @@ struct EchoWindowDrag: NSViewRepresentable {
 
 // MARK: - 线性图标
 
-/// 和对话页（Web/app.js 的 ICON）同一套画法，24 格画、线宽 1.8、圆角端点，规范「图标」。目录展开箭头也在这里画（线宽 2.2，照 NAS 网站）
+/// 和对话页（Web/app.js 的 ICON）同一套画法，24 格画、圆角端点。目录展开箭头在这里画（线宽 2.2，照 NAS 网站）
 struct EchoGlyph: Shape {
-    enum Kind { case stack, chevron }
+    enum Kind { case chevron }
     let kind: Kind
 
     func path(in rect: CGRect) -> Path {
@@ -223,12 +237,6 @@ struct EchoGlyph: Shape {
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
         var path = Path()
         switch kind {
-        case .stack:
-            // 合集：两张叠着的卡片
-            path.addRoundedRect(in: CGRect(origin: p(4.5, 8.5), size: CGSize(width: 13 * k, height: 11 * k)), cornerSize: CGSize(width: 2 * k, height: 2 * k))
-            path.move(to: p(7.5, 5.5)); path.addLine(to: p(17.5, 5.5))
-            path.addQuadCurve(to: p(19.5, 7.5), control: p(19.5, 5.5))
-            path.addLine(to: p(19.5, 16.5))
         case .chevron:
             // 展开箭头：朝右，和 NAS 网站的 i-tri 一样（m10 8 4 4-4 4）
             path.move(to: p(10, 8)); path.addLine(to: p(14, 12)); path.addLine(to: p(10, 16))
@@ -246,6 +254,81 @@ struct EchoIcon: View {
         EchoGlyph(kind: kind)
             .stroke(style: StrokeStyle(lineWidth: 1.8 * size / 24 * 1.33, lineCap: .round, lineJoin: .round))
             .frame(width: size, height: size)
+    }
+}
+
+/// 错位填色线性图标（Offset-Fill / 色块偏移风）：干净细线描边 + 局部小色块向右下轻微错开溢出，仅用于左栏总览、搜索、日历
+struct EchoDuotoneIcon: View {
+    enum Kind { case home, search, calendar }
+    let kind: Kind
+    var active = false
+    var size: CGFloat = 16
+
+    private func offsetFill(_ rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        var path = Path()
+        switch kind {
+        case .home:
+            // 只填「门」这一小块，向右侧微微错开落在屋子内部，严格不溢出外框底线
+            path.move(to: p(11.2, 20.2))
+            path.addLine(to: p(11.2, 15.4))
+            path.addQuadCurve(to: p(12.5, 14.1), control: p(11.2, 14.1))
+            path.addLine(to: p(14.9, 14.1))
+            path.addQuadCurve(to: p(16.2, 15.4), control: p(16.2, 14.1))
+            path.addLine(to: p(16.2, 20.2))
+            path.closeSubpath()
+        case .search:
+            // 只在镜片右下半区垫一小块偏心圆斑，严格留在镜片圆内不溢出
+            path.addEllipse(in: CGRect(origin: p(8.5, 8.5), size: CGSize(width: 6.6 * k, height: 6.6 * k)))
+        case .calendar:
+            // 只在日历右下角填一小块圆角日期格，严格收在日历外框内部不溢出
+            path.addRoundedRect(in: CGRect(origin: p(13.2, 13.4), size: CGSize(width: 6.0 * k, height: 5.8 * k)), cornerSize: CGSize(width: 1.6 * k, height: 1.6 * k))
+        }
+        return path
+    }
+
+    private func strokeShape(_ rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        var path = Path()
+        switch kind {
+        case .home:
+            path.move(to: p(4, 10.5))
+            path.addLine(to: p(12, 4))
+            path.addLine(to: p(20, 10.5))
+            path.addLine(to: p(20, 18.8))
+            path.addQuadCurve(to: p(18, 20.8), control: p(20, 20.8))
+            path.addLine(to: p(6, 20.8))
+            path.addQuadCurve(to: p(4, 18.8), control: p(4, 20.8))
+            path.closeSubpath()
+            // 门框
+            path.move(to: p(9.5, 20.8)); path.addLine(to: p(9.5, 14.6))
+            path.addQuadCurve(to: p(10.8, 13.3), control: p(9.5, 13.3))
+            path.addLine(to: p(13.2, 13.3))
+            path.addQuadCurve(to: p(14.5, 14.6), control: p(14.5, 13.3))
+            path.addLine(to: p(14.5, 20.8))
+        case .search:
+            path.addEllipse(in: CGRect(origin: p(4.5, 4.5), size: CGSize(width: 12 * k, height: 12 * k)))
+            path.move(to: p(15.0, 15.0)); path.addLine(to: p(19.5, 19.5))
+        case .calendar:
+            path.addRoundedRect(in: CGRect(origin: p(3.5, 5.5), size: CGSize(width: 17 * k, height: 15 * k)), cornerSize: CGSize(width: 2.5 * k, height: 2.5 * k))
+            path.move(to: p(3.5, 10.2)); path.addLine(to: p(20.5, 10.2))
+            path.move(to: p(8.2, 3.5)); path.addLine(to: p(8.2, 7.0))
+            path.move(to: p(15.8, 3.5)); path.addLine(to: p(15.8, 7.0))
+        }
+        return path
+    }
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let rect = CGRect(origin: .zero, size: sz)
+            let fillColor = EchoColor.accent.opacity(active ? 0.42 : 0.30)
+            let strokeColor = active ? EchoColor.accent : EchoColor.fg2
+            ctx.fill(offsetFill(rect), with: .color(fillColor))
+            ctx.stroke(strokeShape(rect), with: .color(strokeColor), style: StrokeStyle(lineWidth: 1.55 * size / 16, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: size, height: size)
     }
 }
 
