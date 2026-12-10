@@ -662,7 +662,7 @@ enum EchoSlim {
     static func slimLine(_ line: UnsafeBufferPointer<UInt8>, into out: inout [UInt8], stats: inout Stats, policy: EchoPolicy, state: EchoSlimState) {
         stats.bytesIn += line.count
         let body = EchoLines.trim(line)
-        // 请求记录换成一行占位，不删行：备份的行号和原记录一样（共享索引、ech find 给的是原记录的行号，ech read 读备份）。已经是占位的原样留着
+        // 请求记录换成一行占位，不删行：备份的行号和原记录一样（共享索引、ech search 给的是原记录的行号，ech read 读备份）。已经是占位的原样留着
         if EchoLines.has(body, needleRequest), let j = RawJSON.parse(body), let t = j[kType]?.stringRaw, dropTypes.contains(t) {
             let stub = requestStub(t)
             let before = out.count

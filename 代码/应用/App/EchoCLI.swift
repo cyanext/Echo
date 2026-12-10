@@ -43,7 +43,7 @@ enum EchoCLI {
             switch a.cmd {
             case "", "help": out = help
             case "version", "-v": out = "ech \(appVersion ?? "开发版")"
-            case "find": out = try find(a)
+            case "search": out = try search(a)
             case "list": out = try list(a)
             case "segs": out = try segs(a)
             case "read": out = try read(a)
@@ -218,11 +218,11 @@ enum EchoCLI {
         return d
     }
 
-    // MARK: find
+    // MARK: search
 
-    static func find(_ a: Args) throws -> String {
+    static func search(_ a: Args) throws -> String {
         let q = a.pos.joined(separator: " ").trimmed
-        guard !q.isEmpty else { throw Fail(text: "用法：ech find <关键词>") }
+        guard !q.isEmpty else { throw Fail(text: "用法：ech search <关键词>") }
         // 先把本机原记录新写的追进共享索引（十几毫秒），刚聊的不用等备份就找得到
         if EchoPrefs.enabledSources.contains(where: { $0.0.caps.supportsSharedIndex }) { _ = try? EchoShared.catchUp() }
         let db = try openIndex()
@@ -284,7 +284,7 @@ enum EchoCLI {
         }
         if hidden > 0 { out.append("\n（分支之后的内容不显示）") }
         out.append("\n读某一段：ech read <会话>#<段号>，比如 ech read \(short(hits[0].sid))#\(try seg(hits[0]).0)")
-        return paged(out.joined(separator: "\n"), a, shell(["ech", "find"] + a.pos))
+        return paged(out.joined(separator: "\n"), a, shell(["ech", "search"] + a.pos))
     }
 
     // MARK: 会话
@@ -299,14 +299,14 @@ enum EchoCLI {
     nonisolated(unsafe) static var resolved: (sid: String, computer: String)?
 
     /// 读的是备份：本机的会话在上次备份之后又有新内容时提醒一句，要查到先 ech backup。
-    /// find、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
+    /// search、list 说有几个会话；segs、read、context 只在读的这个会话有新内容时说。只比原会话的大小和修改时间
     static func staleNotice(_ cmd: String) -> String? {
-        guard ["find", "list", "segs", "read", "context"].contains(cmd) else { return nil }
-        // find 找接入共享索引的本机来源时查之前已经追上了，只提还没备份的其他来源会话
-        let sources = cmd == "find" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { !$0.0.caps.supportsSharedIndex } : EchoPrefs.enabledSources
+        guard ["search", "list", "segs", "read", "context"].contains(cmd) else { return nil }
+        // search 找接入共享索引的本机来源时查之前已经追上了，只提还没备份的其他来源会话
+        let sources = cmd == "search" && (try? EchoShared.open(readonly: true)) != nil ? EchoPrefs.enabledSources.filter { !$0.0.caps.supportsSharedIndex } : EchoPrefs.enabledSources
         let pending = EchoBackup.pending(sources)
         guard let latest = pending.map(\.changed).max() else { return nil }
-        if cmd == "find" || cmd == "list" {
+        if cmd == "search" || cmd == "list" {
             return "（本机有 \(pending.count) 个会话在上次备份之后又有新内容，最近写到 \(bj(latest, "M月d日 HH:mm"))，这里查不到：先运行 ech backup）"
         }
         guard let r = resolved, r.computer == EchoPrefs.computerName, let mine = pending.first(where: { $0.sid == r.sid }) else { return nil }
@@ -332,7 +332,7 @@ enum EchoCLI {
         return found[0]
     }
 
-    /// 一段：段号、起止行、起止时间、怎么分出来的、这一段做了什么、这一段里提交的版本。ech segs、ech list --detail、ech find 都从这里取，写法同一套
+    /// 一段：段号、起止行、起止时间、怎么分出来的、这一段做了什么、这一段里提交的版本。ech segs、ech list --detail、ech search 都从这里取，写法同一套
     struct Seg { var n: Int; var l0: Int; var l1: Int; var t0: String; var t1: String; var kind: String; var head: String; var versions: [String] }
 
     static func loadSegs(_ db: EchoDB, fid: Int, _ mods: Set<String>) throws -> [Seg] {
@@ -784,9 +784,9 @@ enum EchoCLI {
         let page: [String: Any] = ["name": "--page", "arg": "页码"], json: [String: Any] = ["name": "--json", "flag": true]
         let day = "2026-11-16 | 2026/11/16 | 11-16 | 7d"
         let appValues = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
-        let project: [String: Any] = ["name": "--project", "arg": "词", "desc": "会话文件夹的路径或项目（code/NAS）里有这个词，find 和 list 同一个比法"]
+        let project: [String: Any] = ["name": "--project", "arg": "词", "desc": "会话文件夹的路径或项目（code/NAS）里有这个词，search 和 list 同一个比法"]
         return [
-            ["command": "find", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的",
+            ["command": "search", "summary": "按关键词找会话和段（只读）。默认只找对话：我说的、回顾、阶段总结、AI 回的",
              "args": [["name": "关键词", "required": true, "desc": "空格分开的几个词都要有；3 个字以上走全文索引"]],
              "options": [["name": "--app", "arg": appValues], ["name": "--since", "arg": "日期", "values": day], ["name": "--until", "arg": "日期", "values": day], project,
                          ["name": "--session", "arg": "会话", "desc": "只在这个会话里搜"],

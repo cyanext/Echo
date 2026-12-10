@@ -85,7 +85,7 @@
 
 **查以前的决定和办法**：问「当时为什么这么定」，AI 会找到当时那段对话。又碰到以前遇到过的问题，AI 会先查你当时试过哪些办法、结果怎么样，再给建议。
 
-<p align="center"><img src="docs/how-tried.svg" width="100%" alt="订单服务又出现重复入账，AI 用 ech find 查到两次排查的会话，对照 git 记录发现当时说好的唯一索引一直没加，接着补上"></p>
+<p align="center"><img src="docs/how-tried.svg" width="100%" alt="订单服务又出现重复入账，AI 用 ech search 查到两次排查的会话，对照 git 记录发现当时说好的唯一索引一直没加，接着补上"></p>
 
 **写周报**：说一句「写一下上周的周报」，AI 用 `ech list --detail` 拿到一周里各台电脑、各个 AI 的会话、提交、版本和每段做了什么，按项目整理出来。
 
@@ -120,7 +120,7 @@ curl -fsSL https://raw.githubusercontent.com/cyanext/Echo/main/install.sh | zsh
 
 | 命令 | 做什么 |
 |---|---|
-| `ech find <关键词>` | 在全部会话里搜关键词，按会话列出命中的地方，每处附一个引用（`会话#段号`）。可以用 `--app`、`--since`、`--until`、`--project` 过滤，加 `--tools` 连工具调用一起搜 |
+| `ech search <关键词>` | 在全部会话里搜关键词，按会话列出命中的地方，每处附一个引用（`会话#段号`）。可以用 `--app`、`--since`、`--until`、`--project` 过滤，加 `--tools` 连工具调用一起搜 |
 | `ech segs <会话>` | 列出一个会话的全部分段：起止时间、提交的版本、每段做了什么 |
 | `ech read <会话>#<段号>` | 读一段对话原文。`#L1200-1500` 按行读，加 `--tools` 带上工具输出 |
 | `ech context <会话>` | 接上一个会话：给出最近的回顾、阶段总结和之后的全部对话 |

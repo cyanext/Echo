@@ -1001,7 +1001,8 @@ enum EchoTests {
         check(EchoCLI.iso("2026-11-20T02:00:00Z") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("2026-11-19T18:00:00-08:00") == "2026-11-20T10:00:00+08:00" && EchoCLI.iso("乱写") == "乱写", "JSON 里的时间应统一成北京时间")
         let help = EchoCLI.help
         let appOpts = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
-        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app \(appOpts)] [--detail]") && help.contains("ech find <关键词>"), "用法说明应从 commands 生成，每条命令都有：\(help)")
+        check(EchoCLI.commands.allSatisfy { help.contains("  ech " + ($0["command"] as? String ?? "?")) } && help.contains("ech list [--since 日期] [--until 日期] [--project 词] [--app \(appOpts)] [--detail]") && help.contains("ech search <关键词>") && !help.contains("ech find"), "用法说明应从 commands 生成，每条命令都有且不含已删除的 find：\(help)")
+        check(EchoCLI.main(["find", "测试"]) != 0, "已删除的 find 子命令不应再保留兼容别名")
         check(EchoCLI.flagNames == ["help", "json", "tools", "dry-run", "detail"], "不带值的参数应从 commands 取：\(EchoCLI.flagNames.sorted())")
         let parsed = EchoCLI.Args(["list", "--detail", "--since", "7d", "--json"])
         check(parsed.flags == ["detail", "json"] && parsed.opt == ["since": "7d"], "参数解析：不带值的不该吃掉后面的词")
@@ -1189,15 +1190,15 @@ enum EchoTests {
         let demo = (ov?["commits"] as? [[String: Any]] ?? []).first { $0["s"] as? String == "演示 v0.2.0：改版" }
         check(demo?["f"] as? [String] == ["f00d00000000/a.txt"] && demo?["a"] as? Int == 2 && demo?["o"] as? String != nil, "总览数据：另一台记录里的提交应带增删行和文件，归到会话：\(String(describing: demo))")
         check(plain.contains("总览数据更新于 ") && detail.contains("索引更新于 "), "ech list：第一行应写数据是什么时候的")
-        // --project：会话文件夹的路径和项目的写法都能比上，find 和 list 同一个比法
+        // --project：会话文件夹的路径和项目的写法都能比上，search 和 list 同一个比法
         func listed(_ word: String) throws -> Bool { !row("s9", in: try EchoCLI.list(EchoCLI.Args(range + ["--project", word]))).isEmpty }
         let byPath = try listed("回响测试用的大目录"), byProject = try listed("子目录/演示项目"), byNone = try listed("没有这个词")
         check(byPath && byProject && !byNone, "ech list --project：路径里的词、项目的写法都应比上：\(byPath) \(byProject) \(byNone)")
-        func found(_ more: [String]) throws -> String { try EchoCLI.find(EchoCLI.Args(["find", "改版提交好了"] + more)) }
+        func found(_ more: [String]) throws -> String { try EchoCLI.search(EchoCLI.Args(["search", "改版提交好了"] + more)) }
         let f1 = try found(["--project", "回响测试用的大目录"]), f2 = try found(["--project", "没有这个词"])
-        check(f1.contains("s9#2") && f2.contains("没有找到"), "ech find --project：和 list 同一个比法：\(f1)")
+        check(f1.contains("s9#2") && f2.contains("没有找到"), "ech search --project：和 list 同一个比法：\(f1)")
         let f3 = try found(["--until", "30d"]), f4 = try found(["--since", "4d", "--until", "1d"])
-        check(f3.contains("没有找到") && f4.contains("s9#2"), "ech find --until：只找这天以前的：\(f4)")
+        check(f3.contains("没有找到") && f4.contains("s9#2"), "ech search --until：只找这天以前的：\(f4)")
         let segsText = try EchoCLI.segs(EchoCLI.Args(["segs", "s9"]))
         check(segsText.contains("s9#1  第 ") && segsText.contains("版本 演示 0.2.0") && detail.contains("s9#1  第 "), "ech segs 和 ech list --detail 的分段应是同一种写法：\(segsText)")
     }
@@ -2383,8 +2384,8 @@ enum EchoTests {
 
         // EchoCLI 的 --app 参数应从登记表动态生成
         let wantApp = EchoProviders.all.map(\.source.rawValue).joined(separator: "|")
-        let findCmd = EchoCLI.commands.first { $0["command"] as? String == "find" }
-        let appOpt = (findCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--app" }
+        let searchCmd = EchoCLI.commands.first { $0["command"] as? String == "search" }
+        let appOpt = (searchCmd?["options"] as? [[String: Any]])?.first { $0["name"] as? String == "--app" }
         check(appOpt?["arg"] as? String == wantApp, "ech --app 参数应与登记表一致：\(String(describing: appOpt?["arg"]))")
     }
 

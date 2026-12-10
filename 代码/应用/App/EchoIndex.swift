@@ -494,7 +494,7 @@ enum EchoCache {
     }
 }
 
-// MARK: 按关键词找（ech find 和左栏的搜索共用）
+// MARK: 按关键词找（ech search 和左栏的搜索共用）
 
 extension EchoIndex {
     struct Hit {
@@ -523,7 +523,7 @@ extension EchoIndex {
         return t.first { $0.count >= 3 } ?? t.first ?? q
     }
 
-    /// 关键词附近的一截（ech find 和左栏搜索共用）：前面留 before 个字、后面留 after 个字，换行换成空格；
+    /// 关键词附近的一截（ech search 和左栏搜索共用）：前面留 before 个字、后面留 after 个字，换行换成空格；
     /// strip 时去掉 Markdown 的加粗、代码符号、表格竖线和标题井号，空白合成一个。没有这个词时取开头
     static func snippet(_ text: String, around q: String, before: Int, after: Int, strip: Bool = false) -> String {
         var flat = text.replacingOccurrences(of: "\n", with: " ")

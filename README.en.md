@@ -87,7 +87,7 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
-<p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech find, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
+<p align="center"><img src="docs/how-tried.svg" width="100%" alt="A duplicate ledger entry shows up again; the AI runs ech search, reads the two earlier debugging sessions, checks git, finds the promised unique index was never added, and adds it"></p>
 
 **Write a weekly report**: say "write last week's report", and your AI uses `ech list --detail` to get a week of sessions, commits, versions and what each segment did, across your Macs and AI tools, then writes it up by project.
 
@@ -122,7 +122,7 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 
 | Command | What it does |
 |---|---|
-| `ech find <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--app`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
+| `ech search <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--app`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
 | `ech segs <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |

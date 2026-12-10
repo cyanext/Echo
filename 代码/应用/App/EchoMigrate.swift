@@ -45,7 +45,7 @@ enum EchoMigrate {
 
     // MARK: 2 备份的行号和原记录对齐（加在 0.20.0，0.22.0 后删）
 
-    /// 以前备份删掉了请求记录的行，行号和原记录对不上（共享索引、ech find 给的是原记录的行号）。备份记录里去掉 Claude 的会话文件、
+    /// 以前备份删掉了请求记录的行，行号和原记录对不上（共享索引、ech search 给的是原记录的行号）。备份记录里去掉 Claude 的会话文件、
     /// 追加记录里去掉它们的备份，下次备份时原记录还在的整份重写（请求记录换成占位）；原记录已经不在的照旧，那些不进共享索引
     static func realign(_ dir: URL = EchoPrefs.computerDir.appendingPathComponent(EchoSource.claude.folder)) -> Bool {
         let url = dir.appendingPathComponent("备份记录.json")

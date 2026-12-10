@@ -83,7 +83,7 @@ enum EchoBranch {
         }
         let all = taken == earlier.count
         if !all {
-            recent.append("   （更早的对话：ech segs \(sid8) 列出各段，ech read \(sid8)#<段号> 读一段，ech find <关键词> --session \(sid8) 按关键词搜）")
+            recent.append("   （更早的对话：ech segs \(sid8) 列出各段，ech read \(sid8)#<段号> 读一段，ech search <关键词> --session \(sid8) 按关键词搜）")
         }
         // 用户的消息：对话没给全时才列（给全了对话里都有）
         if !all { section("用户的消息", since.filter { $0.role == .user }.map { "   - " + oneLine($0.text, 200) }) }
