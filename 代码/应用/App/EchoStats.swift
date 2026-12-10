@@ -484,10 +484,12 @@ enum EchoStats {
     /// 本机仓库里的提交，加上各台电脑的提交记录里本机仓库没有的（另一台电脑上提交、本机没拉取的，只在另一台电脑上的仓库，挪走、删掉了的仓库），按提交号去重。
     /// 记录里的仓库本机也有时项目按本机的仓库取，没有时按记录里的路径换成本机的项目（project）
     static func merged(_ local: [Commit], roots: [String: String], records: [(computer: String, record: EchoGitLog.Record)], since: String) -> [Commit] {
-        var seen = Set(local.map(\.h)), out = local
+        var seen = Set(local.map(\.h)), out = local, offsets: [Int: Int] = [:]
         for (_, rec) in records.sorted(by: { ($0.computer, $0.record.root) < ($1.computer, $1.record.root) }) {
             let p = roots[rec.root].map(project) ?? project(rec.path), base = String(rec.root.prefix(12))
-            for c in rec.commits where String(c.d.prefix(10)) >= since && seen.insert(c.h).inserted {
+            for c in rec.commits {
+                let day = epoch(c.d).map { localDay($0, &offsets) } ?? String(c.d.prefix(10))
+                guard day >= since, seen.insert(c.h).inserted else { continue }
                 out.append(Commit(h: c.h, p: p, d: c.d, s: c.s, a: c.a, r: c.r, f: c.f.map { base + "/" + $0 }))
             }
         }
