@@ -31,6 +31,8 @@
     if (g) return "GPT-" + g[1] + (g[2] ? " " + g[2][0].toUpperCase() + g[2].slice(1) : "");
     const gm = /^gemini-([\d.]+)(?:-([a-z0-9-]+))?/i.exec(base);   // gemini-4-neon → Gemini 4 Neon
     if (gm) return "Gemini " + gm[1] + (gm[2] ? " " + gm[2].split("-").map((w) => w ? w[0].toUpperCase() + w.slice(1) : "").join(" ") : "");
+    const go = /^gemini-pro-orchestrator(?:-([a-z0-9-]+))?/i.exec(base);
+    if (go) return "Gemini Orchestrator" + (go[1] ? " " + go[1][0].toUpperCase() + go[1].slice(1) : "");
     return base;
   };
 
@@ -64,24 +66,28 @@
     TODAY = parse(data.today);
     const days = new Map();   // 日期 → 当天的数
     const day = (k) => {
-      if (!days.has(k)) days.set(k, { tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, sess: [], parts: [0, 0, 0, 0], models: {}, commits: [] });
+      if (!days.has(k)) days.set(k, { tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, sess: [], parts: [0, 0, 0, 0], models: {}, modelToks: {}, apps: {}, commits: [] });
       return days.get(k);
     };
     const sessions = data.sessions.filter((s) => !appF || (s.a || "claude") === appF);
     for (const s of sessions) {
+      const app = s.a || "claude";
       for (const [k, v] of Object.entries(s.days)) {
         const d = day(k);
         let tot = 0, usd = 0;
         for (const [m, t] of Object.entries(v.k || {})) {
           const c = cost(m, t), u = c.reduce((a, b) => a + b, 0), name = modelName(m);
-          tot += t[0] + t[1] + t[2] + t[3] + t[4];
+          const tk = t[0] + t[1] + t[2] + t[3] + t[4];
+          tot += tk;
           d.out += t[1];
           usd += u;
           c.forEach((x, i) => (d.parts[i] += x));
           d.models[name] = (d.models[name] || 0) + u;
+          d.modelToks[name] = (d.modelToks[name] || 0) + tk;
         }
         d.tot += tot; d.usd += usd; d.msg += v.m; d.ms += v.ms; d.lg = Math.max(d.lg, v.lg);
-        if (tot || v.m) d.sess.push({ id: s.id, x: !!s.x, t: s.t, p: s.p, dir: s.d || s.p, tot, usd, msg: v.m, ms: v.ms, a: (v.a || 0) * 1000, b: (v.b || 0) * 1000, commits: [] });
+        if (tot) d.apps[app] = (d.apps[app] || 0) + tot;
+        if (tot || v.m) d.sess.push({ id: s.id, app, x: !!s.x, t: s.t, p: s.p, dir: s.d || s.p, tot, usd, msg: v.m, ms: v.ms, a: (v.a || 0) * 1000, b: (v.b || 0) * 1000, commits: [] });
       }
     }
     for (const c of data.commits) {
@@ -103,15 +109,17 @@
     const first = parse(keys[0]), mon = (d) => addDays(d, -((d.getDay() + 6) % 7));
     weeks = [];
     for (let st = mon(first), wi = 0; st <= TODAY; st = addDays(st, 7), wi++) {
-      const w = { wi, start: st, days: [], tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, commits: 0, add: 0, del: 0, files: new Set(), sids: new Set(), projs: new Set(), parts: [0, 0, 0, 0], models: {} };
+      const w = { wi, start: st, days: [], tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, commits: 0, add: 0, del: 0, files: new Set(), sids: new Set(), projs: new Set(), parts: [0, 0, 0, 0], models: {}, modelToks: {}, apps: {} };
       for (let i = 0; i < 7; i++) {
-        const date = addDays(st, i), k = key(date), d = days.get(k) || { tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, sess: [], parts: [0, 0, 0, 0], models: {}, commits: [] };
+        const date = addDays(st, i), k = key(date), d = days.get(k) || { tot: 0, out: 0, usd: 0, msg: 0, ms: 0, lg: 0, sess: [], parts: [0, 0, 0, 0], models: {}, modelToks: {}, apps: {}, commits: [] };
         const x = { ...d, date, fut: date > TODAY };
         x.sess = [...d.sess].sort((a, b) => b.tot - a.tot);
         w.days.push(x);
         w.tot += d.tot; w.out += d.out; w.usd += d.usd; w.msg += d.msg; w.ms += d.ms; w.lg = Math.max(w.lg, d.lg);
         d.parts.forEach((v, j) => (w.parts[j] += v));
         for (const [m, v] of Object.entries(d.models)) w.models[m] = (w.models[m] || 0) + v;
+        for (const [m, v] of Object.entries(d.modelToks)) w.modelToks[m] = (w.modelToks[m] || 0) + v;
+        for (const [a, v] of Object.entries(d.apps)) w.apps[a] = (w.apps[a] || 0) + v;
         d.sess.forEach((s) => { w.sids.add(s.id); w.projs.add(s.p); });
         d.commits.forEach((c) => { w.commits++; w.add += c.a; w.del += c.r; c.f.forEach((f) => w.files.add(f)); });
       }
@@ -179,13 +187,15 @@
 
   // 会话表一行：会话（标题、灰字项目路径，有发版的第二行放版本标签）、Token、我的消息、AI 时长、时间、Git 提交
   const COLS = `<div class="row cols"><span>会话</span><span>Token</span><span>我的消息</span><span>AI 时长</span><span>时间</span><span>Git 提交</span></div>`;
+  let hasMultiApp = false;
   function sessRow(s) {
     const cs = [...s.commits].sort((a, b) => b.time - a.time), vs = [];
     cs.forEach((c) => { if (c.ver && !vs.some((v) => v.ver === c.ver)) vs.push(c); });
     const vers = vs.slice(0, 6).map((c) => `<span class="ver"${s.x ? "" : ` data-sid="${esc(s.id)}" data-at="${c.time}" data-ver="${esc(c.ver)}"`} data-tip="${esc(`${c.ver}  ${hm(c.time)} · +${c.a} -${c.r}\n${c.s}${s.x ? "" : "\n点一下跳到会话里这次提交"}`)}">${IC.tag}${c.ver}</span>`).join("") + (vs.length > 6 ? `<span class="more-ver">等 ${vs.length} 个版本</span>` : "");
+    const appLogo = hasMultiApp && !appF && s.app ? `<img class="s-app" src="app-${esc(s.app)}.svg" alt="" data-tip="${esc(appName(s.app))}">` : "";
     // 删掉的会话（s.x）：数照算，标「已删除」，点不开
     return `<div class="row sess${s.x ? " gone" : ""}"${s.x ? "" : ` data-id="${esc(s.id)}"`}>
-      <div class="name"><div class="line"><span class="title">${esc(s.t)}</span>${s.x ? `<span class="gone-tag">已删除</span><span class="forget" data-forget="${esc(s.id.replace(/^deleted:/, ""))}" data-tip="备份已删除，统计数据仍计入总览">删除统计</span>` : ""}<span class="path">${esc(s.dir)}</span></div>${vers ? `<div class="vers">${vers}</div>` : ""}</div>
+      <div class="name"><div class="line">${appLogo}<span class="title">${esc(s.t)}</span>${s.x ? `<span class="gone-tag">已删除</span><span class="forget" data-forget="${esc(s.id.replace(/^deleted:/, ""))}" data-tip="备份已删除，统计数据仍计入总览">删除统计</span>` : ""}<span class="path">${esc(s.dir)}</span></div>${vers ? `<div class="vers">${vers}</div>` : ""}</div>
       <span class="num strong">${fmtM(s.tot)}</span><span class="num">${s.msg} 条</span><span class="num">${s.ms ? dur(s.ms) : ""}</span>
       <span class="num faint">${s.a ? `${hm(s.a)}–${hm(s.b)}` : ""}</span>
       <span class="num">${cs.length && s.x ? `${cs.length} 次` : cs.length ? `<a class="link" data-sid="${esc(s.id)}" data-at="${cs[0].time}" data-tip="跳到会话里最近一次提交">${cs.length} 次</a>` : ""}</span>
@@ -224,17 +234,29 @@
     if (d) { d.scrollIntoView({ block: "start", behavior: "smooth" }); d.classList.add("flash"); setTimeout(() => d.classList.remove("flash"), 1200); }
   }
 
-  // 用量：按用途（金额多的深）、按模型（主色深浅，不到 2% 的并成其他用灰）
+  // 用量：按用途（金额多的深）、按模型（主色深浅，不到 2% 的并成其他用灰；暂无单价的模型仍按 Token 展示，不静默消失）、按应用（多应用时按 Token 展示）
   function money() {
     const w = weeks[cur], t = w.usd || 1;
-    if (!w.usd) { $("money").innerHTML = `<h2>用量</h2><div class="empty">这周没有会话</div>`; return; }
+    if (!w.usd && !w.tot) { $("money").innerHTML = `<h2>用量</h2><div class="empty">这周没有会话</div>`; return; }
     const parts = ["输入", "输出", "读缓存", "写缓存"].map((n, i) => [n, w.parts[i]]).sort((a, b) => b[1] - a[1]).map(([n, v], i) => [n, "s" + (4 - i), v]);
-    const ms = Object.entries(w.models).sort((a, b) => b[1] - a[1]);
-    const big = ms.filter((x) => x[1] / t >= .02), rest = ms.filter((x) => x[1] / t < .02).reduce((a, x) => a + x[1], 0);
+    const ms = Object.entries(w.models).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    const big = ms.filter((x) => x[1] / t >= .01), rest = ms.filter((x) => x[1] / t < .01).reduce((a, x) => a + x[1], 0);
     const models = [...big.map(([n, v], i) => [n, ["s3", "s1", "s2", "s4"][i] || "s1", v]), ...(rest ? [["其他", "s0", rest]] : [])];
-    const row = (label, list) => `<div class="use"><div class="use-name">${label}</div><div class="bar">${list.map(([n, c, v]) => `<i class="${c}" style="flex:${v}" data-tip="${esc(n)} ${fmtU(v)}"></i>`).join("")}</div>
-      <div class="legend">${list.map(([n, c, v]) => `<span><i class="${c}"></i>${esc(n)}<b>${fmtU(v)}</b><em>${v / t < .01 ? "<1" : Math.round(v / t * 100)}%</em></span>`).join("")}</div></div>`;
-    $("money").innerHTML = `<h2>用量<span class="note">这周折合 ${fmtU(w.usd)}</span></h2>` + row("按用途", parts) + row("按模型", models);
+    const unpriced = Object.entries(w.modelToks || {}).filter(([n, tk]) => tk > 0 && !(w.models[n] > 0)).sort((a, b) => b[1] - a[1]);
+    const row = (label, list, total, fmtVal, extraLegend = "") => `<div class="use"><div class="use-name">${label}</div><div class="bar">${list.map(([n, c, v]) => `<i class="${c}" style="flex:${v}" data-tip="${esc(n)} ${fmtVal(v)}"></i>`).join("")}</div>
+      <div class="legend">${list.map(([n, c, v]) => `<span><i class="${c}"></i>${esc(n)}<b>${fmtVal(v)}</b><em>${v / total < .01 ? "<1" : Math.round(v / total * 100)}%</em></span>`).join("")}${extraLegend}</div></div>`;
+    const extraModel = unpriced.map(([n, tk]) => `<span data-tip="暂无单价，按 Token 统计"><i class="s0"></i>${esc(n)}<b>${fmtM(tk)}</b><em>暂无单价</em></span>`).join("");
+    let html = `<h2>用量<span class="note">${w.usd ? `这周折合 ${fmtU(w.usd)}` : `这周 ${fmtM(w.tot)}`}</span></h2>`;
+    if (w.usd) html += row("按用途", parts, t, fmtU);
+    if (models.length || extraModel) {
+      if (models.length) html += row("按模型", models, t, fmtU, extraModel);
+      else html += `<div class="use"><div class="use-name">按模型</div><div class="legend">${extraModel}</div></div>`;
+    }
+    const appEntries = appOrder().map((a) => [appName(a), "a-" + a, w.apps[a] || 0]).filter((x) => x[2] > 0).sort((a, b) => b[2] - a[2]);
+    if (!appF && appEntries.length >= 2 && w.tot) {
+      html += row("按应用（Token）", appEntries, w.tot, fmtM);
+    }
+    $("money").innerHTML = html;
   }
 
   // 备份：累计（顶上三个数）、各应用（会话数、原会话 → 备份）、备份日志（一天一行，由每次备份追加的记录汇总）。
@@ -385,6 +407,7 @@
   function appPick() {
     syncAppColors();
     const el = $("appf"), apps = appOrder().filter((a) => DATA && DATA.sessions && DATA.sessions.some((s) => (s.a || "claude") === a));
+    hasMultiApp = apps.length >= 2;
     el.hidden = view === "backup" || apps.length < 2;
     if (el.hidden) return;
     const CK = '<svg class="ck" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';

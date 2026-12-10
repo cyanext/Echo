@@ -157,8 +157,10 @@ struct EchoBrowserView: View {
 
     /// 左栏加右边白区；修饰链拆成两段，免得编译器推导类型超时
     var layout: some View {
-        HStack(spacing: 0) {            sidebar
-                .frame(width: sideW)
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: sideW, alignment: .leading)
+                .clipped()
                 .overlay(alignment: .trailing) { EchoResizeHandle(width: $sideW).frame(width: 10) }
             // 右边白区：靠左栏的两个角收圆角 12，左栏的底色从圆角外露出来（照伙伴云NAS应用）；外面不描边
             ZStack {

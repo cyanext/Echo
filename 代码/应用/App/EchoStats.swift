@@ -84,6 +84,7 @@ private struct EchoStatsCache: Codable {
     struct Entry: Codable {
         var stamp: EchoFileStamp; var days: [String: EchoDayStat]; var r: [String]?; var dk: String?; var dd: [String: EchoDayStat]?
         var off: Int64?; var sig: String?; var sub: EchoFileStamp?
+        var v: Int?   // 统计规则版本：Antigravity 补齐 AI 时长后升为 2，旧缓存自动重算一次
     }
     var entries: [String: Entry] = [:]
 }
@@ -511,7 +512,12 @@ enum EchoStats {
         // 缓存里没有、或文件变了的，并发读（第一次打开时一百多个文件，一个个读要十几秒）
         let stamps = sessions.map { stamp($0.url) }
         var read = [(days: [String: EchoDayStat], ids: Set<String>)?](repeating: nil, count: sessions.count)
-        var todo = sessions.indices.filter { i in stamps[i] != nil && cache.entries[sessions[i].url.path]?.stamp != stamps[i] }
+        let agyStatsVer = 2
+        func cacheFresh(_ i: Int) -> Bool {
+            guard let e = cache.entries[sessions[i].url.path], e.stamp == stamps[i] else { return false }
+            return sessions[i].app != .antigravity || e.v == agyStatsVer
+        }
+        var todo = sessions.indices.filter { i in stamps[i] != nil && !cacheFresh(i) }
         var waiting: [String] = [], held = Set<Int>()   // held：在等 iCloud 下载的会话
         if skipCloud {
             todo = todo.filter { i in
@@ -545,9 +551,9 @@ enum EchoStats {
         var entries = [EchoStatsCache.Entry?](repeating: nil, count: sessions.count)
         for (i, s) in sessions.enumerated() {
             guard let stamp = stamps[i] else { continue }
-            if let e = cache.entries[s.url.path], e.stamp == stamp { entries[i] = e }
+            if cacheFresh(i), let e = cache.entries[s.url.path] { entries[i] = e }
             else if let d = read[i] {
-                entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted(), off: marks[i]?.off, sig: marks[i]?.sig, sub: marks[i]?.sub)
+                entries[i] = .init(stamp: stamp, days: d.days, r: d.ids.isEmpty ? nil : d.ids.sorted(), off: marks[i]?.off, sig: marks[i]?.sig, sub: marks[i]?.sub, v: s.app == .antigravity ? agyStatsVer : nil)
             }
             else if held.contains(i), let e = cache.entries[s.url.path] { entries[i] = e }   // 等 iCloud 下载的：先算上次的，记录不换，下完再读
             if let e = entries[i] { fresh.entries[s.url.path] = e }

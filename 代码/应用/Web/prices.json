@@ -30,6 +30,12 @@
     "glm-5v-turbo": [1.2, 4, 0.24],
     "kimi-k3": [3, 15, 0.3],
     "hy3": [0.14, 0.58, 0.035],
+    "gemini-4-neon": [2, 12, 0.2],
+    "gemini-4-hydrogen": [1.25, 10, 0.125],
+    "gemini-4-carbon": [0.3, 2.5, 0.03],
+    "gemini-pro-orchestrator": [2, 12, 0.2],
+    "gemini-3-pro": [2, 12, 0.2],
+    "gemini-3-flash": [0.3, 2.5, 0.03],
     "gemini-2.5-pro": [1.25, 10, 0.3125],
     "gemini-2.5-flash": [0.3, 2.5, 0.075]
   }

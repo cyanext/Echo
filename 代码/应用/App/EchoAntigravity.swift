@@ -865,6 +865,23 @@ enum EchoAntigravity {
             return day
         }
 
+        var turnDay: String?
+        var turnLastTs: Double?
+        var turnMs: Double = 0
+        let maxStepGap: Double = 1800   // 超过 30 分钟的空档视为挂起/中断，不计入 AI 连续工作时长
+
+        func finishTurn() {
+            if let d = turnDay, turnMs > 0 {
+                var st = days[d, default: .init()]
+                st.ms += turnMs
+                st.lg = max(st.lg, turnMs)
+                days[d] = st
+            }
+            turnDay = nil
+            turnLastTs = nil
+            turnMs = 0
+        }
+
         for s in steps {
             let d = s.dict
             let t = d["type"] as? String ?? ""
@@ -878,13 +895,23 @@ enum EchoAntigravity {
                 let hasMedia = (d["media"] as? [Any])?.isEmpty == false
                 guard !text.isEmpty || hasMedia else { continue }
                 guard seen.insert(key).inserted, !skip.contains(key), let day = touch(ts) else { continue }
+                finishTurn()
                 days[day, default: .init()].m += 1
+                if let ep = EchoStats.epoch(ts) {
+                    turnDay = day
+                    turnLastTs = ep
+                }
 
             case "PLANNER_RESPONSE", "CHECKPOINT":
                 let inp = (d["input_tokens"] as? NSNumber)?.doubleValue ?? 0
                 let out = (d["output_tokens"] as? NSNumber)?.doubleValue ?? 0
                 let cacheRead = (d["cache_read_tokens"] as? NSNumber)?.doubleValue ?? 0
                 guard seen.insert(key).inserted, !skip.contains(key), let day = touch(ts) else { continue }
+                if let ep = EchoStats.epoch(ts), let prev = turnLastTs {
+                    let gap = ep - prev
+                    if gap > 0, gap <= maxStepGap { turnMs += gap * 1000 }
+                    turnLastTs = ep
+                }
                 if inp > 0 || out > 0 || cacheRead > 0 {
                     let model = (d["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? lastModel
                     // 与 EchoDayStat.k 保持一致：[输入, 输出, 读缓存, 写缓存 5 分钟, 写缓存 1 小时]
@@ -894,8 +921,14 @@ enum EchoAntigravity {
 
             default:
                 _ = touch(ts)
+                if let ep = EchoStats.epoch(ts), let prev = turnLastTs {
+                    let gap = ep - prev
+                    if gap > 0, gap <= maxStepGap { turnMs += gap * 1000 }
+                    turnLastTs = ep
+                }
             }
         }
+        finishTurn()
         return (days, seen)
     }
 

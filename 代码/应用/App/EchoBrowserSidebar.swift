@@ -117,8 +117,10 @@ extension EchoBrowserView {
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 右上角筛选：电脑、应用、日期，只放图标，点了出小菜单（设计稿 设计/多应用/）；只有一台电脑、一个应用时不显示那一个，日期一直在
+            // 左栏较窄时隐藏日期按钮的文字只留图标，避免筛选栏撑破左栏宽度把左侧留白挤掉
+            let dateLabelLimit: Double = 186 + (computers.count > 1 ? 36 : 0) + (multiApp ? 36 : 0)
             HStack(spacing: 4) {
-                Spacer()
+                Spacer(minLength: 0)
                 if !trashMode {
                 if computers.count > 1 {
                     EchoPickButton(on: !computer.isEmpty, help: computer.isEmpty ? "全部电脑" : computer) {
@@ -134,14 +136,14 @@ extension EchoBrowserView {
                         }
                     } action: { pickMenu = pickMenu == "app" ? nil : "app" }
                 }
-                // 图标后写当前范围，默认近 30 天；字已经说明在筛，图标不再变主色
-                EchoPickButton(on: false, help: "按最后使用时间筛选", label: EchoDateFilter.short(dateFilter)) {
+                // 图标后写当前范围，默认近 30 天；左栏太窄时只留图标，悬停仍显示范围
+                EchoPickButton(on: false, help: "按最后使用时间筛选（\(EchoDateFilter.title(dateFilter))）", label: sideW >= dateLabelLimit ? EchoDateFilter.short(dateFilter) : nil) {
                     Image(systemName: "calendar").font(.system(size: 13))   // 从几组候选里选的（试过时钟、漏斗、三条线、滑杆）
                 } action: { pickMenu = pickMenu == "date" ? nil : "date" }
                 }
             }
             .padding(.leading, 80).padding(.trailing, 16)
-            .frame(height: 56)
+            .frame(width: sideW, height: 56)
             .background(EchoWindowDrag())                                     // 红绿灯那一行，按住能拖窗口
 
             if trashMode {
