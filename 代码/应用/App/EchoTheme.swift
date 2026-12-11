@@ -13,24 +13,13 @@ enum EchoColor {
         })
     }
     // 颜色令牌：界面里只引用这些名字，不写色值；和网页的 Web/base.css、overview.css 同名同值
-    static let side = dyn(0xfafbfb, 0x17191c)           // 左栏纯色兜底（拖拽遮罩等复用）
-    static let sideTop = dyn(0xf7f9f9, 0x1a1c20)        // 左栏微渐变起点：极轻近白 / 极轻深炭（不发绿）
-    static let sideMid = dyn(0xfafbfb, 0x17191c)        // 左栏微渐变中段：纯净近白 / 中性深炭
-    static let sideBot = dyn(0xfdfefe, 0x151619)        // 左栏微渐变落点：柔白 / 沉静墨底
-    static var sideGradient: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: sideTop, location: 0.0),
-                .init(color: sideMid, location: 0.50),
-                .init(color: sideBot, location: 1.0),
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-    static let sideGuide = dyn(0xeceff0, 0x282b31)      // 左栏目录树的竖线：极轻中性细线
+    static let side = dyn(0xffffff, 0x202229)           // 左栏：浅色纯白，深色与卡片同档，靠右侧圆角与中档轻阴影分割
+    static let sideShadow = dyn(0x0f172a, 0x000000, 0.028, 0.22)
+    static let sideEdge = dyn(0x0f172a, 0xffffff, 0.0, 0.05)        // 浅色无灰边，深色留极微轮廓防融黑
+    static let sideGuide = dyn(0xebedf2, 0x2b2e37)      // 左栏目录树的竖线：极轻中性细线
+    static let searchBg = dyn(0xf4f5f7, 0x282b34)       // 左栏搜索框底：与总览 --bg-subtle 同色，无灰边
     static let sideFg = dyn(0x4b5468, 0xb4b9c5)
-    static let surface = dyn(0xffffff, 0x1d1e23)
+    static let surface = dyn(0xffffff, 0x18191d)
     static let fg = dyn(0x1f2329, 0xe6e8ec)
     static let fg2 = dyn(0x646a73, 0x9aa0ab)
     static let fg3 = dyn(0x8f959e, 0x6f7581)
@@ -257,12 +246,12 @@ struct EchoIcon: View {
     }
 }
 
-/// 错位填色线性图标（Offset-Fill / 色块偏移风）：干净细线描边 + 局部小色块向右下轻微错开溢出，仅用于左栏总览、搜索、日历
+/// 错位填色线性图标（Offset-Fill / 框内错位局部填色）：干净细线描边 + 局部小色块在框内轻微错开，用于左栏总览、搜索、日历
 struct EchoDuotoneIcon: View {
     enum Kind { case home, search, calendar }
     let kind: Kind
     var active = false
-    var size: CGFloat = 16
+    var size: CGFloat = 18
 
     private func offsetFill(_ rect: CGRect) -> Path {
         let k = min(rect.width, rect.height) / 24
@@ -326,7 +315,7 @@ struct EchoDuotoneIcon: View {
             let fillColor = EchoColor.accent.opacity(active ? 0.42 : 0.30)
             let strokeColor = active ? EchoColor.accent : EchoColor.fg2
             ctx.fill(offsetFill(rect), with: .color(fillColor))
-            ctx.stroke(strokeShape(rect), with: .color(strokeColor), style: StrokeStyle(lineWidth: 1.55 * size / 16, lineCap: .round, lineJoin: .round))
+            ctx.stroke(strokeShape(rect), with: .color(strokeColor), style: StrokeStyle(lineWidth: 1.4 * size / 18, lineCap: .round, lineJoin: .round))
         }
         .frame(width: size, height: size)
     }
@@ -342,13 +331,13 @@ struct EchoPickButton<Icon: View>: View {
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 icon()
-                if let label { Text(label).font(.system(size: 12)).padding(.leading, 2) }
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                if let label { Text(label).font(.system(size: 12.5)).padding(.leading, 1) }
+                Image(systemName: "chevron.down").font(.system(size: 9.5, weight: .semibold))
             }
             .foregroundStyle(on ? EchoColor.accent : EchoColor.fg2)
-            .padding(.horizontal, 6).frame(height: 24)
+            .padding(.horizontal, 6).frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 6).fill(hover ? EchoColor.sideHover : .clear))
             .contentShape(Rectangle())
         }

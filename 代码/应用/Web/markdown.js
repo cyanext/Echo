@@ -143,17 +143,74 @@
         if (!pill) continue;
         c.replaceWith(pill);
         if (!picSrc) continue;
+        pill.dataset.picPill = "1";
         const block = pill.closest("p, li, blockquote, td, th, h1, h2, h3, h4, h5, h6") || pill;
         if (!shots.has(block)) shots.set(block, []);
         const list = shots.get(block);
         if (!list.some((x) => x.path === fp)) list.push({ path: fp, src: picSrc, name: Refs.baseName(fp) });
       }
+      // 对齐 Lane 0.9.2：纯图片段落/列表项直接替换为融合图片卡片；非纯图块末尾连续尾随的图片药丸剥除，避免与下方融合卡片重复堆叠
+      const PURE_PIC_PUNCT = /[\s,，.。;；:：、/·•\-—–~～|()（）[\]【】「」『』《》〈〉"'“”‘’]/g;
+      const TRAIL_PIC_SEP = /^[\s,，.。;；、/·•\-—–~～|()（）[\]【】「」『』《》〈〉"'“”‘’]+$/;
+      const isPurePicBlock = (block) => {
+        if (!block || !block.matches("p, li")) return false;
+        const clone = block.cloneNode(true);
+        const pills = clone.querySelectorAll('.ref[data-pic-pill="1"]');
+        if (!pills.length) return false;
+        for (const r of pills) r.remove();
+        for (const br of clone.querySelectorAll("br")) br.remove();
+        if (clone.querySelector(".ref, a, code, img, ul, ol, pre, table, blockquote, hr")) return false;
+        return clone.textContent.replace(PURE_PIC_PUNCT, "") === "";
+      };
+      const stripTrailingPicPills = (block) => {
+        if (!block || !block.matches("p, li")) return;
+        const kids = [...block.childNodes];
+        let idx = kids.length - 1, cut = kids.length, removed = 0;
+        while (idx >= 0) {
+          const n = kids[idx];
+          if (n.nodeType === 1 && n.matches && n.matches('.ref[data-pic-pill="1"]')) {
+            removed++;
+            cut = idx;
+            idx--;
+            continue;
+          }
+          if (n.nodeType === 1 && n.tagName === "BR") { idx--; continue; }
+          if (n.nodeType === 3 && (!n.data || TRAIL_PIC_SEP.test(n.data))) { idx--; continue; }
+          break;
+        }
+        if (!removed) return;
+        for (let i = kids.length - 1; i >= cut; i--) kids[i].remove();
+        while (block.lastChild) {
+          const n = block.lastChild;
+          if (n.nodeType === 1 && n.tagName === "BR") { n.remove(); continue; }
+          if (n.nodeType === 3) {
+            const trimmed = n.data.replace(/[\s\u00a0]+$/g, "");
+            if (!trimmed) { n.remove(); continue; }
+            n.data = trimmed;
+          }
+          break;
+        }
+      };
       for (const [block, items] of shots) {
-        const grid = htmlToNode(Refs.picsGridHtml(items));
+        const pure = isPurePicBlock(block);
+        let keptPills = null;
+        if (!pure) {
+          stripTrailingPicPills(block);
+          keptPills = new Set([...block.querySelectorAll('.ref[data-pic-pill="1"]')].map((r) => r.dataset.path));
+        }
+        const enriched = items.map((it) => ({ ...it, inlinePill: !!(keptPills && keptPills.has(it.path)) }));
+        const grid = htmlToNode(Refs.picsGridHtml(enriched));
         if (!grid) continue;
-        if (block.matches("li, td, th")) block.append(grid);
-        else block.after(grid);
+        if (pure) {
+          if (block.matches("li")) block.replaceChildren(grid);
+          else block.replaceWith(grid);
+        } else if (block.matches("li, td, th")) {
+          block.append(grid);
+        } else {
+          block.after(grid);
+        }
       }
+      for (const r of box.querySelectorAll(".ref[data-pic-pill]")) delete r.dataset.picPill;
     }
 
     applyChipsToDom(box);

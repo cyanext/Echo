@@ -11,7 +11,7 @@
   --line: #e4e4e7;
   --line-strong: #d4d4d8;
   --hair: color-mix(in srgb, var(--line) 68%, transparent);
-  --bubble: #eff7f5;   /* 你的消息气泡：清爽的回响淡青绿 */
+  --bubble: #edf4f6;   /* 你的消息气泡：清爽浅松青 */
   --skel: #ececef;     /* 加载占位的灰块 */
   --bad: #dc2626;
   --good: #059669;
@@ -36,7 +36,7 @@
     --bg: #18191d; --card: #22242a; --bg-subtle: #22242a; --bg-hover: rgba(255, 255, 255, .06);
     --fg: #e8e9ed; --fg-muted: #a1a6b2; --fg-faint: #767d89;
     --line: #2a2c33; --line-strong: #3b3e47; --hair: rgba(255, 255, 255, .10);
-    --bubble: #1f2c2a; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
+    --bubble: #1b2529; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
     --code-bg: #131418; --diff-add: rgba(52, 211, 153, .16); --diff-del: rgba(248, 113, 113, .18); --diff-skip: rgba(255, 255, 255, .04);
     --hl-keyword: #c3a1f7; --hl-string: #6fd0dc; --hl-number: #f5b066; --hl-comment: #92929a;
     --hl-title: #a3abf7; --hl-type: #f29cc3; --hl-attr: #86b9f0;
@@ -49,7 +49,7 @@
   --bg: #18191d; --card: #22242a; --bg-subtle: #22242a; --bg-hover: rgba(255, 255, 255, .06);
   --fg: #e8e9ed; --fg-muted: #a1a6b2; --fg-faint: #767d89;
   --line: #2a2c33; --line-strong: #3b3e47; --hair: rgba(255, 255, 255, .10);
-  --bubble: #1f2c2a; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
+  --bubble: #1b2529; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
   --code-bg: #131418; --diff-add: rgba(52, 211, 153, .16); --diff-del: rgba(248, 113, 113, .18); --diff-skip: rgba(255, 255, 255, .04);
   --hl-keyword: #c3a1f7; --hl-string: #6fd0dc; --hl-number: #f5b066; --hl-comment: #92929a;
   --hl-title: #a3abf7; --hl-type: #f29cc3; --hl-attr: #86b9f0;
@@ -226,20 +226,65 @@ button.ref:hover { border-color: var(--line-strong); background: color-mix(in sr
 .ref-trim-l { margin-left: -0.5em; }
 .ref-gap.l::before, .ref-gap.r::after { content: " "; }
 
-/* 图片气泡卡片（对齐 Lane .pics / .pic）：按原比例展示不裁图，单张大图、多张一行等高折行 */
+/* 图片气泡卡片（对齐 Lane 0.9.2）：1 张按原比例展示；2 张及以上紧凑 2 列 4:3 网格；带文件名的图片融合为「画布 + 底部浅色文件名栏」，失败退化为静音胶囊 */
 .pics { display: flex; flex-wrap: wrap; gap: 8px; }
 .pic {
-  flex: none; --pic-h: 120px; width: min(100%, calc(var(--pic-h) * var(--ar, 1.3333)));
+  position: relative; flex: none; --pic-h: 120px; width: min(100%, calc(var(--pic-h) * var(--ar, 1.3333)));
   height: auto; aspect-ratio: var(--ar, 1.3333); padding: 0; overflow: hidden;
-  border: 1px solid var(--hair); border-radius: 10px; background: var(--bg-subtle);
-  cursor: zoom-in; transition: border-color .15s, transform .15s;
+  border: 0; border-radius: 10px; background: var(--bg-subtle);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .05), 0 4px 14px -3px rgba(15, 23, 42, .075);
+  cursor: zoom-in; transition: box-shadow .15s;
 }
-.pic:hover { border-color: var(--line-strong); }
-.pic img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .18s; }
-.pic.loading { background: var(--skel); border-color: transparent; }
-.pic.loading img { opacity: 0; }
+.pic:hover { box-shadow: 0 2px 6px rgba(15, 23, 42, .07), 0 6px 18px -3px rgba(15, 23, 42, .10); }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .pic { box-shadow: 0 2px 8px rgba(0, 0, 0, .34), 0 0 0 1px rgba(255, 255, 255, .07); }
+  :root:not(.light) .pic:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, .44), 0 0 0 1px rgba(255, 255, 255, .14); }
+}
+:root.dark .pic { box-shadow: 0 2px 8px rgba(0, 0, 0, .34), 0 0 0 1px rgba(255, 255, 255, .07); }
+:root.dark .pic:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, .44), 0 0 0 1px rgba(255, 255, 255, .14); }
+.pic > img, .pic-canvas > img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity .18s; }
+.pic.loading { background: var(--skel); }
+.pic.loading > img, .pic.loading .pic-canvas > img { opacity: 0; }
 .pics.one .pic { width: min(100%, calc(240px * min(1, var(--ar, 1.3333)))); }
+.pics.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 384px; }
+.bubble .pics.grid { max-width: 320px; }
+.pics.grid .pic { width: 100%; height: auto; aspect-ratio: 4 / 3; }
+
+/* 融合图片卡片：上方图片画布 + 底部常驻浅色文件名栏 */
+.pic.pic-card { display: flex; flex-direction: column; align-items: stretch; aspect-ratio: auto; background: var(--card); text-align: left; }
+.pic.pic-card.loading { background: var(--card); }
+.pics.one .pic.pic-card { width: min(100%, max(168px, calc(240px * min(1, var(--ar, 1.3333))))); }
+.pics.grid .pic.pic-card { width: 100%; aspect-ratio: auto; }
+.pic-canvas { position: relative; display: block; width: 100%; aspect-ratio: var(--ar, 1.3333); overflow: hidden; background: var(--bg-subtle); }
+.pics.grid .pic-canvas { aspect-ratio: 4 / 3; }
+.pic.pic-card.loading .pic-canvas { background: var(--skel); }
+.pic-cap {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 29px;
+  padding: 4px 9px; border-top: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--bg-subtle) 58%, var(--card)); text-align: left;
+}
+.pic-cap-ic { flex: none; width: 13px; height: 13px; display: block; }
+.pic-cap-name {
+  flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; padding-block: 1px;
+  color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pic-cap-state { display: none; flex: none; font-size: 11px; line-height: 1.4; color: var(--fg-faint); white-space: nowrap; }
+
+/* 加载失败兜底：去重后的融合卡退化为紧凑 30px 单行静音胶囊，保留完整文件名与路径 */
+.pic.pic-card.pic-failed {
+  width: auto; max-width: 100%; align-self: start; border-radius: 999px;
+  background: var(--bg-subtle); cursor: pointer;
+}
+.pics.grid .pic.pic-card.pic-failed { width: auto; justify-self: start; }
+.pic.pic-card.pic-failed .pic-canvas { display: none; }
+.pic.pic-card.pic-failed .pic-cap { min-height: 30px; padding: 3px 11px 3px 10px; border-top: 0; background: transparent; }
+.pic.pic-card.pic-failed .pic-cap-ic { opacity: .65; filter: grayscale(1); }
+.pic.pic-card.pic-failed .pic-cap-name { color: var(--fg-faint); }
+.pic.pic-card.pic-failed .pic-cap-state { display: inline; }
+.pics.grid.all-failed { display: flex; flex-wrap: wrap; max-width: 100%; }
+
 .md .pics { margin: 8px 0 12px; }
+.md li > .pics { margin: 4px 0 8px; }
 .step .io .pics { margin: 4px 0 8px; }
 .step-pic-wrap { flex: none; margin-left: 6px; font-size: 12px; }
 

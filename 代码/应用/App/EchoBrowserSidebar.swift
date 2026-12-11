@@ -8,7 +8,7 @@ extension EchoBrowserView {
     var overviewRow: some View {
         EchoRow(fill: nil) {
             HStack(spacing: 8) {
-                EchoDuotoneIcon(kind: .home, active: showOverview, size: 16)
+                EchoDuotoneIcon(kind: .home, active: showOverview, size: 19)
                 Text("总览").font(.system(size: 13, weight: showOverview ? .medium : .regular))
                     .foregroundStyle(showOverview ? EchoColor.accentText : EchoColor.fg)
                 Spacer()
@@ -76,13 +76,13 @@ extension EchoBrowserView {
         VStack(alignment: .leading, spacing: 0) {
             // 右上角筛选：电脑、应用、日期，只放图标，点了出小菜单（设计稿 设计/多应用/）；只有一台电脑、一个应用时不显示那一个，日期一直在
             // 左栏较窄时隐藏日期按钮的文字只留图标，避免筛选栏撑破左栏宽度把左侧留白挤掉
-            let dateLabelLimit: Double = 186 + (computers.count > 1 ? 36 : 0) + (multiApp ? 36 : 0)
+            let dateLabelLimit: Double = 196 + (computers.count > 1 ? 40 : 0) + (multiApp ? 40 : 0)
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 if !trashMode {
                 if computers.count > 1 {
                     EchoPickButton(on: !computer.isEmpty, help: computer.isEmpty ? "全部电脑" : computer) {
-                        Image(systemName: "macbook").symbolRenderingMode(.monochrome).font(.system(size: 13))
+                        Image(systemName: "macbook").symbolRenderingMode(.monochrome).font(.system(size: 14.5, weight: .regular))
                     } action: { pickMenu = pickMenu == "computer" ? nil : "computer" }
                 }
                 if multiApp {
@@ -90,13 +90,13 @@ extension EchoBrowserView {
                         if let a = EchoSource(rawValue: appFilter), let i = EchoSettingsStyle.appIcon(a) {
                             EchoAppLogo(image: i, size: 16)
                         } else {
-                            Image(systemName: "square.grid.2x2").font(.system(size: 12.5))
+                            Image(systemName: "square.grid.2x2").font(.system(size: 14.5, weight: .regular))
                         }
                     } action: { pickMenu = pickMenu == "app" ? nil : "app" }
                 }
                 // 图标后写当前范围，默认近 30 天；左栏太窄时只留图标，悬停仍显示范围
                 EchoPickButton(on: false, help: "按最后使用时间筛选（\(EchoDateFilter.title(dateFilter))）", label: sideW >= dateLabelLimit ? EchoDateFilter.short(dateFilter) : nil) {
-                    EchoDuotoneIcon(kind: .calendar, active: !dateFilter.isEmpty, size: 15)
+                    EchoDuotoneIcon(kind: .calendar, active: !dateFilter.isEmpty, size: 17)
                 } action: { pickMenu = pickMenu == "date" ? nil : "date" }
                 }
             }
@@ -421,10 +421,12 @@ extension EchoBrowserView {
         if list.count > limit {
             EchoRow(fill: nil) {
                 Text("再显示 \(list.count - limit) 个").font(.system(size: 12)).foregroundStyle(EchoColor.fg3)
-                    .padding(.leading, CGFloat(level - 1) * indentStep + 18).frame(height: 28)   // 和会话标题对齐
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 28)
             } action: {
                 showAll.insert(key)
             }
+            .padding(.leading, CGFloat(level - 1) * indentStep + 18)   // 悬停底收在竖线右侧，不穿过目录树竖线
             .background(guides(level))
         }
     }
@@ -448,7 +450,7 @@ extension EchoBrowserView {
                     .font(.system(size: 12)).foregroundStyle(EchoColor.fg3).monospacedDigit()
                 }
             }
-            .padding(.leading, indent + 18).padding(.vertical, 7)   // 会话标题和上一级目录名字对齐
+            .padding(.vertical, 7)
         } action: {
             // ⌘ 点选：挑几个会话连起来看；普通点击打开
             if NSEvent.modifierFlags.contains(.command) {
@@ -458,6 +460,7 @@ extension EchoBrowserView {
                 openSession(s)
             }
         }
+        .padding(.leading, indent + 18)   // 悬停底收在竖线右侧，标题仍和上一级目录名字对齐
         .contextMenu { sessionMenu(s) }
         .overlay(EchoDropMark(drag: drag, key: "s:" + s.id, dragged: { $0.sessions.contains { $0.id == s.id } }))
         .onDrag {

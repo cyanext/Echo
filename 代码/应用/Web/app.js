@@ -338,7 +338,7 @@
     const $ = (id) => document.getElementById(id);
     const all = (sel) => root.querySelectorAll(sel);
 
-    // 图片按需懒加载：滚到可视区前 300px 时取图，加载失败（文件已删除或移动）静默移除卡片不留破图
+    // 图片按需懒加载：滚到可视区前 300px 时取图；对齐 Lane 0.9.2：带文件名的融合卡加载失败退化为紧凑静音胶囊保留路径，其余静默移除
     const picIO = new IntersectionObserver((entries) => {
       for (const e of entries) {
         if (!e.isIntersecting) continue;
@@ -346,21 +346,42 @@
         picIO.unobserve(btn);
         const src = btn.dataset.picSrc;
         if (!src) { btn.remove(); continue; }
+        const wrap = btn.closest(".pics");
+        const isGrid = !!(wrap && wrap.classList.contains("grid"));
+        const isCard = btn.classList.contains("pic-card");
+        const canvas = isCard ? (btn.querySelector(".pic-canvas") || btn) : btn;
         const img = document.createElement("img");
         img.alt = btn.dataset.picName || "";
         img.onload = () => {
-          if (!btn.dataset.ar && img.naturalWidth && img.naturalHeight) {
-            btn.style.setProperty("--ar", (img.naturalWidth / img.naturalHeight).toFixed(4));
+          if (!isGrid && !btn.dataset.ar && img.naturalWidth && img.naturalHeight) {
+            const ar = (img.naturalWidth / img.naturalHeight).toFixed(4);
+            btn.style.setProperty("--ar", ar);
+            if (isCard && canvas !== btn) canvas.style.setProperty("--ar", ar);
           }
           btn.classList.remove("loading");
         };
         img.onerror = () => {
-          const wrap = btn.closest(".pics");
-          btn.remove();
-          if (wrap && !wrap.children.length) wrap.remove();
+          if (!isCard || btn.dataset.inlinePill === "1") {
+            btn.remove();
+            if (!wrap) return;
+            const left = wrap.querySelectorAll(".pic").length;
+            if (!left) { wrap.remove(); return; }
+            if (left === 1) { wrap.classList.remove("grid", "all-failed"); wrap.classList.add("one"); }
+            else if (wrap.classList.contains("grid")) {
+              const rest = [...wrap.querySelectorAll(".pic")];
+              wrap.classList.toggle("all-failed", rest.length > 0 && rest.every((el) => el.classList.contains("pic-failed")));
+            }
+            return;
+          }
+          btn.classList.remove("loading");
+          btn.classList.add("pic-failed");
+          if (wrap && wrap.classList.contains("grid")) {
+            const allCards = [...wrap.querySelectorAll(".pic")];
+            if (allCards.length && allCards.every((el) => el.classList.contains("pic-failed"))) wrap.classList.add("all-failed");
+          }
         };
         img.src = src;
-        btn.appendChild(img);
+        canvas.prepend(img);
       }
     }, { rootMargin: "300px" });
 
@@ -761,6 +782,10 @@
     $("turns").addEventListener("click", (e) => {
       const pic = e.target.closest(".pic");
       if (pic) {
+        if (pic.classList.contains("pic-failed") || ((e.metaKey || e.altKey) && pic.dataset.path)) {
+          if (pic.dataset.path) post({ openFile: pic.dataset.path, reveal: true });
+          return;
+        }
         openLightbox(pic.dataset.picSrc, pic.dataset.picName, pic.dataset.path);
         return;
       }

@@ -206,7 +206,8 @@
     }).join("");
   }
 
-  // 本周模型分组（超 5 项或 <1% 折叠为「其他」，确保环形图与堆叠柱图整洁）
+  // 本周模型分组（超 5 项或 <1% 折叠为「其他」，支持点击原地展开查看全部模型）
+  let expandModels = false;
   function weekModels(w, isTok) {
     const map = isTok ? w.modelToks : w.models;
     const total = isTok ? (w.tot || 1) : (w.usd || 1);
@@ -218,10 +219,10 @@
     });
     const restSum = restList.reduce((a, x) => a + x[1], 0);
     const merged = restSum > 0 ? [...kept, ["其他", restSum]] : kept;
-    return { list: assignModelColors(merged), keptNames: new Set(kept.map((x) => x[0])), total };
+    return { list: assignModelColors(merged), full: assignModelColors(sorted), restCount: restList.length, keptNames: new Set(kept.map((x) => x[0])), total };
   }
 
-  // 2. 独立精简「模型分布」单行横条卡（无分布条，直接呈现 Lane 官方品牌图标 + 模型名 + 金额/Token + 占比）
+  // 2. 独立精简「模型分布」单行横条卡（无分布条、无冗余悬停气泡；「其他」支持点击展开/收起）
   function modelStrip() {
     const w = weeks[cur];
     const effectiveTok = metric === "tok" || (!w.usd && w.tot > 0);
@@ -230,15 +231,24 @@
       $("mstrip").innerHTML = `<div class="mstrip-row"><div class="mstrip-title"><h2>模型分布</h2><span class="ms-meta">这周没有会话</span></div></div>`;
       return;
     }
-    const { list, total } = weekModels(w, effectiveTok);
+    const { list, full, restCount, total } = weekModels(w, effectiveTok);
     const unpriced = !effectiveTok ? Object.entries(w.modelToks || {}).filter(([n, tk]) => tk > 0 && !(w.models[n] > 0)).sort((a, b) => b[1] - a[1]) : [];
-    const items = list.map((o) => ({ ...o, pct: o.val / total < 0.01 ? "<1%" : Math.round((o.val / total) * 100) + "%" }));
+    const shown = expandModels && restCount > 0 ? full : list;
+    const pctStr = (v) => v / total < 0.01 ? "<1%" : Math.round((v / total) * 100) + "%";
+    const items = shown.map((o) => ({ ...o, pct: pctStr(o.val) }));
     const modelCnt = Object.keys(effectiveTok ? w.modelToks : w.models).filter((k) => (effectiveTok ? w.modelToks[k] : w.models[k]) > 0).length;
+    const renderItem = (item) => {
+      if (!expandModels && item.name === "其他" && restCount > 0) {
+        return `<button type="button" class="ms-item ms-more" data-expand="1">${vendorIcon(item.vendor)}<span class="mn">其他 ${restCount} 个</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></button>`;
+      }
+      return `<div class="ms-item">${vendorIcon(item.vendor)}<span class="mn">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div>`;
+    };
+    const collapseBtn = expandModels && restCount > 0 ? `<button type="button" class="ms-item ms-more" data-expand="0"><span class="mp">收起</span></button>` : "";
 
     $("mstrip").innerHTML = `<div class="mstrip-row">
       <div class="mstrip-title"><h2>模型分布</h2><span class="ms-meta">${modelCnt} 个</span></div>
       <span class="ms-div"></span>
-      <div class="ms-items">${items.map((item) => `<div class="ms-item" data-tip="${esc(item.name)}：${fmtVal(item.val)}（占 ${item.pct}）">${vendorIcon(item.vendor)}<span class="mn">${esc(item.name)}</span><span class="mv">${fmtVal(item.val)}</span><span class="mp">${item.pct}</span></div>`).join("")}</div>
+      <div class="ms-items">${items.map(renderItem).join("")}${collapseBtn}</div>
       <div class="tools"><span class="seg sm" id="m-tog-2"><b data-m="usd"${!effectiveTok ? ' class="on"' : ""}>折合美元</b><b data-m="tok"${effectiveTok ? ' class="on"' : ""}>Token</b></span></div>
     </div>${unpriced.length ? `<div class="unpriced-note">另有暂无单价模型（切换 Token 查看）：${unpriced.map(([n, tk]) => `${esc(n)} ${fmtM(tk)}`).join("、")}</div>` : ""}`;
   }
@@ -624,7 +634,7 @@
   window.echoReload = () => load(true);
 
   const post = (m) => window.webkit && window.webkit.messageHandlers.echo.postMessage(m);
-  const goWeek = (i) => { cur = i; open.clear(); draw(); };
+  const goWeek = (i) => { cur = i; open.clear(); expandModels = false; draw(); };
   document.addEventListener("click", (e) => {
     const f = e.target.closest(".forget");
     if (!f) return;
@@ -635,6 +645,8 @@
   $("next").onclick = () => { if (cur < weeks.length - 1) goWeek(cur + 1); };
   $("kpis").onclick = (e) => { const b = e.target.closest(".spark i[data-i]"); if (b) goWeek(+b.dataset.i); };
   $("mstrip").onclick = (e) => {
+    const exp = e.target.closest("[data-expand]");
+    if (exp) { expandModels = exp.dataset.expand === "1"; modelStrip(); return; }
     const m = e.target.closest("#m-tog-2 b");
     if (m) { metric = m.dataset.m; modelStrip(); trend(); sideViz(); }
   };

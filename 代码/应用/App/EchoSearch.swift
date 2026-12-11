@@ -76,8 +76,8 @@ struct EchoSearchField: View {
     @State private var composing = false   // 输入法正在拼（字还没上屏，text 还是空的）
 
     var body: some View {
-        HStack(spacing: 6) {
-            EchoDuotoneIcon(kind: .search, active: focused.wrappedValue || !text.isEmpty, size: 14.5)
+        HStack(spacing: 7) {
+            EchoDuotoneIcon(kind: .search, active: focused.wrappedValue || !text.isEmpty, size: 17)
             // 占位字自己画：macOS 的 TextField 不认 prompt 的颜色
             TextField("", text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13))
@@ -99,9 +99,9 @@ struct EchoSearchField: View {
                 .buttonStyle(.plain).help("清空")
             }
         }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8).fill(EchoColor.sideHover))   // 淡绿左栏上用半透明白底，黑色淡底发灰
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(RoundedRectangle(cornerRadius: 8).fill(EchoColor.searchBg))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(EchoColor.accent, lineWidth: focused.wrappedValue ? 1.5 : 0))
         .help("搜索全部会话（⌥⌘F）")
     }

@@ -150,14 +150,25 @@ struct EchoBrowserView: View {
         }
     }
 
-    /// 左栏加右边白区；修饰链拆成两段，免得编译器推导类型超时
+    /// 左侧目录卡片：纯白底，右侧上下两角收圆角 12，以与总览卡片同档的柔和阴影分割右侧主区
+    var sidePane: some View {
+        let shape = UnevenRoundedRectangle(bottomTrailingRadius: 12, topTrailingRadius: 12)
+        return sidebar
+            .frame(width: sideW, alignment: .leading)
+            .frame(maxHeight: .infinity)
+            .clipShape(shape)
+            .background(
+                shape
+                    .fill(EchoColor.side)
+                    .overlay(shape.strokeBorder(EchoColor.sideEdge, lineWidth: 1))
+                    .shadow(color: EchoColor.sideShadow, radius: 6, x: 1.5, y: 0)
+            )
+            .overlay(alignment: .trailing) { EchoResizeHandle(width: $sideW).frame(width: 10) }
+    }
+
+    /// 左栏纯白圆角阴影卡片浮在纯白右侧主区之上；修饰链拆成两段，免得编译器推导类型超时
     var layout: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: sideW, alignment: .leading)
-                .clipped()
-                .overlay(alignment: .trailing) { EchoResizeHandle(width: $sideW).frame(width: 10) }
-            // 右边白区：靠左栏的两个角收圆角 12，左栏的底色从圆角外露出来（照伙伴云NAS应用）；外面不描边
+        ZStack(alignment: .leading) {
             ZStack {
                 // 总览和对话之间淡入淡出 0.2 秒（规范「动效」）
                 if showOverview { EchoOverview().transition(.opacity) }
@@ -168,10 +179,12 @@ struct EchoBrowserView: View {
             // 网页顶上一条 10 高的透明拖动带（照伙伴云NAS应用 v0.9.3 的 WindowDragArea）：网页把鼠标吃掉，右边顶上也要能拖窗口、双击放大。
             // 对话标题栏的按钮从 12 开始（上内边距 8 加 4），总览的按钮从 17 开始，10 以内没有可点的东西
             .overlay(alignment: .top) { EchoWindowDrag().frame(height: 10) }
+            .padding(.leading, sideW)
             .background(EchoColor.surface)
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12))
+
+            sidePane.zIndex(1)
         }
-        .background(EchoColor.sideGradient)
+        .background(EchoColor.surface)
         .foregroundStyle(EchoColor.fg)
         .ignoresSafeArea()
         .frame(minWidth: 860, minHeight: 560)

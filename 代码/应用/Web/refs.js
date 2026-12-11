@@ -169,16 +169,27 @@
 
   function picsGridHtml(items) {
     if (!items || !items.length) return "";
-    const one = items.length === 1 ? " one" : "";
+    const grid = items.length >= 2;
+    const cls = "pics" + (grid ? " grid" : " one");
     const cards = items.map((p) => {
       const ar = p.w && p.h ? (p.w / p.h) : (p.ar || 0);
       const arStyle = `--ar:${ar > 0 ? ar.toFixed(4) : "1.3333"}`;
+      const hasCard = !!p.path;
+      const label = p.name || (p.path ? baseName(p.path) : "");
       const pathAttr = p.path ? ` data-path="${esc(p.path)}"` : "";
-      const nameAttr = p.name ? ` data-pic-name="${esc(p.name)}"` : "";
+      const nameAttr = label ? ` data-pic-name="${esc(label)}"` : "";
+      const inlineAttr = p.inlinePill ? ' data-inline-pill="1"' : "";
       const knownAr = ar > 0 ? ' data-ar="1"' : "";
-      return `<button class="pic loading" type="button" style="${arStyle}" data-pic-src="${esc(p.src)}"${pathAttr}${nameAttr}${knownAr} data-tip="查看大图"></button>`;
+      const titleAttr = ` title="${esc(p.path || label || "查看大图")}"`;
+      if (hasCard) {
+        const ic = iconSrc(label || "图片.png", false);
+        const cap = `<span class="pic-cap"><img class="pic-cap-ic" src="${ic}" alt=""><span class="pic-cap-name">${esc(label)}</span><span class="pic-cap-state">无法加载</span></span>`;
+        const canvasStyle = grid ? "" : ` style="${arStyle}"`;
+        return `<button class="pic pic-card loading" type="button" style="${arStyle}" data-pic-src="${esc(p.src)}"${pathAttr}${nameAttr}${inlineAttr}${knownAr}${titleAttr}><span class="pic-canvas"${canvasStyle}></span>${cap}</button>`;
+      }
+      return `<button class="pic loading" type="button" style="${arStyle}" data-pic-src="${esc(p.src)}"${pathAttr}${nameAttr}${inlineAttr}${knownAr}${titleAttr}></button>`;
     }).join("");
-    return `<div class="pics${one}">${cards}</div>`;
+    return `<div class="${cls}">${cards}</div>`;
   }
 
   // 中文标点粘合与收边（对齐 Lane web/said.js glue）
