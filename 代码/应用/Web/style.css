@@ -11,7 +11,7 @@
   --line: #e4e4e7;
   --line-strong: #d4d4d8;
   --hair: color-mix(in srgb, var(--line) 68%, transparent);
-  --bubble: #edf4f6;   /* 你的消息气泡：清爽浅松青 */
+  --bubble: #f5faf9;   /* 你的消息气泡：极淡清绿 */
   --skel: #ececef;     /* 加载占位的灰块 */
   --bad: #dc2626;
   --good: #059669;
@@ -36,7 +36,7 @@
     --bg: #18191d; --card: #22242a; --bg-subtle: #22242a; --bg-hover: rgba(255, 255, 255, .06);
     --fg: #e8e9ed; --fg-muted: #a1a6b2; --fg-faint: #767d89;
     --line: #2a2c33; --line-strong: #3b3e47; --hair: rgba(255, 255, 255, .10);
-    --bubble: #1b2529; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
+    --bubble: #1c2625; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
     --code-bg: #131418; --diff-add: rgba(52, 211, 153, .16); --diff-del: rgba(248, 113, 113, .18); --diff-skip: rgba(255, 255, 255, .04);
     --hl-keyword: #c3a1f7; --hl-string: #6fd0dc; --hl-number: #f5b066; --hl-comment: #92929a;
     --hl-title: #a3abf7; --hl-type: #f29cc3; --hl-attr: #86b9f0;
@@ -49,7 +49,7 @@
   --bg: #18191d; --card: #22242a; --bg-subtle: #22242a; --bg-hover: rgba(255, 255, 255, .06);
   --fg: #e8e9ed; --fg-muted: #a1a6b2; --fg-faint: #767d89;
   --line: #2a2c33; --line-strong: #3b3e47; --hair: rgba(255, 255, 255, .10);
-  --bubble: #1b2529; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
+  --bubble: #1c2625; --skel: #282b31; --bad: #f87171; --good: #34d399; --hit: #6b5512;
   --code-bg: #131418; --diff-add: rgba(52, 211, 153, .16); --diff-del: rgba(248, 113, 113, .18); --diff-skip: rgba(255, 255, 255, .04);
   --hl-keyword: #c3a1f7; --hl-string: #6fd0dc; --hl-number: #f5b066; --hl-comment: #92929a;
   --hl-title: #a3abf7; --hl-type: #f29cc3; --hl-attr: #86b9f0;
