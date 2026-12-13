@@ -259,7 +259,7 @@ extension EchoBrowserView {
         guard syncing == nil else { return }
         if EchoHandoff.mustHandOff(s) {
             errorTitle = "请先在\(s.computer)上交出此会话"
-            editError = "此会话还在\(s.computer)上，直接同步过来两台都能接着聊，会聊出分叉。\n在\(s.computer)上右键此会话「交给另一台电脑…」，再回来同步。"
+            editError = "此会话还在\(s.computer)上，直接恢复过来两台都能接着聊，会聊出分叉。\n在\(s.computer)上右键此会话「交给另一台电脑…」，再回来恢复。"
             return
         }
         syncing = EchoCloud.isPlaceholder(s.url.path) ? "正在从 iCloud 下载备份…" : "正在比对本机的会话…"
@@ -274,8 +274,8 @@ extension EchoBrowserView {
             syncing = nil
             switch r {
             case .success(let (src, st, guess)): askSync(s, src, st, guess)
-            case .failure(let e):   // 两边有一份读不了：不拿读了一半的去比，这次不同步
-                errorTitle = "同步失败"
+            case .failure(let e):   // 两边有一份读不了：不拿读了一半的去比，这次不恢复
+                errorTitle = "恢复失败"
                 editError = "读不了要比对的会话，没有改动任何文件：\(e.localizedDescription)"
             }
         }
@@ -283,15 +283,15 @@ extension EchoBrowserView {
 
     func askSync(_ s: EchoSession, _ src: URL, _ st: EchoRestore.State, _ guess: String?) {
         let whole = src != s.url   // 那台电脑交过来的交接副本，原样
-        let note = whole ? "同步的是交接时的完整会话，和原来的一样。"
-            : "同步的是回响的备份：对话全文都在，思考过程和到期的工具输出不在，接着聊不受影响。"
+        let note = whole ? "恢复的是交接时的完整会话，和原来的一样。"
+            : "恢复的是回响的备份：对话全文都在，思考过程和到期的工具输出不在，接着聊不受影响。"
         let from = s.computer == EchoPrefs.computerName ? (whole ? "交接副本" : "回响的备份") : s.computer
         switch st {
         case .missing:
             break
         case .upToDate:
             errorTitle = "已是最新"
-            editError = "本机的这个会话已包含\(from)里的全部对话，不用同步。"
+            editError = "本机的这个会话已包含\(from)里的全部对话，不用恢复。"
             return
         case .newer(let local, let added):
             let a = NSAlert()
@@ -313,9 +313,9 @@ extension EchoBrowserView {
         }
         if let g = guess {
             let a = NSAlert()
-            a.messageText = "将此会话同步到本机？"
+            a.messageText = "恢复此会话到本机？"
             a.informativeText = "放到：" + (g as NSString).abbreviatingWithTildeInPath + "\n" + note
-            a.addButton(withTitle: "同步")
+            a.addButton(withTitle: "恢复")
             a.addButton(withTitle: "选择其他文件夹…")
             a.addButton(withTitle: "取消")
             switch a.runModal() {
@@ -328,7 +328,7 @@ extension EchoBrowserView {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "同步到此处"
+        panel.prompt = "恢复到此处"
         panel.message = "选择在本机哪个文件夹里接着这个会话。" + note
         guard panel.runModal() == .OK, let u = panel.url else { return }
         doRestore(s, src, u.path)
@@ -340,12 +340,12 @@ extension EchoBrowserView {
 
     /// 写回本机在后台做（复制会话文件和同名目录），做完提示
     func runSync(_ s: EchoSession, _ dir: String, _ work: @escaping @Sendable () throws -> Void) {
-        syncing = "正在同步到本机…"
+        syncing = "正在恢复会话…"
         Task { @MainActor in
             let r = await Task.detached(priority: .userInitiated) { Result { try work() } }.value
             syncing = nil
             if case .failure(let e) = r {
-                errorTitle = "同步失败"
+                errorTitle = "恢复失败"
                 editError = e.localizedDescription
                 return
             }
@@ -406,9 +406,9 @@ extension EchoBrowserView {
     func syncDone(_ s: EchoSession, _ dir: String) {
         state.lastSuccess = nil
         state.backupNow()
-        doneTitle = "已同步到本机"
+        doneTitle = "已恢复会话"
         moveCmd = EchoResume.command(.claude, cwd: dir, id: s.sessionId)
-        moveDone = "已同步到 \((dir as NSString).abbreviatingWithTildeInPath)，可复制恢复命令继续会话"
+        moveDone = "已恢复到 \((dir as NSString).abbreviatingWithTildeInPath)，可复制恢复命令继续会话"
     }
 
     func pickFolder(_ list: [EchoSession]) {
@@ -437,7 +437,7 @@ extension EchoBrowserView {
         if group.count < 2 {
             // 到会话所在的文件夹接着聊
             if restorable {
-                Button("同步到本机…") { startSync(s) }
+                Button("恢复会话…") { startSync(s) }
             } else {
                 Button(local ? "复制恢复命令" : "复制恢复命令（在 \(s.computer) 上）") {
                     NSPasteboard.general.clearContents()

@@ -33,7 +33,7 @@
 ### 多台电脑
 
 - 备份默认放在你自己的 iCloud 云盘，每台电脑一个文件夹。几台电脑的会话在回响里一起看、一起搜
-- 另一台电脑上的会话，或本机已经清理掉的会话，右键「同步到本机」就能接着聊
+- 另一台电脑上的会话，或本机已经清理掉的会话，右键「恢复会话…」就能接着聊
 - 这台电脑上没做完的会话，右键「交给另一台电脑…」，那台电脑下次备份时自动接手。同步和交接目前只支持 Claude Code 的会话
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/storage-dark.png"><img src="docs/storage-light.png" width="49%" alt="设置里的存储页：备份共 1.1 GB，按对话消息、工具调用、工具结果、思考过程、系统记录分开统计，各自设保留期限"></picture> <img src="docs/finder.svg" width="49%" alt="访达里的 iCloud 云盘 › 回响备份：每台电脑一个文件夹，里面按应用分 claude、codex"></p>
