@@ -1,17 +1,20 @@
-// 同步到本机：把回响备份里的 Claude Code 会话写回本机 ~/.claude/projects，用 claude --resume 接着聊（规则见 CLAUDE.md「数据安全」）。
+// 恢复会话：把回响备份里的 Claude Code / Codex / Antigravity 会话写回本机，用原应用命令接着聊（规则见 CLAUDE.md「数据安全」）。
 // 本机没有这个会话时新写一份；本机有、另一台电脑接着聊了而本机这份之后没动过时，用新版本替换（本机这份先移到废纸篓）；
 // 两边各自接着聊过（分叉了）时不自动替换，由用户选。用于另一台电脑上的会话，或本机原会话已被清理的。那台电脑交过来的（有交接副本，EchoHandoff）用交接副本，原样；
-// 没有时用备份，备份是精简过的：对话全文都在，没有思考过程，到期的工具输出是占位，密钥打码；接着聊不受影响（11-24 实测过）。
-// 会话 ID 不变；会话文件里记的工作目录还是原来的，回响用移动记录显示本机的文件夹。
+// 没有时用备份，备份是精简过的：对话全文都在，没有思考过程，到期的工具输出是占位，密钥打码；接着聊不受影响（Claude 11-24、Codex 12-14 实测过）。
+// 会话 ID 不变；回响用移动记录显示本机的文件夹。
 import Foundation
 
 enum EchoRestore {
     struct Fail: LocalizedError { var errorDescription: String? }
 
-    /// 本机 projects 下有没有这个会话（在哪个文件夹都算）
-    static func existing(_ id: String, source: URL = EchoBackup.source) -> URL? {
+    /// 本机有没有这个会话（Claude 查 projects/<目录>/<id>.jsonl；Codex 查 sessions/archived_sessions；Antigravity 查 conversations/<id>.db）
+    static func existing(_ id: String, app: EchoSource = .claude, source: URL? = nil) -> URL? {
+        if app == .codex { return EchoCodexRestore.existing(id, origin: source ?? EchoBackup.codexSource) }
+        if app == .antigravity { return EchoAntigravityRestore.existing(id, origins: source.map { [$0] } ?? EchoAntigravityProvider.allOrigins) }
+        let root = source ?? EchoBackup.source
         let fm = FileManager.default
-        for d in (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? [] {
+        for d in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             let u = d.appendingPathComponent(id + ".jsonl")
             if fm.fileExists(atPath: u.path) { return u }
         }
@@ -26,9 +29,11 @@ enum EchoRestore {
         case diverged(local: URL, mine: Int, theirs: Int)   // 两边各有对方没有的：mine 条只在本机，theirs 条只在备份
     }
 
-    /// 一个会话文件里对话消息的 uuid（EchoStorage.kind 判断的「对话消息」：不含工具结果、系统记录、思考）。
+    /// 一个会话文件里对话消息的标识（不含工具结果、系统记录、思考）。
     /// 读不了、读到一半出错就抛出来，不拿半个集合去比：空集合是任何集合的子集，会被判成「对方已经全有了」
-    static func messageIDs(_ url: URL) throws -> Set<String> {
+    static func messageIDs(_ url: URL, app: EchoSource = .claude) throws -> Set<String> {
+        if app == .codex { return try EchoCodexRestore.messageIDs(url) }
+        if app == .antigravity { return try EchoAntigravityRestore.messageIDs(url) }
         var ids = Set<String>()
         try EchoLines.each(url) { line in
             let b = EchoLines.trim(line)
@@ -38,16 +43,16 @@ enum EchoRestore {
         return ids
     }
 
-    /// 同步用哪份：那台电脑交过来的交接副本（原样，EchoHandoff）包含备份里的全部对话时用它，不然用备份
+    /// 恢复用哪份：那台电脑交过来的交接副本（原样，EchoHandoff）包含备份里的全部对话时用它，不然用备份
     static func from(_ s: EchoSession, root: URL = EchoPrefs.backupRoot) -> URL {
-        guard let c = EchoHandoff.copy(for: s, root: root), let mine = try? messageIDs(s.url), let theirs = try? messageIDs(c) else { return s.url }
+        guard let c = EchoHandoff.copy(for: s, root: root), let mine = try? messageIDs(s.url, app: s.app), let theirs = try? messageIDs(c, app: s.app) else { return s.url }
         return mine.isSubset(of: theirs) ? c : s.url
     }
 
     /// 哪一份读不了就抛错，这次不判断
-    static func state(_ s: EchoSession, from: URL? = nil, source: URL = EchoBackup.source) throws -> State {
-        guard let local = existing(s.sessionId, source: source) else { return .missing }
-        let mine = try messageIDs(local), theirs = try messageIDs(from ?? s.url)
+    static func state(_ s: EchoSession, from: URL? = nil, source: URL? = nil) throws -> State {
+        guard let local = existing(s.sessionId, app: s.app, source: source) else { return .missing }
+        let mine = try messageIDs(local, app: s.app), theirs = try messageIDs(from ?? s.url, app: s.app)
         let onlyMine = mine.subtracting(theirs).count, onlyTheirs = theirs.subtracting(mine).count
         if onlyTheirs == 0 { return .upToDate(local: local) }
         if onlyMine == 0 { return .newer(local: local, added: onlyTheirs) }
@@ -59,7 +64,15 @@ enum EchoRestore {
     /// 正在 Claude 里开着、2 分钟内还在写的不换
     static func replace(_ s: EchoSession, from: URL? = nil, local: URL, open: (String) -> Bool = { EchoMove.isOpen($0) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }, now: Date = Date()) throws {
-        guard s.app.writesSessionFile else { throw Fail(errorDescription: "目前只能恢复 Claude Code 的会话") }
+        guard s.app.caps.canSyncLocal else { throw Fail(errorDescription: "目前不支持恢复此应用的会话") }
+        if s.app == .codex {
+            _ = try EchoCodexRestore.replace(s, from: from, local: local, trash: trash, now: now)
+            return
+        }
+        if s.app == .antigravity {
+            _ = try EchoAntigravityRestore.replace(s, local: local, trash: trash, now: now)
+            return
+        }
         if open(s.sessionId) { throw Fail(errorDescription: "此会话正在 Claude 中打开，请先关闭再恢复") }
         if EchoRename.isActive(local) { throw Fail(errorDescription: "此会话 2 分钟内还有写入，请稍后再恢复") }
         let fm = FileManager.default
@@ -111,19 +124,26 @@ enum EchoRestore {
         return EchoDirMove.guess(mapped, spotlight: spotlight)?.path
     }
 
-    /// 写回本机：<source>/<文件夹编码>/<会话ID>.jsonl，同名目录（子代理、工具结果）一起；修改时间改成现在，免得被当成很久没用、又被自动清理；
-    /// 记一条移动记录（claudeDir 是这台电脑 Claude 的备份），回响显示本机的文件夹。返回写好的会话文件
+    /// 写回本机：Claude 写到 <source>/<文件夹编码>/<会话ID>.jsonl（同名目录一起），Codex 写到 ~/.codex/sessions/YYYY/MM/DD/<文件名>.jsonl（并同步 state_5.sqlite）；
+    /// 修改时间改成现在，免得被当成很久没用、又被自动清理；记一条移动记录，回响显示本机的文件夹。返回写好的会话文件
     @discardableResult
-    static func restore(_ s: EchoSession, from: URL? = nil, to dir: String, source: URL = EchoBackup.source, claudeDir: URL = EchoPrefs.claudeDir, now: Date = Date()) throws -> URL {
-        guard s.app.writesSessionFile else { throw Fail(errorDescription: "目前只能恢复 Claude Code 的会话") }
-        if let u = existing(s.sessionId, source: source) {
+    static func restore(_ s: EchoSession, from: URL? = nil, to dir: String, source: URL? = nil, claudeDir: URL = EchoPrefs.claudeDir, now: Date = Date()) throws -> URL {
+        guard s.app.caps.canSyncLocal else { throw Fail(errorDescription: "目前不支持恢复此应用的会话") }
+        if s.app == .codex {
+            return try EchoCodexRestore.restore(s, from: from, to: dir, origin: source ?? EchoBackup.codexSource, codexDir: EchoPrefs.codexDir, now: now)
+        }
+        if s.app == .antigravity {
+            return try EchoAntigravityRestore.restore(s, to: dir, origin: source ?? EchoAntigravityProvider.cliOrigin, origins: source.map { [$0] } ?? EchoAntigravityProvider.allOrigins, agyDir: EchoPrefs.antigravityDir, now: now)
+        }
+        let srcRoot = source ?? EchoBackup.source
+        if let u = existing(s.sessionId, source: srcRoot) {
             throw Fail(errorDescription: "本机已有此会话（\(u.deletingLastPathComponent().lastPathComponent)），不再新写一份")
         }
         let fm = FileManager.default
         let dir = EchoPath.resolve(dir)   // 按真实路径算目录名，和 Claude Code 一样（移动也是）
         let name = EchoMove.projectDirName(dir)
         guard name.count <= 200 else { throw Fail(errorDescription: "文件夹路径过长，Claude Code 无法识别") }
-        let dest = source.appendingPathComponent(name)
+        let dest = srcRoot.appendingPathComponent(name)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let file = dest.appendingPathComponent(s.sessionId + ".jsonl")
         let src = from ?? s.url

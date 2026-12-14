@@ -71,6 +71,16 @@ enum EchoSettingsStyle {
         appIcons[name] = i
         return i
     }
+    /// 应用正式 Logo（打包后读 AppIcon.icns，开发/截图模式回退读 icon/AppIcon-1024.png，避免显示通用蓝文件夹）
+    static var appLogo: NSImage {
+        if let u = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let i = NSImage(contentsOf: u) { return i }
+        if let web = ProcessInfo.processInfo.environment["ECHO_WEB"] {
+            let p = URL(fileURLWithPath: web).deletingLastPathComponent().appendingPathComponent("icon/AppIcon-1024.png")
+            if let i = NSImage(contentsOf: p) { return i }
+        }
+        return NSApp.applicationIconImage
+    }
+
     static let chrome = EchoColor.chrome
     static let subtle = EchoColor.card   // 卡片底：淡绿，和消息气泡一个色
     static let accentSoft = EchoColor.accentSoft
@@ -446,7 +456,7 @@ private struct EchoProviderSourceRow: View {
         self.showCleanup = showCleanup
         self.closeClaude = closeClaude
         _on = AppStorage(wrappedValue: true, provider.backupPrefKey)
-        _autoDelete = AppStorage(wrappedValue: true, provider.autoDeletePrefKey ?? "_unused_autodel_\(provider.source.rawValue)")
+        _autoDelete = AppStorage(wrappedValue: false, provider.autoDeletePrefKey ?? "_unused_autodel_\(provider.source.rawValue)")
         _days = AppStorage(wrappedValue: 30, provider.autoDeleteDaysPrefKey ?? "_unused_days_\(provider.source.rawValue)")
     }
 

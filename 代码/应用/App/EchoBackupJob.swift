@@ -24,6 +24,7 @@ enum EchoBackupJob {
                 (s, try s.items(), d)
             }
             let total = lists.reduce(0) { $0 + $1.1.count }
+            progress(0, total)
             var all = EchoBackupResult(), before = 0
             for (src, items, d) in lists {
                 let one = try EchoBackup.run(items: items, computerDir: d, policy: EchoPrefs.policy) { n, _ in progress(before + n, total) }
@@ -92,6 +93,12 @@ enum EchoBackupJob {
         let list = EchoAutoDelete.codexCandidates(source: EchoBackup.codexSource, dir: dir, days: EchoPrefs.autoDeleteCodexDays)
         guard !list.isEmpty else { return nil }
         let r = EchoAutoDelete.run(list)
+        if !r.removed.isEmpty {
+            let ids = r.removed.map { EchoCodexProvider().sessionID(from: $0) }
+            do { _ = try EchoCodexMove.removeThreads(ids) } catch {
+                NSLog("回响自动清理 Codex 同步数据库失败：%@", error.localizedDescription)
+            }
+        }
         NSLog("回响自动清理 Codex：%d 个会话移到废纸篓，释放 %.1fMB，失败 %d", r.count, Double(r.bytes) / 1e6, r.failures.count)
         for f in r.failures { NSLog("回响自动清理 Codex 失败：%@：%@", f.path, f.message) }
         return r.count > 0 ? (r.count, r.bytes) : nil

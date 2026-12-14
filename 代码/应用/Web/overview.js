@@ -269,7 +269,11 @@
     const yMax = Math.max(stepBase, Math.ceil((maxVal * 1.16) / stepBase) * stepBase);
     const yTicks = [0, 0.5, 1].map((r) => yMax * r);
 
-    const W = 852, H = 164, padL = 44, padR = 14, padT = 14, padB = 24, plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 7;
+    const host = $("trend");
+    const boxW = host ? Math.round(host.clientWidth - 40) : 852;
+    const W = Math.max(320, Math.min(852, boxW > 100 ? boxW : 852));
+    const compact = W < 520;
+    const H = compact ? 156 : 164, padL = compact ? 42 : 44, padR = compact ? 8 : 14, padT = 14, padB = 24, plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 7;
     const toY = (v) => padT + plotH - (v / yMax) * plotH;
 
     let svg = `<svg viewBox="0 0 ${W} ${H}">`;
@@ -663,6 +667,16 @@
     const s = e.target.closest(".sess[data-id]");
     if (s) post({ open: s.dataset.id });
   };
+  let lastTrendW = 0, resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const host = $("trend");
+      if (!host || !weeks.length) return;
+      const w = Math.round(host.clientWidth);
+      if (Math.abs(w - lastTrendW) >= 8) { lastTrendW = w; trend(); }
+    }, 120);
+  });
   Tip.init(".name .title, .name .path");
   load(false);
 })();

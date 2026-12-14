@@ -355,7 +355,7 @@ extension EchoBrowserView {
 
     func doReplace(_ s: EchoSession, _ src: URL, _ local: URL) {
         // 本机这份记的文件夹（挪过的按移动记录）：替换后位置不变，恢复命令还用它
-        let dir = (try? EchoSessionScan.read(local).cwd).flatMap { $0.isEmpty ? nil : $0 } ?? s.meta.cwd
+        let dir = (local.pathExtension == "jsonl" ? (try? s.app.provider.readMeta(local).cwd) : nil).flatMap { $0.isEmpty ? nil : $0 } ?? s.meta.cwd
         let shown = state.sessions.first { $0.sessionId == s.sessionId && $0.computer == EchoPrefs.computerName }?.meta.cwd ?? dir
         runSync(s, shown) { try EchoRestore.replace(s, from: src, local: local) }
     }
@@ -407,7 +407,7 @@ extension EchoBrowserView {
         state.lastSuccess = nil
         state.backupNow()
         doneTitle = "已恢复会话"
-        moveCmd = EchoResume.command(.claude, cwd: dir, id: s.sessionId)
+        moveCmd = EchoResume.command(s.app, cwd: dir, id: s.sessionId)
         moveDone = "已恢复到 \((dir as NSString).abbreviatingWithTildeInPath)，可复制恢复命令继续会话"
     }
 
@@ -432,8 +432,8 @@ extension EchoBrowserView {
         // 菜单在每次画行时就会构造，这里只按是不是本机的会话判断，不查文件；点下去时改名、删除、挪各自再查
         let local = s.computer == EchoPrefs.computerName
         let targets = group.count > 1 ? group : [s]
-        // 支持同步到本机的会话在另一台电脑上、或本机原会话已被清理：「同步到本机」（EchoRestore），本机有同一个会话时比较新旧再决定
-        let restorable = group.count < 2 && s.app.caps.canSyncLocal && (!local || EchoRename.originalURL(for: s) == nil)
+        // 支持恢复的会话在另一台电脑上、或本机可恢复文件已不在：「恢复会话…」（EchoRestore），本机有同一个会话时比较新旧再决定
+        let restorable = group.count < 2 && s.app.caps.canSyncLocal && (!local || !s.app.provider.hasLocalResumeFile(for: s))
         if group.count < 2 {
             // 到会话所在的文件夹接着聊
             if restorable {

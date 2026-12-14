@@ -25,8 +25,8 @@ enum EchoBackupLock {
 }
 
 enum EchoBackupRule {
-    /// slim：会话文件，瘦身加密钥打码；mask：工具输出存成的文本文件，逐行密钥打码；copy：原样复制
-    enum Action: Equatable { case slim, mask, copy, skip }
+    /// slim：会话文件，瘦身加密钥打码；mask：工具输出存成的文本文件，逐行密钥打码；agyDB：Antigravity 对话库瘦身压缩快照；copy：原样复制
+    enum Action: Equatable { case slim, mask, agyDB, copy, skip }
 
     /// 工具输出太长时 Claude Code 存成的文件（<会话>/tool-results/ 下面，图片和 PDF 另算）：里面可能有读配置文件读出来的密钥，
     /// 和会话文件里的工具结果一样打码、一样按「工具结果」的期限到期（清理时移到废纸篓）
@@ -327,6 +327,9 @@ enum EchoBackup {
                     // 修改时间照原文件的：清理按它算这份工具输出哪天到期
                     try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: f.stamp.mtime)], ofItemAtPath: tmp.path)
                     bytesOut = Int64((try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(f.stamp.size))
+                } else if f.action == .agyDB {
+                    try EchoAntigravityDB.slimAndCompress(from: f.url, to: tmp)
+                    bytesOut = Int64((try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
                 } else {
                     try fm.copyItem(at: f.url, to: tmp)
                 }

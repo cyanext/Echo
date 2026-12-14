@@ -11,9 +11,54 @@ import SwiftUI
 final class EchoState: ObservableObject {
     static let shared = EchoState()
 
+    /// 首次启动准备阶段（驱动 EchoLaunchProgressView 的进度条与步骤文字）
+    enum LaunchStage: Equatable {
+        case idle
+        case scanning
+        case backingUp(done: Int, total: Int)
+        case indexing
+        case buildingOverview
+        case ready
+    }
+
     @Published var running = false
+    @Published var launchStage: LaunchStage = .idle
     /// 下好了更新、等这次备份跑完就退出换程序包：不再开始新的备份
     var updating = false
+
+    var launchProgress: Double {
+        switch launchStage {
+        case .idle: return 0.04
+        case .scanning: return 0.12
+        case .backingUp(let d, let t):
+            guard t > 0 else { return 0.18 }
+            return 0.14 + 0.60 * Double(min(d, t)) / Double(t)
+        case .indexing: return 0.82
+        case .buildingOverview: return 0.94
+        case .ready: return 1.0
+        }
+    }
+
+    var launchTitle: String {
+        switch launchStage {
+        case .idle, .scanning: return "正在扫描本机 AI 会话"
+        case .backingUp: return "正在备份与精简会话"
+        case .indexing: return "正在建立检索索引"
+        case .buildingOverview: return "正在整理会话与数据总览"
+        case .ready: return "准备完成"
+        }
+    }
+
+    var launchDetail: String {
+        switch launchStage {
+        case .idle, .scanning: return "检测 Claude Code、Codex 与 Antigravity 记录"
+        case .backingUp(let d, let t):
+            return t > 0 ? "已处理 \(d) / \(t) 个文件 · 以后增量备份仅需一两秒" : "准备写入备份目录…"
+        case .indexing: return "建立全文与分支检索索引"
+        case .buildingOverview: return "汇总近期会话列表与用量趋势"
+        case .ready: return "即将进入回响"
+        }
+    }
     @Published var done = 0
     @Published var total = 0
     @Published var lastSuccess: Date?
@@ -52,14 +97,23 @@ final class EchoState: ObservableObject {
 
     private var timer: Timer?
 
-    func start() {
+    func start(initialLaunch: Bool = false) {
         EchoPrefs.pinBackupRoot()
         if let warn = EchoMigrate.runPending() { error = warn }
         overview = EchoStats.loadLast()   // 先显示上次整理好的总览，后台再刷新
         EchoPrices.refreshIfDue()
         lastSuccess = EchoPrefs.lastSuccess
         cleanupDays = EchoBackup.cleanupDays()
-        backupIfNeeded()
+        if initialLaunch {
+            launchStage = .scanning
+            if EchoPrefs.enabledSources.isEmpty {
+                reloadSessions(forInitialLaunch: true)
+            } else {
+                backupNow(isInitial: true)
+            }
+        } else {
+            backupIfNeeded()
+        }
         // 每小时看一次：到了设置的间隔就备份；选「每天」时电脑每天第一次开机或唤醒后备份，不用固定时间点
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
             Task { @MainActor in EchoState.shared.backupIfNeeded() }
@@ -88,29 +142,35 @@ final class EchoState: ObservableObject {
         backupNow()
     }
 
-    func backupNow() {
+    func backupNow(isInitial: Bool = false) {
         guard !running, !updating else { return }
         running = true
         lastBackupRun = Date()
         error = nil
         done = 0
         total = 0
+        if isInitial { launchStage = .scanning }
         cleanupDays = EchoBackup.cleanupDays()
         Task.detached(priority: .utility) {
             var last = Date.distantPast
             let job = EchoBackupJob.run { done, total in
-                guard done == total || Date().timeIntervalSince(last) > 0.3 else { return }
+                guard done == 0 || done == total || Date().timeIntervalSince(last) > 0.2 else { return }
                 last = Date()
-                Task { @MainActor in EchoState.shared.done = done; EchoState.shared.total = total }
+                Task { @MainActor in
+                    let s = EchoState.shared
+                    s.done = done; s.total = total
+                    if isInitial { s.launchStage = .backingUp(done: done, total: total) }
+                }
             }
             let r = job.result
             // 备份完更新 ech 的索引（只处理变了的备份文件），扫出的列表直接给左栏用，不再扫一遍
             var fresh: (EchoScanResult, [String])?
             if case .success = r {
-                await MainActor.run { EchoState.shared.indexing = true }
+                await MainActor.run {
+                    EchoState.shared.indexing = true
+                    if isInitial { EchoState.shared.launchStage = .indexing }
+                }
                 fresh = EchoState.scanAndIndex(EchoPrefs.backupRoot)
-                // 本机仓库的提交记录写进备份，另一台电脑的总览和 ech list 也算得上（只读仓库）
-                if let fresh { EchoGitLog.write(EchoGitLog.dirs(fresh.0.sessions)) }
             }
             let settled = fresh
             await MainActor.run {
@@ -126,7 +186,18 @@ final class EchoState: ObservableObject {
                 case .failure(let e):
                     s.error = e.localizedDescription
                 }
-                if let settled { s.apply(settled.0, waitIndex: settled.1) } else { s.reloadSessions() }
+                if let settled {
+                    if isInitial { s.launchStage = .buildingOverview }
+                    s.apply(settled.0, waitIndex: settled.1, markLaunchReady: isInitial)
+                    // Git 仓库提交扫描拆到后台低优先级异步执行，不阻塞首次进入主界面
+                    let dirs = EchoGitLog.dirs(settled.0.sessions)
+                    Task.detached(priority: .background) {
+                        EchoGitLog.write(dirs)
+                        await MainActor.run { EchoState.shared.rebuildOverview() }
+                    }
+                } else {
+                    s.reloadSessions(forInitialLaunch: isInitial)
+                }
             }
         }
     }
@@ -140,12 +211,12 @@ final class EchoState: ObservableObject {
     }
 
     /// 用扫好的列表刷新左栏，再整理总览
-    private func apply(_ scan: EchoScanResult, waitIndex: [String]? = nil) {
+    private func apply(_ scan: EchoScanResult, waitIndex: [String]? = nil, markLaunchReady: Bool = false) {
         sessions = scan.sessions
         waitList = scan.waiting
         if let waitIndex { self.waitIndex = waitIndex }
         watchCloud()
-        rebuildOverview()
+        rebuildOverview(markLaunchReady: markLaunchReady)
     }
 
     /// 有文件在等 iCloud 下载时，每 15 秒看一眼；有下完的就重扫列表、更新索引和总览（读过的有缓存，只读新到的）
@@ -172,7 +243,7 @@ final class EchoState: ObservableObject {
     }
 
 
-    func reloadSessions() {
+    func reloadSessions(skipIndex: Bool = false, forInitialLaunch: Bool = false) {
         guard !scanning else { return }
         scanning = true
         let root = EchoPrefs.backupRoot
@@ -180,17 +251,20 @@ final class EchoState: ObservableObject {
             let scan = EchoLibrary.scan(backupRoot: root, skipCloud: true)
             await MainActor.run {
                 EchoState.shared.scanning = false
-                EchoState.shared.apply(scan)
+                if forInitialLaunch { EchoState.shared.launchStage = .buildingOverview }
+                EchoState.shared.apply(scan, markLaunchReady: forInitialLaunch)
                 EchoState.shared.recent = EchoRecentDeleted.load()   // 废纸篓清倒了的去掉
                 if !EchoState.shared.running { EchoState.shared.lastSuccess = EchoPrefs.lastSuccess }
             }
-            // 列表先出来，索引随后跟上：删掉的会话不再被 ech 搜到，改了名、移了文件夹的按新的写（文件没变时只是查一遍大小和时间）
-            do { try EchoIndex.update(scan) } catch { NSLog("回响：更新索引失败：%@", error.localizedDescription) }
+            if !skipIndex {
+                // 列表先出来，索引随后跟上：删掉的会话不再被 ech 搜到，改了名、移了文件夹的按新的写（文件没变时只是查一遍大小和时间）
+                do { try EchoIndex.update(scan) } catch { NSLog("回响：更新索引失败：%@", error.localizedDescription) }
+            }
         }
     }
 
     /// 后台整理总览；正在整理时又来一次，整理完再跑一遍
-    func rebuildOverview() {
+    func rebuildOverview(markLaunchReady: Bool = false) {
         guard !buildingOverview else { overviewAgain = true; return }
         buildingOverview = true
         let list = sessions, root = EchoPrefs.backupRoot
@@ -202,6 +276,7 @@ final class EchoState: ObservableObject {
                 s.waitStats = waiting
                 s.watchCloud()
                 s.buildingOverview = false
+                if markLaunchReady || s.launchStage == .buildingOverview { s.launchStage = .ready }
                 if s.overviewAgain { s.overviewAgain = false; s.rebuildOverview() }
             }
         }
@@ -226,10 +301,16 @@ final class EchoState: ObservableObject {
     func delete(_ list: [EchoSession], keepStats: Bool = true, purge: Bool = false) throws {
         if keepStats { try EchoDeleted.add(list.map { try EchoDeleted.make($0) }, EchoPrefs.computerDir) }
         else { EchoDeleted.forget(Set(list.map { $0.computer + "/" + $0.sessionId }), EchoPrefs.backupRoot) }
-        var firstError: Error?, done: [EchoTrashed] = []
+        var firstError: Error?, done: [EchoTrashed] = [], codexRemoved: [String] = []
         for s in list {
-            do { done.append(EchoTrashed(s, undo: try EchoDelete.trash(EchoDelete.paths(for: s)))) } catch { firstError = firstError ?? error }
+            do {
+                let paths = EchoDelete.paths(for: s)
+                let undo = try EchoDelete.trash(paths)
+                done.append(EchoTrashed(s, undo: undo))
+                if s.app == .codex, paths.original != nil { codexRemoved.append(s.sessionId) }
+            } catch { firstError = firstError ?? error }
         }
+        if !codexRemoved.isEmpty { _ = try? EchoCodexMove.removeThreads(codexRemoved) }
         if purge {
             for t in done { do { try EchoDelete.purge(t.undo) } catch { firstError = firstError ?? error } }
         } else if !done.isEmpty {
@@ -356,9 +437,11 @@ enum EchoWindows {
         }
         // 浏览读的是备份：打开窗口时顺手增量备份一次，今天的会话也能看到（只写变过的文件，一两秒）
         let s = EchoState.shared
-        // 列表还没读过时先读已有的备份，不等这次备份做完（备份完会再读一遍）
-        if s.sessions.isEmpty { s.reloadSessions() }
-        if s.running { } else if let d = s.lastBackupRun, Date().timeIntervalSince(d) < 300 { s.reloadSessions() } else { s.backupNow() }
+        // 正在首次/增量备份时不再并发扫盘和抢索引锁；已有备份且不在备份中时先快速显示列表
+        let needBackup = !s.running && (s.lastBackupRun == nil || Date().timeIntervalSince(s.lastBackupRun!) >= 300)
+        if s.sessions.isEmpty && !s.running { s.reloadSessions(skipIndex: needBackup) }
+        if needBackup { s.backupNow() }
+        else if !s.running && !s.sessions.isEmpty { s.reloadSessions() }
         EchoMenuBar.shared.windowWillShow()
         NSApp.activate(ignoringOtherApps: true)
         browser?.makeKeyAndOrderFront(nil)
@@ -438,11 +521,12 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
             badge = EchoState.shared.objectWillChange.sink { _ in
                 DispatchQueue.main.async { NSApp.dockTile.badgeLabel = EchoState.shared.needsAttention ? "!" : nil }
             }
-            // 第一次打开：先走首次设置，点「完成」才开始备份；首次设置里勾着的开机自动启动、命令行工具 ech 这时执行
+            // 第一次打开：先走精简首次设置，点「完成并开始备份」后先进入准备进度页，跑完自动打开主界面
             if EchoOnboarding.needed {
                 EchoOnboarding.show {
                     EchoOnboarding.finish()
-                    EchoState.shared.start(); EchoWindows.showBrowser()
+                    EchoOnboarding.showLaunchProgress { EchoWindows.showBrowser() }
+                    EchoState.shared.start(initialLaunch: true)
                 }
                 return
             }
@@ -452,8 +536,14 @@ final class EchoAppDelegate: NSObject, NSApplicationDelegate {
                 if !EchoCLIInstall.installed { try? EchoCLIInstall.install() }
             }
             EchoCLIInstall.refreshIfInstalled()
-            EchoState.shared.start()
-            if !quietLaunch { EchoWindows.showBrowser() }
+            let needProgress = !quietLaunch && EchoStats.loadLast() == nil && EchoPrefs.lastSuccess == nil
+            if needProgress {
+                EchoOnboarding.showLaunchProgress { EchoWindows.showBrowser() }
+                EchoState.shared.start(initialLaunch: true)
+            } else {
+                EchoState.shared.start()
+                if !quietLaunch { EchoWindows.showBrowser() }
+            }
         }
     }
 

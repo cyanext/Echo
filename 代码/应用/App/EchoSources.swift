@@ -66,6 +66,7 @@ protocol EchoProvider {
     func scanBackupFiles(root: URL) -> [(url: URL, stamp: EchoFileStamp)]
     func sessionID(from url: URL) -> String
     func originalURL(for session: EchoSession) -> URL?
+    func hasLocalResumeFile(for session: EchoSession) -> Bool
     func findOriginSession(id: String) -> URL?
 
     // MARK: 2. 外部元数据与列表扫描
@@ -98,6 +99,10 @@ extension EchoProvider {
 
     func loadExternalMeta(appDir: URL) -> [String: EchoExternalMeta] {
         loadTitles(appDir: appDir).mapValues { EchoExternalMeta(title: $0) }
+    }
+
+    func hasLocalResumeFile(for session: EchoSession) -> Bool {
+        originalURL(for: session) != nil
     }
 
     func exportExternalIndex(from root: URL?, to appDir: URL) {}

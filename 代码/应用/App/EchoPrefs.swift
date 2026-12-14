@@ -86,7 +86,7 @@ enum EchoPrefs {
 
     static func isAutoDeleteEnabled(_ s: EchoSource) -> Bool {
         guard let k = s.provider.autoDeletePrefKey else { return false }
-        return d.object(forKey: k) == nil ? true : d.bool(forKey: k)
+        return d.object(forKey: k) == nil ? false : d.bool(forKey: k)
     }
     static func autoDeleteDays(for s: EchoSource) -> Int {
         guard let k = s.provider.autoDeleteDaysPrefKey else { return 30 }
@@ -111,11 +111,11 @@ enum EchoPrefs {
         return dates.contains(where: { $0 == nil }) ? nil : dates.compactMap { $0 }.min()
     }
 
-    /// 自动删除 Claude 里不活跃的会话（默认开，30 天）
-    static var autoDelete: Bool { get { d.object(forKey: "autoDelete") == nil ? true : d.bool(forKey: "autoDelete") } set { d.set(newValue, forKey: "autoDelete") } }
+    /// 自动删除 Claude 里不活跃的会话（默认关，按需开启）
+    static var autoDelete: Bool { get { d.object(forKey: "autoDelete") == nil ? false : d.bool(forKey: "autoDelete") } set { d.set(newValue, forKey: "autoDelete") } }
     static var autoDeleteDays: Int { get { int("autoDeleteDays", 30) } set { d.set(newValue, forKey: "autoDeleteDays") } }
-    /// Codex 也自动清理（默认开，30 天）：Codex 自己不删会话，一直攒着
-    static var autoDeleteCodex: Bool { get { d.object(forKey: "autoDeleteCodex") == nil ? true : d.bool(forKey: "autoDeleteCodex") } set { d.set(newValue, forKey: "autoDeleteCodex") } }
+    /// Codex 自动清理（默认关，按需开启）
+    static var autoDeleteCodex: Bool { get { d.object(forKey: "autoDeleteCodex") == nil ? false : d.bool(forKey: "autoDeleteCodex") } set { d.set(newValue, forKey: "autoDeleteCodex") } }
     static var autoDeleteCodexDays: Int { get { int("autoDeleteCodexDays", 30) } set { d.set(newValue, forKey: "autoDeleteCodexDays") } }
 
     static let cleanRulesVersion = 2   // 2：工具输出存成的文本文件也打码、也按期限到期，已有的备份全部过一遍

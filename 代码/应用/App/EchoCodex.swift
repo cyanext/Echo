@@ -13,7 +13,7 @@ struct EchoCodexProvider: EchoProvider {
 
     let caps = EchoProviderCaps(
         canRename: false,
-        canSyncLocal: false,
+        canSyncLocal: true,
         canHandoff: false,
         canMoveOrigin: true,
         canDeleteOrigin: true,
@@ -59,7 +59,9 @@ struct EchoCodexProvider: EchoProvider {
     }
 
     func sessionID(from url: URL) -> String {
-        let name = url.deletingPathExtension().lastPathComponent
+        var u = url
+        if u.pathExtension == "zst" { u = u.deletingPathExtension() }
+        let name = u.deletingPathExtension().lastPathComponent
         return name.hasPrefix("rollout-") ? String(name.suffix(36)) : name
     }
 
@@ -72,13 +74,7 @@ struct EchoCodexProvider: EchoProvider {
     }
 
     func findOriginSession(id: String) -> URL? {
-        let fm = FileManager.default
-        let sessions = origin.appendingPathComponent("sessions")
-        let e = fm.enumerator(at: sessions, includingPropertiesForKeys: nil)
-        while let u = e?.nextObject() as? URL {
-            if u.lastPathComponent.hasSuffix(id + ".jsonl") { return u }
-        }
-        return nil
+        EchoCodexRestore.existing(id, origin: origin)
     }
 
     func loadTitles(appDir: URL) -> [String: String] {
@@ -196,6 +192,39 @@ enum EchoCodexMove {
         try backup(try EchoDB(db, create: false), to: backups)
     }
 
+    /// 清理或删除本机 Codex 会话时，同步从 ~/.codex/state_5.sqlite 的 threads 表移除对应行（改前先备份数据库），避免 Codex 侧栏点击已清理条目报错
+    @discardableResult
+    static func removeThreads(_ ids: [String], db: URL = db, backups: URL = backups) throws -> Int {
+        let unique = Array(Set(ids.filter { !$0.isEmpty }))
+        guard !unique.isEmpty, FileManager.default.fileExists(atPath: db.path) else { return 0 }
+        let conn = try EchoDB(db, create: false)
+        var matched: [String] = []
+        do {
+            let check = try conn.prepare("SELECT 1 FROM threads WHERE id = ? LIMIT 1")
+            for id in unique {
+                try check.bind([id])
+                if try check.step() { matched.append(id) }
+            }
+        }
+        guard !matched.isEmpty else { return 0 }
+        try backup(conn, to: backups)
+        try conn.exec("BEGIN IMMEDIATE")
+        var deleted = 0
+        do {
+            let st = try conn.prepare("DELETE FROM threads WHERE id = ?")
+            for id in matched {
+                try st.bind([id])
+                _ = try st.step()
+                deleted += conn.changes
+            }
+            try conn.exec("COMMIT")
+        } catch {
+            try? conn.exec("ROLLBACK")
+            throw error
+        }
+        return deleted
+    }
+
     static func backup(_ conn: EchoDB, to dir: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -206,5 +235,199 @@ enum EchoCodexMove {
         try conn.exec("VACUUM INTO '\(out.path.replacingOccurrences(of: "'", with: "''"))'")
         let all = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "sqlite" }
         for u in all.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).dropFirst(10) { try? fm.removeItem(at: u) }
+    }
+}
+
+/// 恢复 Codex 会话：把回响备份里的 rollout-*.jsonl 写回 ~/.codex/sessions/YYYY/MM/DD/，
+/// 兼容旧版瘦身把 session_meta.payload.base_instructions 压成字符串的备份（恢复时还原成 {"text":"..."} 对象）；
+/// 若本机 ~/.codex/state_5.sqlite 里有这个会话的记录，先备份数据库再更新 rollout_path、cwd 与 archived = 0。
+enum EchoCodexRestore {
+    private static let kPayload = RawJSON.quoted("payload"), kId = RawJSON.quoted("id")
+    private static let kTimestamp = RawJSON.quoted("timestamp"), kRole = RawJSON.quoted("role")
+
+    /// 本机 ~/.codex 下有没有这个会话（sessions 或 archived_sessions，支持 .jsonl 和 .jsonl.zst）
+    static func existing(_ id: String, origin: URL = EchoBackup.codexSource) -> URL? {
+        let fm = FileManager.default
+        for sub in ["sessions", "archived_sessions"] {
+            let root = origin.appendingPathComponent(sub)
+            guard let en = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { continue }
+            for case let u as URL in en {
+                let name = u.lastPathComponent
+                if name.hasSuffix(id + ".jsonl") || name.hasSuffix(id + ".jsonl.zst") { return u }
+            }
+        }
+        return nil
+    }
+
+    /// 提取 Codex 会话里的对话消息标识（user/assistant 消息，不含系统说明与工具记录）：优先 payload.id，兜底 timestamp|role
+    static func messageIDs(_ url: URL) throws -> Set<String> {
+        var ids = Set<String>()
+        try EchoLines.each(url) { line in
+            let b = EchoLines.trim(line)
+            guard EchoStorage.codexKind(b).isMessage, let j = RawJSON.parse(b), let p = j[kPayload] else { return }
+            if let raw = p[kId]?.stringRaw, let id = EchoSlim.decode(raw), !id.isEmpty {
+                ids.insert("id:" + id)
+            } else if let tsRaw = j[kTimestamp]?.stringRaw, let ts = EchoSlim.decode(tsRaw), !ts.isEmpty,
+                      let rRaw = p[kRole]?.stringRaw, let role = EchoSlim.decode(rRaw) {
+                ids.insert("ts:\(ts)|\(role)")
+            }
+        }
+        return ids
+    }
+
+    /// 计算写回本机 sessions/YYYY/MM/DD/<name>.jsonl 的目标路径
+    static func targetURL(for src: URL, origin: URL, now: Date = Date()) -> URL {
+        var name = src.lastPathComponent
+        if name.hasSuffix(".zst") { name = String(name.dropLast(4)) }
+        if name.hasPrefix("rollout-") {
+            let d = name.dropFirst("rollout-".count).prefix(10).split(separator: "-")
+            if d.count == 3, d[0].count == 4, d[1].count == 2, d[2].count == 2 {
+                return origin.appendingPathComponent("sessions/\(d[0])/\(d[1])/\(d[2])/\(name)")
+            }
+        }
+        let comps = src.deletingLastPathComponent().pathComponents
+        if comps.count >= 3 {
+            let tail = Array(comps.suffix(3))
+            if tail[0].count == 4, tail[1].count == 2, tail[2].count == 2, tail.allSatisfy({ $0.allSatisfy(\.isNumber) }) {
+                return origin.appendingPathComponent("sessions/\(tail[0])/\(tail[1])/\(tail[2])/\(name)")
+            }
+        }
+        let f = DateFormatter(); f.dateFormat = "yyyy/MM/dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        return origin.appendingPathComponent("sessions/\(f.string(from: now))/\(name)")
+    }
+
+    /// 写到目标旁的临时隐藏文件（以「.」开头，Codex 不认）：第一行按需修补 base_instructions 对象和 cwd，其余行原样流式写出并核对字节数
+    private static func stage(_ src: URL, beside dest: URL, id: String, cwd: String?) throws -> URL {
+        let fm = FileManager.default
+        let dir = dest.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(".\(id).jsonl.echo-tmp")
+        try? fm.removeItem(at: tmp)
+        let srcSize = (try fm.attributesOfItem(atPath: src.path)[.size] as? Int64) ?? 0
+        guard fm.createFile(atPath: tmp.path, contents: nil) else {
+            throw EchoRestore.Fail(errorDescription: "无法创建临时文件，请检查目录权限")
+        }
+        var lineIndex = 0, firstOld = 0, firstNew = 0
+        var written: Int64 = 0
+        do {
+            let fh = try FileHandle(forWritingTo: tmp)
+            var closed = false
+            defer { if !closed { try? fh.close() } }
+            var buf = [UInt8]()
+            buf.reserveCapacity(256 << 10)
+            func flush() throws {
+                guard !buf.isEmpty else { return }
+                try fh.write(contentsOf: buf)
+                written += Int64(buf.count)
+                buf.removeAll(keepingCapacity: true)
+            }
+            try EchoLines.each(src) { line in
+                if lineIndex == 0 {
+                    firstOld = line.count
+                    if let fixed = EchoSlim.fixCodexMetaLine(line, cwd: cwd) {
+                        buf.append(contentsOf: fixed)
+                        buf.append(0x0A)
+                        firstNew = fixed.count + 1
+                    } else {
+                        buf.append(contentsOf: line)
+                        firstNew = line.count
+                    }
+                } else {
+                    buf.append(contentsOf: line)
+                }
+                lineIndex += 1
+                if buf.count >= 256 << 10 { try flush() }
+            }
+            try flush()
+            try fh.close()
+            closed = true
+            let outSize = (try fm.attributesOfItem(atPath: tmp.path)[.size] as? Int64) ?? 0
+            let expected = src.pathExtension == "zst" ? nil : (srcSize - Int64(firstOld) + Int64(firstNew))
+            guard lineIndex > 0, outSize > 0, outSize == written, expected == nil || outSize == expected else {
+                throw EchoRestore.Fail(errorDescription: "复制会话没有完成，请重试")
+            }
+            return tmp
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+    }
+
+    /// 本机 state_5.sqlite 里已有这个会话记录时，先备份数据库再同步 rollout_path、cwd（可选）和 archived = 0；没有记录时不改库
+    static func syncDB(sessionId: String, rolloutPath: String, cwd: String?, db: URL, backups: URL) throws {
+        guard FileManager.default.fileExists(atPath: db.path) else { return }
+        let conn = try EchoDB(db, create: false)
+        var exists = false
+        try conn.rows("SELECT 1 FROM threads WHERE id = ? LIMIT 1", [sessionId]) { _ in exists = true }
+        guard exists else { return }
+        try EchoCodexMove.backup(conn, to: backups)
+        try conn.exec("BEGIN IMMEDIATE")
+        do {
+            if let cwd, !cwd.isEmpty {
+                let st = try conn.prepare("UPDATE threads SET rollout_path = ?, cwd = ?, archived = 0 WHERE id = ?")
+                try st.bind([rolloutPath, cwd, sessionId])
+                _ = try st.step()
+            } else {
+                let st = try conn.prepare("UPDATE threads SET rollout_path = ?, archived = 0 WHERE id = ?")
+                try st.bind([rolloutPath, sessionId])
+                _ = try st.step()
+            }
+            try conn.exec("COMMIT")
+        } catch {
+            try? conn.exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// 新写回本机：写入 ~/.codex/sessions/YYYY/MM/DD/<name>.jsonl，刷新修改时间，同步 state_5.sqlite（若有记录）并记移动记录
+    @discardableResult
+    static func restore(_ s: EchoSession, from: URL? = nil, to dir: String,
+                        origin: URL = EchoBackup.codexSource, db: URL? = nil, backups: URL = EchoCodexMove.backups,
+                        codexDir: URL = EchoPrefs.codexDir, now: Date = Date()) throws -> URL {
+        if let u = existing(s.sessionId, origin: origin) {
+            throw EchoRestore.Fail(errorDescription: "本机已有此会话（\(u.lastPathComponent)），不再新写一份")
+        }
+        let fm = FileManager.default
+        let dir = EchoPath.resolve(dir)
+        let src = from ?? s.url
+        let dest = targetURL(for: src, origin: origin, now: now)
+        let tmp = try stage(src, beside: dest, id: s.sessionId, cwd: dir)
+        do {
+            try fm.moveItem(at: tmp, to: dest)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: dest.path)
+        try syncDB(sessionId: s.sessionId, rolloutPath: dest.path, cwd: dir, db: db ?? origin.appendingPathComponent("state_5.sqlite"), backups: backups)
+        try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
+        try EchoMoved.add([s.sessionId: dir], codexDir)
+        return dest
+    }
+
+    /// 用备份替换本机已有的 Codex 会话（支持原文件为 .jsonl / .jsonl.zst / archived_sessions）；原文件移到废纸篓
+    @discardableResult
+    static func replace(_ s: EchoSession, from: URL? = nil, local: URL,
+                        origin: URL = EchoBackup.codexSource, db: URL? = nil, backups: URL = EchoCodexMove.backups,
+                        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+                        now: Date = Date()) throws -> URL {
+        if EchoRename.isActive(local) { throw EchoRestore.Fail(errorDescription: "此会话 2 分钟内还有写入，请稍后再恢复") }
+        let fm = FileManager.default
+        let src = from ?? s.url
+        let sessionsRoot = origin.appendingPathComponent("sessions").standardizedFileURL.path + "/"
+        let localStd = local.standardizedFileURL.path
+        let dest = (localStd.hasPrefix(sessionsRoot) && local.pathExtension == "jsonl") ? local : targetURL(for: src, origin: origin, now: now)
+        let tmp = try stage(src, beside: dest, id: s.sessionId, cwd: nil)
+        do {
+            try trash(local)
+            if dest.standardizedFileURL != local.standardizedFileURL, fm.fileExists(atPath: dest.path) { try trash(dest) }
+            try fm.moveItem(at: tmp, to: dest)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: dest.path)
+        try syncDB(sessionId: s.sessionId, rolloutPath: dest.path, cwd: nil, db: db ?? origin.appendingPathComponent("state_5.sqlite"), backups: backups)
+        return dest
     }
 }

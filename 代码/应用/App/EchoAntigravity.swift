@@ -15,7 +15,7 @@ struct EchoAntigravityProvider: EchoProvider {
 
     let caps = EchoProviderCaps(
         canRename: false,
-        canSyncLocal: false,
+        canSyncLocal: true,
         canHandoff: false,
         canMoveOrigin: false,
         canDeleteOrigin: false,
@@ -70,6 +70,10 @@ struct EchoAntigravityProvider: EchoProvider {
 
     func originalURL(for session: EchoSession) -> URL? {
         findOriginSession(id: session.sessionId)
+    }
+
+    func hasLocalResumeFile(for session: EchoSession) -> Bool {
+        EchoAntigravityRestore.existing(session.sessionId) != nil
     }
 
     func findOriginSession(id: String) -> URL? {
@@ -220,6 +224,17 @@ enum EchoAntigravity {
         return EchoFileStamp(size: Int64(v.fileSize ?? 0), mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0)
     }
 
+    /// SQLite 文件状态：合并旁边的 -wal 大小和修改时间，确保 WAL 写入时触发增量重备
+    static func dbStamp(_ db: URL) -> EchoFileStamp? {
+        guard var st = fileStamp(db) else { return nil }
+        let wal = URL(fileURLWithPath: db.path + "-wal")
+        if let w = fileStamp(wal) {
+            st.size += w.size
+            st.mtime = max(st.mtime, w.mtime)
+        }
+        return st
+    }
+
     /// 合并发现多个根目录（CLI 优先，桌面版次之）下的会话与媒体文件，按会话 UUID 去重
     static func items(roots: [URL], keepMedia: Int = EchoPrefs.keepMedia) -> [EchoBackup.Item] {
         let fm = FileManager.default
@@ -236,6 +251,11 @@ enum EchoAntigravity {
                 guard let st = fileStamp(logFile), seenSessions.insert(uuid).inserted else { continue }
                 let rel = "brain/\(uuid)/.system_generated/logs/transcript_full.jsonl"
                 out.append(EchoBackup.Item(rel: rel, url: logFile, out: "sessions/\(uuid).jsonl", stamp: st, action: .slim))
+
+                let dbFile = root.appendingPathComponent("conversations/\(uuid).db")
+                if let dbSt = dbStamp(dbFile) {
+                    out.append(EchoBackup.Item(rel: "conversations/\(uuid).db", url: dbFile, out: "conversations/\(uuid).db.zst", stamp: dbSt, action: .agyDB))
+                }
 
                 if keepMedia != 0 {
                     var seenMedia = Set<String>()
@@ -686,13 +706,13 @@ enum EchoAntigravity {
 
     // MARK: 5. 列表扫描、首条用户消息与对话解析
 
-    private struct StepLine {
+    fileprivate struct StepLine {
         var step: Int
         var line: Int
         var dict: [String: Any]
     }
 
-    private static func loadSteps(_ url: URL) throws -> [StepLine] {
+    fileprivate static func loadSteps(_ url: URL) throws -> [StepLine] {
         var raw: [(step: Int, item: StepLine)] = []
         var ln = 0
         try EchoLines.each(url) { line in
@@ -943,5 +963,338 @@ enum EchoAntigravity {
         if EchoLines.has(b, nGeneric) { return (.toolResult, false) }
         if EchoLines.has(b, nCheckpoint) || EchoLines.has(b, nSystem) { return (.system, false) }
         return (.system, false)
+    }
+}
+
+// MARK: - Antigravity 对话库瘦身压缩与恢复
+
+/// 备份 conversations/<uuid>.db：通过 SQLite 只读在线备份 API 取一致性快照，
+/// 清理遥测快照表（gen_metadata、executor_metadata），对工具步骤（step_type = 132）的超大参数/结果/截图二进制做 protobuf 瘦身并给文本打码，
+/// 再 VACUUM + zstd 压缩（实测可降至原体积约 2%，恢复后 agy acp 完整加载并可正常续聊）
+enum EchoAntigravityDB {
+    private static let bigThreshold = 4096
+
+    enum FieldVal {
+        case varint(UInt64)
+        case bytes([UInt8])
+        case fixed64([UInt8])
+        case fixed32([UInt8])
+    }
+
+    private static func readVarint(_ b: [UInt8], _ i: inout Int) -> UInt64? {
+        var v: UInt64 = 0, shift: UInt64 = 0
+        while i < b.count {
+            let x = b[i]; i += 1
+            v |= UInt64(x & 0x7F) << shift
+            if (x & 0x80) == 0 { return v }
+            shift += 7
+            if shift >= 64 { return nil }
+        }
+        return nil
+    }
+
+    private static func parseFields(_ b: [UInt8]) -> [(Int, FieldVal)]? {
+        var i = 0, out: [(Int, FieldVal)] = []
+        while i < b.count {
+            guard let tag = readVarint(b, &i) else { return nil }
+            let fn64 = tag >> 3, wt = Int(tag & 7)
+            guard fn64 >= 1 && fn64 <= 536_870_911 else { return nil }
+            let fn = Int(fn64)
+            switch wt {
+            case 0:
+                guard let v = readVarint(b, &i) else { return nil }
+                out.append((fn, .varint(v)))
+            case 1:
+                guard i + 8 <= b.count else { return nil }
+                out.append((fn, .fixed64(Array(b[i..<(i + 8)]))))
+                i += 8
+            case 2:
+                guard let ln64 = readVarint(b, &i), ln64 <= UInt64(b.count - i) else { return nil }
+                let ln = Int(ln64)
+                out.append((fn, .bytes(Array(b[i..<(i + ln)]))))
+                i += ln
+            case 5:
+                guard i + 4 <= b.count else { return nil }
+                out.append((fn, .fixed32(Array(b[i..<(i + 4)]))))
+                i += 4
+            default:
+                return nil
+            }
+        }
+        return out
+    }
+
+    private static func appendVarint(_ v: UInt64, to out: inout [UInt8]) {
+        var x = v
+        while true {
+            let byte = UInt8(x & 0x7F)
+            x >>= 7
+            if x != 0 { out.append(byte | 0x80) } else { out.append(byte); return }
+        }
+    }
+
+    private static func encodeFields(_ fields: [(Int, FieldVal)]) -> [UInt8] {
+        var out: [UInt8] = []
+        for (fn, val) in fields {
+            let tagBase = UInt64(fn) << 3
+            switch val {
+            case .varint(let v):
+                appendVarint(tagBase, to: &out)
+                appendVarint(v, to: &out)
+            case .fixed64(let b):
+                appendVarint(tagBase | 1, to: &out)
+                out.append(contentsOf: b)
+            case .bytes(let b):
+                appendVarint(tagBase | 2, to: &out)
+                appendVarint(UInt64(b.count), to: &out)
+                out.append(contentsOf: b)
+            case .fixed32(let b):
+                appendVarint(tagBase | 5, to: &out)
+                out.append(contentsOf: b)
+            }
+        }
+        return out
+    }
+
+    private static func slimOrMaskText(_ raw: [UInt8], kind: String, asJSON: Bool) -> ([UInt8], Bool) {
+        if raw.count > bigThreshold {
+            let ph = EchoSlim.placeholder(kind, raw.count)
+            if asJSON {
+                let s = "{\"_cleaned\":\"\(ph)\"}"
+                return (Array(s.utf8), true)
+            }
+            return (Array(ph.utf8), true)
+        }
+        if let masked = EchoSecrets.mask(raw) { return (masked, true) }
+        return (raw, false)
+    }
+
+    /// 瘦身 step_type = 132（工具调用步骤）的 protobuf payload：保留 call_id/工具名/状态，大入参/大输出换占位、移除截图与大 diff 快照、小文本做密钥打码
+    static func slimType132(_ data: Data) -> (Data, Bool) {
+        let raw = [UInt8](data)
+        guard let top = parseFields(raw) else { return (data, false) }
+        var changed = false
+        var newTop: [(Int, FieldVal)] = []
+        newTop.reserveCapacity(top.count)
+
+        for (fn, val) in top {
+            if fn == 5, case .bytes(let b5) = val, let f5 = parseFields(b5) {
+                var nf5: [(Int, FieldVal)] = [], c5 = false
+                for (sfn, sval) in f5 {
+                    if sfn == 4, case .bytes(let btc) = sval, let tc = parseFields(btc) {
+                        var ntc: [(Int, FieldVal)] = [], ctc = false
+                        for (tfn, tval) in tc {
+                            if tfn == 3, case .bytes(let argBytes) = tval {
+                                let (nb, c) = slimOrMaskText(argBytes, kind: "工具参数", asJSON: true)
+                                ntc.append((tfn, .bytes(nb)))
+                                ctc = ctc || c
+                            } else { ntc.append((tfn, tval)) }
+                        }
+                        nf5.append((sfn, ctc ? .bytes(encodeFields(ntc)) : sval))
+                        c5 = c5 || ctc
+                    } else { nf5.append((sfn, sval)) }
+                }
+                newTop.append((fn, c5 ? .bytes(encodeFields(nf5)) : val))
+                changed = changed || c5
+            } else if fn == 140, case .bytes(let b140) = val, let f140 = parseFields(b140) {
+                var nf140: [(Int, FieldVal)] = [], c140 = false
+                for (sfn, sval) in f140 {
+                    if sfn == 1, case .bytes(let bkv) = sval, let kv = parseFields(bkv) {
+                        var nkv: [(Int, FieldVal)] = [], ckv = false
+                        for (kfn, kval) in kv {
+                            if kfn == 2, case .bytes(let kb) = kval {
+                                let (nb, c) = slimOrMaskText(kb, kind: "工具参数", asJSON: false)
+                                nkv.append((kfn, .bytes(nb)))
+                                ckv = ckv || c
+                            } else { nkv.append((kfn, kval)) }
+                        }
+                        nf140.append((sfn, ckv ? .bytes(encodeFields(nkv)) : sval))
+                        c140 = c140 || ckv
+                    } else if sfn == 2, case .bytes(let bres) = sval, let res = parseFields(bres) {
+                        var nres: [(Int, FieldVal)] = [], cres = false
+                        for (rfn, rval) in res {
+                            if rfn == 4, case .bytes = rval { cres = true; continue }
+                            if rfn == 6, case .bytes(let rb) = rval, rb.count > bigThreshold { cres = true; continue }
+                            if rfn == 1, case .bytes(let rb) = rval {
+                                let (nb, c) = slimOrMaskText(rb, kind: "工具结果", asJSON: false)
+                                nres.append((rfn, .bytes(nb)))
+                                cres = cres || c
+                            } else { nres.append((rfn, rval)) }
+                        }
+                        nf140.append((sfn, cres ? .bytes(encodeFields(nres)) : sval))
+                        c140 = c140 || cres
+                    } else { nf140.append((sfn, sval)) }
+                }
+                newTop.append((fn, c140 ? .bytes(encodeFields(nf140)) : val))
+                changed = changed || c140
+            } else {
+                newTop.append((fn, val))
+            }
+        }
+        guard changed else { return (data, false) }
+        return (Data(encodeFields(newTop)), true)
+    }
+
+    /// 对原库只读快照 -> 瘦身工具大载荷并清遥测表 -> VACUUM -> zstd 压缩到目标路径
+    static func slimAndCompress(from src: URL, to dstZst: URL) throws {
+        let fm = FileManager.default
+        let workDir = dstZst.deletingLastPathComponent()
+        let workDB = workDir.appendingPathComponent(".\(UUID().uuidString).agy-work.db")
+        defer {
+            for sfx in ["", "-wal", "-shm"] { try? fm.removeItem(atPath: workDB.path + sfx) }
+        }
+        try EchoDB.snapshot(from: src, to: workDB)
+        do {
+            let conn = try EchoDB(workDB, create: false)
+            var tables = Set<String>()
+            try conn.rows("SELECT name FROM sqlite_master WHERE type = 'table'") { tables.insert($0.text(0)) }
+            try conn.exec("BEGIN IMMEDIATE")
+            do {
+                if tables.contains("gen_metadata") { try conn.exec("DELETE FROM gen_metadata") }
+                if tables.contains("executor_metadata") { try conn.exec("DELETE FROM executor_metadata") }
+                if tables.contains("steps") {
+                    var updates: [(Int, Data)] = []
+                    try conn.rows("SELECT idx, step_payload FROM steps WHERE step_type = 132 AND step_payload IS NOT NULL") { st in
+                        guard let blob = st.blob(1) else { return }
+                        let (slimmed, changed) = slimType132(blob)
+                        if changed { updates.append((st.int(0), slimmed)) }
+                    }
+                    if !updates.isEmpty {
+                        let up = try conn.prepare("UPDATE steps SET step_payload = ? WHERE idx = ?")
+                        for (idx, blob) in updates { try up.run([blob, idx]) }
+                    }
+                }
+                try conn.exec("COMMIT")
+            } catch {
+                try? conn.exec("ROLLBACK")
+                throw error
+            }
+            try conn.exec("PRAGMA journal_mode = DELETE")
+            try conn.exec("VACUUM")
+        }
+        try EchoZstd.compressFile(from: workDB, to: dstZst, level: 3)
+    }
+}
+
+/// 恢复 Antigravity 会话：把备份里的 conversations/<id>.db.zst 解压校验后写回 ~/.gemini/antigravity-cli/conversations/<id>.db
+enum EchoAntigravityRestore {
+    /// 本机是否存在可恢复的 conversations/<id>.db（CLI 优先，桌面版次之）
+    static func existing(_ id: String, origins: [URL] = EchoAntigravityProvider.allOrigins) -> URL? {
+        let fm = FileManager.default
+        for r in origins {
+            let u = r.appendingPathComponent("conversations/\(id).db")
+            if fm.fileExists(atPath: u.path) { return u }
+        }
+        return nil
+    }
+
+    /// 备份目录中对应的压缩对话库路径（<appDir>/conversations/<id>.db.zst）
+    static func backupDB(for s: EchoSession) -> URL {
+        s.url.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("conversations/\(s.sessionId).db.zst")
+    }
+
+    /// 提取 Antigravity 会话的核心步骤编号（USER_INPUT=14、PLANNER_RESPONSE=15、CHECKPOINT=23），支持 .db 与 .jsonl 统一比对
+    static func messageIDs(_ url: URL) throws -> Set<String> {
+        var ids = Set<String>()
+        if url.pathExtension == "db" {
+            let hasWal = FileManager.default.fileExists(atPath: url.path + "-wal")
+            let conn = try EchoDB(url, readonly: true, create: false, immutable: !hasWal)
+            try conn.rows("SELECT idx FROM steps WHERE step_type IN (14, 15, 23)") { st in
+                ids.insert("step:\(st.int(0))")
+            }
+            return ids
+        }
+        let steps = try EchoAntigravity.loadSteps(url)
+        for s in steps {
+            let t = s.dict["type"] as? String ?? ""
+            if t == "USER_INPUT" || t == "PLANNER_RESPONSE" || t == "CHECKPOINT" {
+                ids.insert("step:\(s.step)")
+            }
+        }
+        return ids
+    }
+
+    static func isActive(_ db: URL) -> Bool {
+        if EchoRename.isActive(db) { return true }
+        let wal = URL(fileURLWithPath: db.path + "-wal")
+        return FileManager.default.fileExists(atPath: wal.path) && EchoRename.isActive(wal)
+    }
+
+    /// 解压到目标旁的临时隐藏文件并用 PRAGMA quick_check 验证数据库完整性
+    private static func stageDB(_ srcZst: URL, beside dest: URL, id: String) throws -> URL {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: srcZst.path) else {
+            throw EchoRestore.Fail(errorDescription: "此 Antigravity 会话的数据库尚未备份，请先在原电脑升级回响并备份一次后再恢复")
+        }
+        let dir = dest.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(".\(id).db.echo-tmp")
+        try? fm.removeItem(at: tmp)
+        do {
+            try EchoZstd.decompressFile(from: srcZst, to: tmp)
+            let sz = (try fm.attributesOfItem(atPath: tmp.path)[.size] as? Int64) ?? 0
+            guard sz > 0 else { throw EchoRestore.Fail(errorDescription: "解压会话数据库失败，请重试") }
+            let conn = try EchoDB(tmp, readonly: true, create: false, immutable: true)
+            var ok = false
+            try conn.rows("PRAGMA quick_check") { if $0.text(0).lowercased() == "ok" { ok = true } }
+            guard ok else { throw EchoRestore.Fail(errorDescription: "解压后的会话数据库不完整，请重试") }
+            return tmp
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+    }
+
+    /// 新写回本机：写入 ~/.gemini/antigravity-cli/conversations/<id>.db，刷修改时间并记移动记录
+    @discardableResult
+    static func restore(_ s: EchoSession, fromDB: URL? = nil, to dir: String,
+                        origin: URL = EchoAntigravityProvider.cliOrigin,
+                        origins: [URL]? = nil,
+                        agyDir: URL = EchoPrefs.antigravityDir,
+                        now: Date = Date()) throws -> URL {
+        let checkOrigins = origins ?? [origin]
+        if let u = existing(s.sessionId, origins: checkOrigins) {
+            throw EchoRestore.Fail(errorDescription: "本机已有此会话（\(u.lastPathComponent)），不再新写一份")
+        }
+        let fm = FileManager.default
+        let dir = EchoPath.resolve(dir)
+        let srcZst = fromDB ?? backupDB(for: s)
+        let dest = origin.appendingPathComponent("conversations/\(s.sessionId).db")
+        let tmp = try stageDB(srcZst, beside: dest, id: s.sessionId)
+        do {
+            try fm.moveItem(at: tmp, to: dest)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: dest.path)
+        try fm.createDirectory(at: agyDir, withIntermediateDirectories: true)
+        try EchoMoved.add([s.sessionId: dir], agyDir)
+        return dest
+    }
+
+    /// 用备份替换本机已有的 Antigravity 会话库：原 .db 及旁边的 -wal/-shm 移到废纸篓
+    @discardableResult
+    static func replace(_ s: EchoSession, fromDB: URL? = nil, local: URL,
+                        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
+                        now: Date = Date()) throws -> URL {
+        if isActive(local) { throw EchoRestore.Fail(errorDescription: "此会话 2 分钟内还有写入，请稍后再恢复") }
+        let fm = FileManager.default
+        let srcZst = fromDB ?? backupDB(for: s)
+        let tmp = try stageDB(srcZst, beside: local, id: s.sessionId)
+        do {
+            try trash(local)
+            for sfx in ["-wal", "-shm"] {
+                let side = URL(fileURLWithPath: local.path + sfx)
+                if fm.fileExists(atPath: side.path) { try? trash(side) }
+            }
+            try fm.moveItem(at: tmp, to: local)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: local.path)
+        return local
     }
 }

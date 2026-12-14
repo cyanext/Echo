@@ -268,6 +268,166 @@ enum EchoTests {
         check(st() == .diverged(local: f, mine: 1, theirs: 1), "同步：两边各有新内容算分叉，实际 \(st())")
         do { try EchoRestore.replace(s, local: f, open: { _ in true }, trash: { try fm.removeItem(at: $0) }); check(false, "同步：会话开着时不该替换") } catch {}
         check(fm.fileExists(atPath: f.path), "同步：没替换成时本机这份还在")
+
+        // Codex 恢复：兼容旧版瘦身把 base_instructions 压成字符串的备份、更新 state_5.sqlite、支持归档/新旧/分叉替换
+        let cxOrigin = t.appendingPathComponent("codex-origin"), cxBackups = t.appendingPathComponent("codex-db-backups")
+        let cxBackupDir = t.appendingPathComponent("备份/另一台/codex/sessions/2026/11/13")
+        let cxLocalBackup = t.appendingPathComponent("备份/本机/codex")
+        try fm.createDirectory(at: cxOrigin, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cxBackupDir, withIntermediateDirectories: true)
+        let cxId = "019a0000-0000-7000-8000-000000000001"
+        let cxName = "rollout-2026-11-13T08-00-00-\(cxId).jsonl"
+        let cxBackupFile = cxBackupDir.appendingPathComponent(cxName)
+        let oldMeta = #"{"timestamp":"2026-11-13T08:00:00.000Z","type":"session_meta","payload":{"id":"\#(cxId)","timestamp":"2026-11-13T08:00:00.000Z","cwd":"/Users/other/p","originator":"codex_cli_rs","source":"cli","base_instructions":"[已清理：系统记录，原 12.3 KB]"}}"# + "\n"
+        func cxMsg(_ id: String, _ ts: String, _ role: String, _ text: String) -> String {
+            #"{"timestamp":"\#(ts)","type":"response_item","payload":{"type":"message","id":"\#(id)","role":"\#(role)","content":[{"type":"\#(role == "user" ? "input_text" : "output_text")","text":"\#(text)"}]}}"# + "\n"
+        }
+        let cxBody1 = oldMeta + cxMsg("m1", "2026-11-13T08:00:01.000Z", "user", "第一句")
+        try cxBody1.write(to: cxBackupFile, atomically: true, encoding: .utf8)
+        let cxDB = cxOrigin.appendingPathComponent("state_5.sqlite")
+        do {
+            let conn = try EchoDB(cxDB)
+            try conn.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, archived INTEGER)")
+            try conn.exec("INSERT INTO threads (id, rollout_path, cwd, archived) VALUES ('\(cxId)', '/old/archived/\(cxName).zst', '/Users/other/p', 1)")
+        }
+        let cxSession = EchoSession(url: cxBackupFile, sessionId: cxId, computer: "另一台", size: 1, meta: EchoSessionMeta(title: "Codex 旧会话", cwd: "/Users/other/p", start: "", end: ""), app: .codex)
+        check(!EchoHandoff.mustHandOff(cxSession, root: t.appendingPathComponent("备份"), me: "本机"), "Codex 跨机恢复不应被交接规则拦住")
+        check((try? EchoRestore.state(cxSession, source: cxOrigin)) == .missing, "Codex 恢复前应判为缺失")
+        let cxDest = try EchoCodexRestore.restore(cxSession, to: dir, origin: cxOrigin, db: cxDB, backups: cxBackups, codexDir: cxLocalBackup).resolvingSymlinksInPath()
+        check(cxDest.path == cxOrigin.resolvingSymlinksInPath().appendingPathComponent("sessions/2026/11/13/\(cxName)").path, "Codex 恢复：写到 sessions/YYYY/MM/DD/，实际 \(cxDest.path)")
+        let restoredFirst = (try? String(contentsOf: cxDest, encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? ""
+        let firstObj = (try? JSONSerialization.jsonObject(with: Data(restoredFirst.utf8))) as? [String: Any]
+        let firstPayload = firstObj?["payload"] as? [String: Any]
+        check((firstPayload?["base_instructions"] as? [String: Any])?["text"] as? String == "[已清理：系统记录，原 12.3 KB]", "Codex 恢复：旧备份字符串 base_instructions 应还原成 {\"text\":...} 对象")
+        check(firstPayload?["cwd"] as? String == EchoPath.resolve(dir), "Codex 恢复：第一行 cwd 应同步写入目标目录")
+        let cxMtime = (try? fm.attributesOfItem(atPath: cxDest.path)[.modificationDate] as? Date) ?? .distantPast
+        check(Date().timeIntervalSince(cxMtime) < 60, "Codex 恢复：修改时间应更新为现在")
+        check(EchoMoved.load(cxLocalBackup)[cxId] == EchoPath.resolve(dir), "Codex 恢复：应写入移动记录")
+        check(((try? fm.contentsOfDirectory(at: cxBackups, includingPropertiesForKeys: nil)) ?? []).count == 1, "Codex 恢复：修改 state_5.sqlite 前应先备份")
+        do {
+            let conn = try EchoDB(cxDB, readonly: true)
+            var row: (String, String, Int) = ("", "", -1)
+            try conn.rows("SELECT rollout_path, cwd, archived FROM threads WHERE id = ?", [cxId]) { row = ($0.text(0), $0.text(1), $0.int(2)) }
+            check(URL(fileURLWithPath: row.0).resolvingSymlinksInPath().path == cxDest.path && row.1 == EchoPath.resolve(dir) && row.2 == 0, "Codex 恢复：state_5.sqlite 应更新 rollout_path、cwd 并取消归档，实际 \(row)")
+        }
+        // 新版瘦身应保持 base_instructions 为对象且二次瘦身幂等
+        let freshMeta = #"{"timestamp":"2026-09-01T02:00:00.000Z","type":"session_meta","payload":{"id":"cx-idem","cwd":"/tmp","source":"cli","base_instructions":{"text":"You are Codex."}}}"# + "\n"
+        let slimIn = t.appendingPathComponent("cx-slim-in.jsonl"), slimOut1 = t.appendingPathComponent("cx-slim-1.jsonl"), slimOut2 = t.appendingPathComponent("cx-slim-2.jsonl")
+        try freshMeta.write(to: slimIn, atomically: true, encoding: .utf8)
+        let pastPolicy = EchoPolicy(toolUse: 30, toolResult: 30, thinking: 30, system: 30, media: 30, now: EchoTime.parse("2026-12-01T00:00:00Z")!)
+        _ = try EchoSlim.slimFile(slimIn, to: slimOut1, policy: pastPolicy)
+        let s1 = try String(contentsOf: slimOut1, encoding: .utf8)
+        check(s1.contains(#""base_instructions":{"text":"[已清理：系统记录"#), "Codex 瘦身：base_instructions 应保留 {\"text\":...} 对象，实际 \(s1)")
+        let st2 = try EchoSlim.slimFile(slimOut1, to: slimOut2, policy: pastPolicy)
+        check(st2.changedLines == 0 && (try? String(contentsOf: slimOut2, encoding: .utf8)) == s1, "Codex 瘦身：再次瘦身应幂等不改动")
+        // Codex 新旧比对、归档替换与 2 分钟活跃保护
+        check((try? EchoRestore.state(cxSession, source: cxOrigin)) == .upToDate(local: EchoRestore.existing(cxId, app: .codex, source: cxOrigin)!), "Codex 比对：刚恢复应为最新")
+        try (cxBody1 + cxMsg("m2", "2026-11-13T08:01:00.000Z", "assistant", "另一台接着回")).write(to: cxBackupFile, atomically: true, encoding: .utf8)
+        if case .newer(_, let added) = try EchoRestore.state(cxSession, source: cxOrigin) {
+            check(added == 1, "Codex 比对：备份多 1 条应判为 newer(1)，实际 \(added)")
+        } else { check(false, "Codex 比对：应判为 newer") }
+        do { _ = try EchoCodexRestore.replace(cxSession, local: cxDest, origin: cxOrigin, db: cxDB, backups: cxBackups, trash: { try fm.removeItem(at: $0) }); check(false, "Codex 替换：2 分钟内活跃文件应拦截") } catch {}
+        // 模拟本机是 archived_sessions 里的旧版本，替换后应回到 sessions/YYYY/MM/DD/*.jsonl 且原归档移走
+        let archivedLocal = cxOrigin.appendingPathComponent("archived_sessions/\(cxName)")
+        try fm.createDirectory(at: archivedLocal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: cxDest, to: archivedLocal)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: archivedLocal.path)
+        let replaced = try EchoCodexRestore.replace(cxSession, local: archivedLocal, origin: cxOrigin, db: cxDB, backups: cxBackups, trash: { try fm.removeItem(at: $0) }).resolvingSymlinksInPath()
+        check(replaced.path == cxDest.path && !fm.fileExists(atPath: archivedLocal.path), "Codex 替换：归档文件替换后应写回 sessions/YYYY/MM/DD/ 并移走旧归档")
+        check((try? String(contentsOf: replaced, encoding: .utf8))?.contains("另一台接着回") == true, "Codex 替换：内容应更新为新版本")
+        // 跨机恢复（state_5.sqlite 中无此会话记录）不应报错
+        let cxId2 = "019a0000-0000-7000-8000-000000000002"
+        let cxBackupFile2 = cxBackupDir.appendingPathComponent("rollout-2026-11-13T09-00-00-\(cxId2).jsonl")
+        try cxBody1.replacingOccurrences(of: cxId, with: cxId2).write(to: cxBackupFile2, atomically: true, encoding: .utf8)
+        let cxSession2 = EchoSession(url: cxBackupFile2, sessionId: cxId2, computer: "另一台", size: 1, meta: EchoSessionMeta(title: "跨机 Codex", cwd: "/Users/other/p", start: "", end: ""), app: .codex)
+        let cxDest2 = try EchoCodexRestore.restore(cxSession2, to: dir, origin: cxOrigin, db: cxDB, backups: cxBackups, codexDir: cxLocalBackup)
+        check(fm.fileExists(atPath: cxDest2.path), "Codex 跨机恢复：DB 中无记录时也应正常写回")
+        // Codex 清理同步删数据库行：先备份数据库再删除 threads 记录
+        let removedRows = try EchoCodexMove.removeThreads([cxId, "不存在的id"], db: cxDB, backups: cxBackups)
+        check(removedRows == 1, "Codex 清理同步数据库：应删除 1 条 threads 记录，实际 \(removedRows)")
+        check((try EchoCodexMove.removeThreads([cxId], db: cxDB, backups: cxBackups)) == 0, "Codex 清理同步数据库：无匹配行时不重复删")
+
+        // Antigravity 对话库瘦身压缩备份 + 恢复 + 比对 + 替换 + 默认不开启自动清理
+        let agyOrigin = t.appendingPathComponent("agy-origin"), agyBakApp = t.appendingPathComponent("备份/另一台/antigravity")
+        let agyLocalBak = t.appendingPathComponent("备份/本机/antigravity")
+        let agyId = "019b0000-0000-7000-8000-000000000001"
+        let agyOrigDB = agyOrigin.appendingPathComponent("conversations/\(agyId).db")
+        try fm.createDirectory(at: agyOrigDB.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: agyBakApp.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: agyBakApp.appendingPathComponent("conversations"), withIntermediateDirectories: true)
+        // 构造一个包含遥测表 + step_type=14/15/132（含大参数、大输出、二进制图片与小文本密钥）的最小合法 protobuf SQLite 库
+        func pbVarint(_ v: UInt64) -> [UInt8] {
+            var x = v, o: [UInt8] = []
+            while true { let b = UInt8(x & 0x7F); x >>= 7; if x != 0 { o.append(b | 0x80) } else { o.append(b); return o } }
+        }
+        func pbBytes(_ fn: Int, _ data: [UInt8]) -> [UInt8] { pbVarint(UInt64((fn << 3) | 2)) + pbVarint(UInt64(data.count)) + data }
+        func pbInt(_ fn: Int, _ v: UInt64) -> [UInt8] { pbVarint(UInt64(fn << 3)) + pbVarint(v) }
+        let bigArg = String(repeating: "A", count: 6000)
+        let secretSmall = "token=sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890"
+        let f5_f4 = pbBytes(1, Array("call_test_1".utf8)) + pbBytes(2, Array("write_file".utf8)) + pbBytes(3, Array("{\"k\":\"\(bigArg)\"}".utf8))
+        let f5 = pbBytes(4, f5_f4)
+        let f140_f1_big = pbBytes(1, Array("Content".utf8)) + pbBytes(2, Array(bigArg.utf8))
+        let f140_f1_sec = pbBytes(1, Array("Note".utf8)) + pbBytes(2, Array(secretSmall.utf8))
+        let f140_f2 = pbBytes(1, Array(String(repeating: "R", count: 6000).utf8)) + pbBytes(4, Array(repeating: 0xFF, count: 5000)) + pbBytes(6, Array(repeating: 0x44, count: 5000))
+        let payload132 = Data(pbInt(1, 132) + pbInt(4, 3) + pbBytes(5, f5) + pbBytes(140, pbBytes(1, f140_f1_big) + pbBytes(1, f140_f1_sec) + pbBytes(2, f140_f2)))
+        do {
+            let conn = try EchoDB(agyOrigDB)
+            try conn.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)")
+            try conn.exec("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+            try conn.exec("CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB)")
+            try conn.exec("INSERT INTO gen_metadata VALUES (0, X'01020304')")
+            try conn.exec("INSERT INTO executor_metadata VALUES (0, X'05060708')")
+            let ins = try conn.prepare("INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)")
+            try ins.run([0, 14, Data([0x08, 0x0E])])
+            try ins.run([1, 15, Data([0x08, 0x0F])])
+            try ins.run([2, 132, payload132])
+        }
+        let agyBakZst = agyBakApp.appendingPathComponent("conversations/\(agyId).db.zst")
+        try EchoAntigravityDB.slimAndCompress(from: agyOrigDB, to: agyBakZst)
+        check(fm.fileExists(atPath: agyBakZst.path), "Antigravity 备份：应生成瘦身压缩后的 .db.zst")
+        // 备份侧 jsonl（含 step 0, 1）
+        let agyBakJsonl = agyBakApp.appendingPathComponent("sessions/\(agyId).jsonl")
+        let agyJ1 = #"{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-10T01:00:00Z","content":"你好"}"# + "\n"
+            + #"{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-10T01:00:02Z","content":"收到"}"# + "\n"
+        try agyJ1.write(to: agyBakJsonl, atomically: true, encoding: .utf8)
+        let agySession = EchoSession(url: agyBakJsonl, sessionId: agyId, computer: "另一台", size: 1, meta: EchoSessionMeta(title: "AGY 恢复测试", cwd: "/Users/other/p", start: "", end: ""), app: .antigravity)
+        let agyTargetOrigin = t.appendingPathComponent("agy-target-origin")
+        check((try? EchoRestore.state(agySession, source: agyTargetOrigin)) == .missing, "Antigravity 恢复前应判为缺失")
+        let agyRestored = try EchoAntigravityRestore.restore(agySession, to: dir, origin: agyTargetOrigin, agyDir: agyLocalBak)
+        check(fm.fileExists(atPath: agyRestored.path) && EchoMoved.load(agyLocalBak)[agyId] == EchoPath.resolve(dir), "Antigravity 恢复：应写回 conversations/<id>.db 并记移动记录")
+        // 校验瘦身后的 DB：遥测表清空、3 条 steps 保留、call_id 保留、大载荷已替换、原密钥已打码
+        do {
+            let conn = try EchoDB(agyRestored, readonly: true, create: false)
+            var genCnt = -1, execCnt = -1, stepCnt = -1
+            try conn.rows("SELECT count(*) FROM gen_metadata") { genCnt = $0.int(0) }
+            try conn.rows("SELECT count(*) FROM executor_metadata") { execCnt = $0.int(0) }
+            try conn.rows("SELECT count(*) FROM steps") { stepCnt = $0.int(0) }
+            var slimBlob = Data()
+            try conn.rows("SELECT step_payload FROM steps WHERE idx = 2") { slimBlob = $0.blob(0) ?? Data() }
+            let slimStr = String(decoding: slimBlob, as: UTF8.self)
+            check(genCnt == 0 && execCnt == 0 && stepCnt == 3, "Antigravity 瘦身 DB：应清空遥测表并保留全部 steps，实际 gen=\(genCnt) exec=\(execCnt) steps=\(stepCnt)")
+            check(slimStr.contains("call_test_1") && slimStr.contains("[已清理：工具参数") && slimStr.contains("[已清理：工具结果") && !slimStr.contains(secretSmall) && slimBlob.count < 2000,
+                  "Antigravity 瘦身 DB：应保留 call_id、替换大载荷、打码密钥且大幅缩小，实际 \(slimBlob.count) B")
+        }
+        // 新旧比对与替换保护
+        check((try? EchoRestore.state(agySession, source: agyTargetOrigin)) == .upToDate(local: agyRestored), "Antigravity 比对：刚恢复应为最新")
+        try (agyJ1 + #"{"step_index":3,"type":"USER_INPUT","created_at":"2026-12-10T01:02:00Z","content":"继续"}"# + "\n").write(to: agyBakJsonl, atomically: true, encoding: .utf8)
+        if case .newer(_, let added) = try EchoRestore.state(agySession, source: agyTargetOrigin) {
+            check(added == 1, "Antigravity 比对：备份多 1 步应判为 newer(1)，实际 \(added)")
+        } else { check(false, "Antigravity 比对：应判为 newer") }
+        do { _ = try EchoAntigravityRestore.replace(agySession, local: agyRestored, trash: { try fm.removeItem(at: $0) }); check(false, "Antigravity 替换：2 分钟内活跃 .db 应拦截") } catch {}
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -600)], ofItemAtPath: agyRestored.path)
+        _ = try EchoAntigravityRestore.replace(agySession, local: agyRestored, trash: { try fm.removeItem(at: $0) })
+        check(fm.fileExists(atPath: agyRestored.path), "Antigravity 替换：非活跃 .db 应正常替换")
+        // 缺少 .db.zst 的旧备份应报错提示
+        let noDBSess = EchoSession(url: agyBakApp.appendingPathComponent("sessions/missing-db.jsonl"), sessionId: "missing-db", computer: "另一台", size: 1, meta: EchoSessionMeta(title: "", cwd: "", start: "", end: ""), app: .antigravity)
+        do { _ = try EchoAntigravityRestore.restore(noDBSess, to: dir, origin: agyTargetOrigin, agyDir: agyLocalBak); check(false, "Antigravity 恢复：无 .db.zst 时应提示报错") } catch {}
+        // 默认不打开自动清理
+        let savedAuto = EchoPrefs.store.object(forKey: "autoDelete"), savedAutoCx = EchoPrefs.store.object(forKey: "autoDeleteCodex")
+        EchoPrefs.store.removeObject(forKey: "autoDelete"); EchoPrefs.store.removeObject(forKey: "autoDeleteCodex")
+        check(!EchoPrefs.autoDelete && !EchoPrefs.autoDeleteCodex && !EchoPrefs.isAutoDeleteEnabled(.claude) && !EchoPrefs.isAutoDeleteEnabled(.codex), "默认设置：新装不应默认开启自动清理")
+        if let savedAuto { EchoPrefs.store.set(savedAuto, forKey: "autoDelete") }
+        if let savedAutoCx { EchoPrefs.store.set(savedAutoCx, forKey: "autoDeleteCodex") }
     }
 
     /// 交给另一台电脑：原样复制成交接副本、本机这份移走；另一台同步时用交接副本；接手后、30 天后交接副本移走；git 有没提交没推送的拦下
@@ -2351,9 +2511,9 @@ enum EchoTests {
         let meta = EchoProviders.overviewMetadata()
         check(meta.count == EchoSource.allCases.count && meta.allSatisfy { !($0["id"] ?? "").isEmpty && !($0["title"] ?? "").isEmpty && !($0["colorLight"] ?? "").isEmpty && !($0["colorDark"] ?? "").isEmpty }, "总览应用元数据应完整")
         check(EchoSource.claude.caps.canRename && EchoSource.claude.caps.canHandoff && EchoSource.claude.caps.supportsSharedIndex, "Claude 能力字段不对")
-        check(!EchoSource.codex.caps.canRename && !EchoSource.codex.caps.canHandoff && EchoSource.codex.caps.hasExternalIndex && EchoSource.codex.caps.shortIDLength == 13, "Codex 能力字段不对")
+        check(!EchoSource.codex.caps.canRename && EchoSource.codex.caps.canSyncLocal && !EchoSource.codex.caps.canHandoff && EchoSource.codex.caps.hasExternalIndex && EchoSource.codex.caps.shortIDLength == 13, "Codex 能力字段不对")
         let agyCaps = EchoSource.antigravity.caps
-        check(!agyCaps.canRename && !agyCaps.canSyncLocal && !agyCaps.canHandoff && !agyCaps.canMoveOrigin && !agyCaps.canDeleteOrigin && !agyCaps.canAutoCleanOrigin && !agyCaps.writesSessionFile && agyCaps.hasExternalIndex && agyCaps.supportsSharedIndex && agyCaps.shortIDLength == 8 && agyCaps.envSessionIDKey == "ANTIGRAVITY_CONVERSATION_ID",
+        check(!agyCaps.canRename && agyCaps.canSyncLocal && !agyCaps.canHandoff && !agyCaps.canMoveOrigin && !agyCaps.canDeleteOrigin && !agyCaps.canAutoCleanOrigin && !agyCaps.writesSessionFile && agyCaps.hasExternalIndex && agyCaps.supportsSharedIndex && agyCaps.shortIDLength == 8 && agyCaps.envSessionIDKey == "ANTIGRAVITY_CONVERSATION_ID",
               "Antigravity 能力字段不对：\(agyCaps)")
 
         // 公共层与设置页不应直接按供应商枚举写 case 分支；设置页不应再按供应商写死来源卡片

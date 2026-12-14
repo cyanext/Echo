@@ -44,7 +44,11 @@ extension EchoTests {
                     .padding(24).background(dark ? Color(white: 0.16) : Color(white: 0.93))
                 }
             })
-        case let x where x.hasPrefix("onboarding-"): view = AnyView(EchoOnboardingView(start: Int(x.dropFirst(11)) ?? 0) {})
+        case let x where x.hasPrefix("onboarding-"):
+            view = AnyView(EchoOnboardingView(start: Int(x.dropFirst(11)) ?? 0) {}.frame(width: 1100, height: 720))
+        case "launch-progress":
+            EchoState.shared.launchStage = .backingUp(done: 142, total: 320)
+            view = AnyView(EchoLaunchProgressView(onEnter: {}).environmentObject(EchoState.shared).frame(width: 1100, height: 720))
         default: view = AnyView(EchoSettingsView(start: .storage))
         }
         let host = NSHostingView(rootView: view)

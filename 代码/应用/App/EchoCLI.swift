@@ -388,8 +388,9 @@ enum EchoCLI {
         try db.rows("SELECT app, cwd FROM files WHERE id=?", [f.fid]) { app = EchoSource(rawValue: $0.text(0)) ?? .claude; cwd = $0.text(1) }
         let cmd = EchoResume.command(app, cwd: cwd, id: f.sid)
         let local = f.computer == EchoPrefs.computerName
-        let gone = local && app.writesSessionFile && EchoRestore.existing(f.sid) == nil
-        let note = !local ? "这个会话在 \(f.computer) 上：在那台电脑上运行，或在回响左栏右键这个会话「恢复会话…」"
+        let gone = local && app.caps.canSyncLocal && EchoRestore.existing(f.sid, app: app) == nil
+        let note = !local
+            ? (app.caps.canSyncLocal ? "这个会话在 \(f.computer) 上：在那台电脑上运行，或在回响左栏右键这个会话「恢复会话…」" : "这个会话在 \(f.computer) 上：在那台电脑上运行")
             : gone ? "原会话已被清理，本机只剩回响的备份：先在回响左栏右键这个会话「恢复会话…」" : ""
         if a.flags.contains("json") { return json(["session": f.sid, "title": f.title, "computer": f.computer, "cwd": cwd, "command": cmd, "ready": note.isEmpty, "note": note]) }
         return ["\(f.title) · \(f.computer) · \(short(f.sid))", cmd, note].filter { !$0.isEmpty }.joined(separator: "\n")

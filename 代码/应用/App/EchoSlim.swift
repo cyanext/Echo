@@ -37,6 +37,68 @@ final class EchoZstd {
             }
         }
     }
+
+    /// 流式压缩文件（zstd，128 KB 分块），供 Antigravity 对话库瘦身备份使用
+    static func compressFile(from src: URL, to dst: URL, level: Int32 = 3) throws {
+        guard let cctx = ZSTD_createCCtx() else { throw CocoaError(.fileWriteUnknown) }
+        defer { ZSTD_freeCCtx(cctx) }
+        _ = ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level)
+        let fin = try FileHandle(forReadingFrom: src)
+        defer { try? fin.close() }
+        let fm = FileManager.default
+        try? fm.removeItem(at: dst)
+        guard fm.createFile(atPath: dst.path, contents: nil) else { throw CocoaError(.fileWriteNoPermission) }
+        let fout = try FileHandle(forWritingTo: dst)
+        defer { try? fout.close() }
+        let inSize = max(128 << 10, ZSTD_CStreamInSize())
+        var outBuf = [UInt8](repeating: 0, count: ZSTD_CStreamOutSize())
+        while true {
+            let chunk = try fin.read(upToCount: inSize) ?? Data()
+            let last = chunk.isEmpty
+            let mode: ZSTD_EndDirective = last ? ZSTD_e_end : ZSTD_e_continue
+            var done = false
+            try chunk.withUnsafeBytes { raw in
+                var input = ZSTD_inBuffer(src: raw.baseAddress, size: raw.count, pos: 0)
+                while true {
+                    let rem: Int = try outBuf.withUnsafeMutableBytes { dstRaw in
+                        var output = ZSTD_outBuffer(dst: dstRaw.baseAddress, size: dstRaw.count, pos: 0)
+                        let r = ZSTD_compressStream2(cctx, &output, &input, mode)
+                        if ZSTD_isError(r) != 0 {
+                            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "压缩出错：" + String(cString: ZSTD_getErrorName(r))])
+                        }
+                        if output.pos > 0 { try fout.write(contentsOf: Data(bytesNoCopy: dstRaw.baseAddress!, count: output.pos, deallocator: .none)) }
+                        return r
+                    }
+                    if last { if rem == 0 { done = true; break } }
+                    else if input.pos == input.size { break }
+                }
+            }
+            if done { break }
+        }
+    }
+
+    /// 流式解压文件（zstd），末尾校验帧完整性
+    static func decompressFile(from src: URL, to dst: URL) throws {
+        let fin = try FileHandle(forReadingFrom: src)
+        defer { try? fin.close() }
+        let fm = FileManager.default
+        try? fm.removeItem(at: dst)
+        guard fm.createFile(atPath: dst.path, contents: nil) else { throw CocoaError(.fileWriteNoPermission) }
+        let fout = try FileHandle(forWritingTo: dst)
+        defer { try? fout.close() }
+        let zst = try EchoZstd()
+        while try autoreleasepool(invoking: {
+            guard let raw = try fin.read(upToCount: 1 << 20), !raw.isEmpty else { return false }
+            try zst.decompress(raw) { chunk in
+                guard chunk.count > 0, let base = chunk.baseAddress else { return }
+                try fout.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: chunk.count, deallocator: .none))
+            }
+            return true
+        }) {}
+        if !zst.finished {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: src.path, NSLocalizedDescriptionKey: "压缩文件不完整"])
+        }
+    }
 }
 
 enum EchoLines {
@@ -520,7 +582,18 @@ enum EchoSlim {
         if t == "response_item", pt == "message", !["user", "assistant"].contains(role ?? "") || (role == "user" && state.guardian) { fields = ["content"] }
         for f in fields {
             let k = RawJSON.quoted(f)
-            guard let i = p.lastIndex(where: { $0.key == k }), !isNull(p[i].value), !isCleaned(p[i].value) else { continue }
+            guard let i = p.lastIndex(where: { $0.key == k }), !isNull(p[i].value) else { continue }
+            // Codex 恢复时按 {"text":"..."} 对象反序列化 base_instructions，保留对象结构只替换里面的 text
+            if t == "session_meta", f == "base_instructions", case .object(var bo) = p[i].value {
+                guard let ti = bo.lastIndex(where: { $0.key == kText }), !isNull(bo[ti].value), !isCleaned(bo[ti].value) else { continue }
+                if policy.expired(policy.system, ts) {
+                    bo[ti].value = .string(jsonString(placeholder("系统记录", rawLen(p[i].value))))
+                    p[i].value = .object(bo)
+                    changed = true
+                } else { next = min(next, policy.expiry(policy.system, ts)) }
+                continue
+            }
+            guard !isCleaned(p[i].value) else { continue }
             if policy.expired(policy.system, ts) {
                 p[i].value = .string(jsonString(placeholder("系统记录", rawLen(p[i].value))))
                 changed = true
@@ -574,6 +647,35 @@ enum EchoSlim {
         guard changed else { return (obj, false) }
         items[pi].value = .object(p)
         return (.object(items), true)
+    }
+
+    /// 恢复 Codex 会话时修正第一行 session_meta：兼容旧版瘦身把 base_instructions 压成字符串的备份，还原为 {"text":"..."} 对象；
+    /// 给了非空 cwd 时同步写入 payload.cwd（另一台电脑恢复且本机 state_5.sqlite 没有记录时 Codex 按它归文件夹）
+    static func fixCodexMetaLine(_ line: UnsafeBufferPointer<UInt8>, cwd: String? = nil) -> [UInt8]? {
+        let trimmed = EchoLines.trim(line)
+        guard !trimmed.isEmpty, let obj = RawJSON.parse(trimmed),
+              case .object(var items) = obj,
+              obj[kType]?.stringRaw == RawJSON.quoted("session_meta"),
+              let pi = items.lastIndex(where: { $0.key == kPayload }),
+              case .object(var p) = items[pi].value else { return nil }
+        var changed = false
+        let kBI = RawJSON.quoted("base_instructions")
+        if let bi = p.lastIndex(where: { $0.key == kBI }), case .string(let raw) = p[bi].value {
+            p[bi].value = .object([(kText, .string(raw))])
+            changed = true
+        }
+        if let cwd, !cwd.isEmpty {
+            let kCwd = RawJSON.quoted("cwd"), raw = jsonString(cwd)
+            if p.last(where: { $0.key == kCwd })?.value.stringRaw != raw {
+                set(&p, kCwd, .string(raw))
+                changed = true
+            }
+        }
+        guard changed else { return nil }
+        items[pi].value = .object(p)
+        var out = [UInt8]()
+        RawJSON.object(items).write(to: &out)
+        return out
     }
 
     // MARK: Antigravity

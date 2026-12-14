@@ -230,12 +230,12 @@ h2.sec { margin: 10px var(--space-1) 0; }
 }
 
 /* 独立精简「模型分布」单行横条卡（无分布条，纯 Lane 品牌图标 + 名称 + 数值 + 占比） */
-.mstrip-card { padding: 11px 18px; }
-.mstrip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.mstrip-title { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mstrip-card { container-type: inline-size; padding: 11px 18px; }
+.mstrip-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; }
+.mstrip-title { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; white-space: nowrap; }
 .mstrip-title h2 { margin: 0; font-size: 13.5px; line-height: 20px; font-weight: 600; }
 .mstrip-title .ms-meta { font-size: var(--text-xs); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
-.ms-div { width: 1px; height: 14px; background: var(--line); flex: none; }
+.ms-div { width: 1px; height: 14px; margin-top: 7px; background: var(--line); flex: none; }
 .ms-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 4px; flex: 1; min-width: 0; }
 .ms-item {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 7px 0 6px;
@@ -248,15 +248,31 @@ h2.sec { margin: 10px var(--space-1) 0; }
 .ms-item .mn { color: var(--fg); font-weight: 500; }
 .ms-item .mv { color: var(--fg); font-weight: 600; margin-left: 2px; }
 .ms-item .mp { color: var(--fg-faint); font-size: 11.5px; }
-.mstrip-row .tools { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
+.mstrip-row .tools { margin-left: auto; min-height: 28px; display: inline-flex; align-items: center; flex: none; }
+@container (max-width: 760px) {
+  .mstrip-row { gap: 8px 12px; align-items: center; }
+  .mstrip-title { order: 1; }
+  .mstrip-row .tools { order: 2; }
+  .ms-div { display: none; }
+  .ms-items { order: 3; flex: 0 0 100%; width: 100%; margin-left: -6px; }
+}
+@container (max-width: 520px) {
+  .ms-items { margin-left: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ms-item { width: 100%; height: 30px; padding: 0 4px; gap: 7px; }
+  .ms-item .mn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .ms-item .mv { margin-left: auto; }
+  .ms-item .mp { min-width: 34px; text-align: right; }
+  .ms-item.ms-more[data-expand="0"] { width: auto; justify-self: start; padding: 0 8px; }
+  .ms-item.ms-more[data-expand="0"] .mp { min-width: 0; text-align: left; }
+}
 
 .m-ic { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .m-ic svg { width: 14px; height: 14px; stroke: none; }
 .m-ic.openai { color: var(--openai-fg); }
-.unpriced-note { margin-top: 6px; font-size: 11px; color: var(--fg-faint); }
+.unpriced-note { margin-top: 6px; font-size: 11px; line-height: 1.5; color: var(--fg-faint); }
 
 /* 通栏宽画布「每日趋势」卡（Google Finance 舒展比例） */
-.trend-card { padding: 18px 22px 16px; }
+.trend-card { container-type: inline-size; padding: 18px 22px 16px; }
 .trend-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
 .trend-top h2 { margin: 0; }
 .trend-summary { display: inline-flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
@@ -265,9 +281,15 @@ h2.sec { margin: 10px var(--space-1) 0; }
 .trend-summary .ts-delta { font-size: 11.5px; font-weight: 500; color: var(--up-text); padding: 1px 7px; border-radius: 999px; background: var(--up-bg); }
 .trend-summary .ts-delta.down { color: var(--down); background: var(--down-bg); }
 .trend-top .tools { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+@container (max-width: 600px) {
+  .trend-top { gap: 6px 10px; margin-bottom: 10px; }
+  .trend-top h2 { order: 1; }
+  .trend-top .tools { order: 2; }
+  .trend-summary { order: 3; flex: 0 0 100%; width: 100%; flex-wrap: wrap; gap: 4px 8px; }
+}
 
 .trend-chart-wrap { position: relative; }
-.trend-chart-wrap svg { width: 100%; height: 164px; display: block; overflow: visible; stroke: none; }
+.trend-chart-wrap svg { width: 100%; height: auto; display: block; overflow: visible; stroke: none; }
 .trend-chart-wrap svg text { stroke: none; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
 .crosshair-line { stroke: var(--crosshair); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; opacity: 0; transition: opacity .1s; }
 .crosshair-dot { pointer-events: none; opacity: 0; transition: opacity .1s; }
@@ -474,7 +496,10 @@ img[src="app-workbuddy.svg"] { transform: scale(.86); }
 @media (max-width: 640px) {
   .head, .page { padding-left: var(--space-4); padding-right: var(--space-4); }
   .card, .day { padding: var(--space-4); }
+  .mstrip-card { padding: 14px 16px; }
 }
 @media (max-width: 440px) {
   .kpis.bkstats { grid-template-columns: minmax(0, 1fr); }
+  .kpi .v { font-size: 24px; line-height: 30px; height: 30px; }
+  .cap-grid { grid-template-columns: minmax(0, 1fr); }
 }

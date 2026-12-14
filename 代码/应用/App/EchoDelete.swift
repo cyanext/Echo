@@ -212,8 +212,8 @@ enum EchoAutoDelete {
     /// 名单是之前出的，名单长时轮到后面的已经过了一阵：每个动手前再查一遍，这期间又写了、又打开了的跳过，下次再看
     static func run(_ list: [Candidate], open: (String) -> Bool = { EchoMove.isOpen($0) },
                     remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
-        -> (count: Int, bytes: Int64, failures: [(path: String, message: String)]) {
-        var count = 0, bytes: Int64 = 0, failures: [(String, String)] = []
+        -> (count: Int, bytes: Int64, removed: [URL], failures: [(path: String, message: String)]) {
+        var count = 0, bytes: Int64 = 0, removed: [URL] = [], failures: [(String, String)] = []
         for c in list {
             if EchoRename.isActive(c.original) || open(c.original.deletingPathExtension().lastPathComponent) { continue }
             do {
@@ -221,11 +221,12 @@ enum EchoAutoDelete {
                 if let dir = sameNameDir(c.original) { try remove(dir) }
                 count += 1
                 bytes += c.bytes
+                removed.append(c.original)
             } catch {
                 failures.append((c.rel, error.localizedDescription))
             }
         }
-        return (count, bytes, failures)
+        return (count, bytes, removed, failures)
     }
 }
 
