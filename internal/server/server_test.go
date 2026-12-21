@@ -454,11 +454,12 @@ func TestUpdateVersionAndAssetSelection(t *testing.T) {
 		{Name: "Echo-0.22.0-win-amd64.zip", URL: "https://example.com/win.zip"},
 		{Name: "Echo-0.22.0.dmg", URL: "https://example.com/mac.dmg"},
 		{Name: "Echo-0.22.0.zip", URL: "https://example.com/mac.zip"},
+		{Name: "Echo-0.22.0-win-amd64-setup.exe", URL: "https://example.com/win-setup.exe"},
 	}
 	if got := selectUpdateAsset(assets, "darwin"); got != "https://example.com/mac.zip" {
 		t.Fatalf("darwin 应跳过 win 包选 mac.zip，实际=%q", got)
 	}
-	if got := selectUpdateAsset(assets, "windows"); got != "https://example.com/win.zip" {
-		t.Fatalf("windows 应选 win.zip，实际=%q", got)
+	if got := selectUpdateAsset(assets, "windows"); got != "https://example.com/win-setup.exe" {
+		t.Fatalf("windows 应优先选 setup.exe，实际=%q", got)
 	}
 }

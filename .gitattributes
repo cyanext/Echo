@@ -13,5 +13,7 @@
 *.cpp text eol=lf
 *.yml text eol=lf
 *.md text eol=lf
+*.iss text eol=crlf
 *.ico binary
 *.png binary
+*.bmp binary

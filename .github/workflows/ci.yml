@@ -52,27 +52,28 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build bin\echo.exe & Echo.exe (MSVC + WebView2)
+      - name: Build bin\echo.exe, Echo.exe & Inno Setup Installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          .\win\build.ps1 -Arch amd64
+          .\win\build.ps1 -Arch amd64 -Installer
           $goExe = Get-Item "win/dist/bin/echo.exe"
           $shellExe = Get-Item "win/dist/Echo.exe"
+          $setupExe = Get-Item "win/dist/Echo-*-win-amd64-setup.exe" | Select-Object -First 1
           if ($goExe.Length -lt 5MB) { throw "win/dist/bin/echo.exe size unexpected: $($goExe.Length)" }
           if ($shellExe.Length -lt 100KB) { throw "win/dist/Echo.exe size unexpected: $($shellExe.Length)" }
+          if (-not $setupExe -or $setupExe.Length -lt 3MB) { throw "installer exe missing or too small" }
           $verOut = & $goExe.FullName version
           if ($LASTEXITCODE -ne 0 -or -not ($verOut -match "0\.22\.0")) { throw "bin\echo.exe version unexpected: $verOut" }
           Write-Host "bin\echo.exe version: $verOut"
-          @($goExe, $shellExe) | Format-Table FullName, Length
+          @($goExe, $shellExe, $setupExe) | Format-Table FullName, Length
 
-      - name: Upload Windows build artifact
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Echo-win-amd64
+          name: Echo-win-amd64-setup
           path: |
-            win/dist/Echo.exe
-            win/dist/bin/echo.exe
+            win/dist/Echo-*-win-amd64-setup.exe
           if-no-files-found: error
 
   macos-and-web:

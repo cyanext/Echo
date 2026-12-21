@@ -172,15 +172,30 @@ func parseVersionTag(tag string) string {
 }
 
 func selectUpdateAsset(assets []releaseAsset, goos string) string {
-	for _, a := range assets {
-		low := strings.ToLower(a.Name)
-		isWin := strings.Contains(low, "win")
-		if goos == "darwin" && strings.HasSuffix(low, ".zip") && !isWin {
-			return a.URL
+	if goos == "darwin" {
+		for _, a := range assets {
+			low := strings.ToLower(a.Name)
+			if strings.HasSuffix(low, ".zip") && !strings.Contains(low, "win") {
+				return a.URL
+			}
 		}
-		if goos == "windows" && isWin && (strings.HasSuffix(low, ".exe") || strings.HasSuffix(low, ".zip")) {
-			return a.URL
+		return ""
+	}
+	if goos == "windows" {
+		fallback := ""
+		for _, a := range assets {
+			low := strings.ToLower(a.Name)
+			if !strings.Contains(low, "win") {
+				continue
+			}
+			if strings.HasSuffix(low, ".exe") {
+				return a.URL
+			}
+			if fallback == "" && strings.HasSuffix(low, ".zip") {
+				fallback = a.URL
+			}
 		}
+		return fallback
 	}
 	return ""
 }

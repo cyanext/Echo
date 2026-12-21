@@ -1,8 +1,9 @@
-﻿# Windows 编译脚本：产出纯 Go 零 CGO echo.exe 与 Win32 + WebView2 无边框桌面壳 Echo.exe
+﻿# Windows 编译脚本：产出纯 Go 零 CGO echo.exe、Win32 + WebView2 无边框桌面壳 Echo.exe 与可选 Inno Setup 安装包
 param(
     [ValidateSet("amd64", "arm64")]
     [string]$Arch = "amd64",
-    [string]$Version = ""
+    [string]$Version = "",
+    [switch]$Installer
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +28,18 @@ try {
     Pop-Location
 }
 
+# 生成 ech 命令行包装脚本（cmd/PowerShell 用 ech.cmd，Git Bash 用无后缀 ech）
+[System.IO.File]::WriteAllText(
+    (Join-Path $BinDir "ech.cmd"),
+    "@echo off`r`n`"%~dp0echo.exe`" %*`r`n",
+    [System.Text.UTF8Encoding]::new($false)
+)
+[System.IO.File]::WriteAllText(
+    (Join-Path $BinDir "ech"),
+    "#!/bin/sh`nexec `"`$(dirname `"`$0`")/echo.exe`" `"`$@`"`n",
+    [System.Text.UTF8Encoding]::new($false)
+)
+
 if (Get-Command cmake -ErrorAction SilentlyContinue) {
     $BuildDir = Join-Path $PSScriptRoot "build"
     $CmakeArch = if ($Arch -eq "arm64") { "ARM64" } else { "x64" }
@@ -38,4 +51,17 @@ if (Get-Command cmake -ErrorAction SilentlyContinue) {
     Write-Host "已生成 $Dist\Echo.exe ($Version, $CmakeArch)"
 } else {
     Write-Host "未检测到 cmake，已仅产出 bin\echo.exe（可直接运行 bin\echo.exe serve 在浏览器打开）"
+}
+
+if ($Installer) {
+    $Iscc = Get-Command iscc -ErrorAction SilentlyContinue
+    $IsccPath = if ($Iscc) { $Iscc.Source } else {
+        @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno Setup 6\ISCC.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $IsccPath) { throw "未找到 Inno Setup 6（ISCC.exe），无法生成安装包" }
+    $IssFile = Join-Path $PSScriptRoot "installer\Echo.iss"
+    & $IsccPath "/DAppVersion=$Version" "/DArchTag=$Arch" "/DSourceDir=$Dist" "/DOutputDir=$Dist" $IssFile
+    if ($LASTEXITCODE -ne 0) { throw "ISCC 打包失败 ($LASTEXITCODE)" }
+    Write-Host "已生成安装包 $Dist\Echo-$Version-win-$Arch-setup.exe"
 }
