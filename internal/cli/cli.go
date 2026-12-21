@@ -283,6 +283,9 @@ func shortTime(ts string) string {
 }
 
 func formatCompactTokens(n int64) string {
+	if n >= 99_950_000 {
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e8), ".0") + "亿"
+	}
 	if n >= 1_000_000 {
 		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
 	}

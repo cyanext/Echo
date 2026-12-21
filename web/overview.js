@@ -99,7 +99,7 @@ function renderOverview() {
 
   // 2. 四张 KPI 英雄卡 + 8 周青绿迷你柱状图
   const kpiDefs = [
-    { l: 'Token', f: x => x.tot, big: x => [fmtM(x.tot), ''], s: x => `折合 <em class="usd">${fmtUsd(x.usd)}</em>`, dayF: d => d.tot },
+    { l: 'Token', f: x => x.tot, big: x => { const s = fmtM(x.tot); return s.endsWith(' 亿') ? [s.slice(0, -2), '亿'] : [s, '']; }, s: x => `折合 <em class="usd">${fmtUsd(x.usd)}</em>`, dayF: d => d.tot },
     { l: '我的消息', f: x => x.msg, big: x => [fmtNum(x.msg), '条'], s: x => `${x.sids.size} 个会话`, dayF: d => d.msg },
     { l: 'AI 时长', f: x => x.ms / 3.6e6, big: x => [(x.ms / 3.6e6).toFixed(1), '小时'], s: x => `最长一轮 ${Math.round(x.lg / 6e4)} 分钟`, dayF: d => d.ms / 3.6e6 },
     { l: 'Git 提交', f: x => x.commits, big: x => [fmtNum(x.commits), '次'], s: x => `<em class="add">+${fmtWan(x.add)}</em> <em class="del">-${fmtWan(x.del)}</em> 行`, dayF: d => d.commits.length },
@@ -120,7 +120,7 @@ function renderOverview() {
       + `<div class="s">${k.s(w)}</div>`
       + `<div class="spark">${winWeeks.map(x => {
         const hPx = Math.max(3, Math.round((k.f(x) / mx) * 28));
-        const tip = `${weekLabel(x)} · ${k.big(x).join(' ')}`;
+        const tip = `${weekLabel(x)} · ${k.big(x).filter(Boolean).join(' ')}`;
         return `<button class="${x === w ? 'on' : ''}" type="button" data-go-week="${x.wi}" aria-label="切换到 ${esc(tip)}" data-tip="${esc(tip)}"><span style="height:${hPx}px"></span></button>`;
       }).join('')}</div>`
       + `</div>`;
@@ -178,7 +178,7 @@ function renderOverview() {
   const prevSame = prevW ? prevW.days.slice(0, nDone).reduce((a, d) => a + dayVal(d), 0) : 0;
   const pctVsPrev = prevSame ? Math.round((curSum / prevSame - 1) * 100) : null;
   const maxVal = Math.max(...w.days.map(dayVal), ...(prevW ? prevW.days.map(dayVal) : []), 1);
-  const stepBase = wm.effectiveTok ? (maxVal >= 2e8 ? 1e8 : maxVal >= 2e7 ? 1e7 : 1e6) : (maxVal >= 200 ? 100 : maxVal >= 40 ? 20 : 5);
+  const stepBase = wm.effectiveTok ? (maxVal >= 2e9 ? 5e8 : maxVal >= 2e8 ? 1e8 : maxVal >= 2e7 ? 1e7 : 1e6) : (maxVal >= 200 ? 100 : maxVal >= 40 ? 20 : 5);
   const yMax = Math.max(stepBase, Math.ceil((maxVal * 1.16) / stepBase) * stepBase);
 
   const W = 852;

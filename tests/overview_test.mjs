@@ -6,6 +6,7 @@ import {
   buildOverview,
   calcCost,
   calcLevels,
+  fmtM,
   mergeSessionsWithDeleted,
   modelName,
   priceOf,
@@ -179,6 +180,15 @@ test('overview_calc: 价格匹配、费用计算、名称格式化与分档工�
   assert.equal(lv(0), 0);
   assert.equal(lv(80), 4);
   assert.match(smoothPath([{ x: 0, y: 10 }, { x: 20, y: 30 }]), /^M 0\.0 10\.0 C /);
+
+  assert.equal(fmtM(5000), '<0.01M');
+  assert.equal(fmtM(450_000), '0.45M');
+  assert.equal(fmtM(88_200_000), '88.2M');
+  assert.equal(fmtM(99_960_000), '1 亿');
+  assert.equal(fmtM(100_000_000), '1 亿');
+  assert.equal(fmtM(6_820_000_000), '68.2 亿');
+  assert.equal(fmtM(11_445_000_000), '114.5 亿');
+  assert.equal(fmtM(120_000_000_000), '1,200 亿');
 });
 
 test('refs.js: 路径识别、file:// 转换、图片切分与清理胶囊', () => {

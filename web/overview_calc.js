@@ -315,9 +315,13 @@ export function smoothPath(pts) {
 export const fmtNum = n => Math.round(Number(n) || 0).toLocaleString('en-US');
 export const fmtM = n => {
   const num = Number(n) || 0;
+  if (num >= 99_950_000) {
+    const yi = num / 1e8;
+    return (yi >= 1000 ? fmtNum(yi) : yi.toFixed(1).replace(/\.0$/, '')) + ' 亿';
+  }
   const m = num / 1e6;
   if (num > 0 && m < 0.01) return '<0.01M';
-  return (m >= 100 ? fmtNum(m) : m >= 1 ? m.toFixed(1) : m.toFixed(2)) + 'M';
+  return (m >= 1 ? m.toFixed(1) : m.toFixed(2)) + 'M';
 };
 export const fmtUsd = n => {
   const num = Number(n) || 0;
