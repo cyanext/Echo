@@ -4,17 +4,17 @@
 
 <p align="center">Everything you've talked through with AI, remembered.</p>
 
-<p align="center">Echo keeps your Claude Code and Codex sessions so you can browse and search them, and your AI can look them up too.<br>A free, open-source Mac app. Your data stays on your own Mac and in your iCloud.</p>
+<p align="center">Echo keeps your Claude Code, Codex, and Antigravity sessions so you can browse and search them, and your AI can look them up too.<br>A free, open-source desktop app. Your data stays on your own computer and private cloud drive.</p>
 
 <p align="center"><a href="#install">Install</a> · <a href="README.md">中文</a></p>
 
 > The app's interface is currently in Chinese.
 
-The most valuable part of working with Claude Code or Codex is often the process: why you decided something, what you tried, how it finally got solved. But Claude Code deletes sessions after 30 days by default, sessions are scattered across folders, your other Mac can't see them, and a new session doesn't remember where you left off.
+The most valuable part of working with Claude Code, Codex, or Antigravity is often the process: why you decided something, what you tried, how it finally got solved. But Claude Code deletes sessions after 30 days by default, sessions are scattered across folders, your other computer can't see them, and a new session doesn't remember where you left off.
 
 Echo keeps these sessions in the background, so both you and your AI can pick them up again:
 
-- **Automatic backup**: Claude Code and Codex sessions from all your Macs, backed up in one place; they survive the 30-day cleanup and take 80% less space
+- **Automatic backup**: Claude Code, Codex, and Antigravity sessions from all your computers, backed up in one place; they survive the 30-day cleanup and take 80% less space
 - **Review by version**: long sessions split by version and recap, one click to jump back
 - **Global search**: session titles, what you said, AI replies, found in milliseconds
 - **Overview**: daily tokens, cost, AI time and commits at a glance
@@ -25,18 +25,17 @@ Echo keeps these sessions in the background, so both you and your AI can pick th
 
 ## Automatic backup
 
-Echo runs in the background and backs up your Claude Code and Codex sessions every hour by default. Sessions Claude Code has cleaned up are still in Echo.
+Echo runs in the background and backs up your Claude Code, Codex, and Antigravity sessions every hour by default. Sessions Claude Code has cleaned up are still in Echo.
 
 - The conversation text is kept forever. Tool call details become placeholders after 30 days, and images and thinking aren't backed up by default; all of this can be changed in Settings. 7.6 GB of sessions on this Mac take 1.1 GB as a backup
-- Secrets and tokens are masked before they're written to the backup
-- Original sessions untouched for 30 days are moved to the Trash once their backup is verified complete, so `~/.claude` and `~/.codex` don't keep growing
-- A menu bar icon shows backup status; back up now or open a recent session from it
+- Backups keep the original plaintext without secret masking so sessions can be restored losslessly; always store backups in a private folder only you can access
+- Optional auto cleanup moves untouched original sessions to the Trash once their backup is verified complete, so `~/.claude` and `~/.codex` don't keep growing
+- A menu bar icon shows backup status; back up now or open Echo from it
 
-### Multiple Macs
+### Multiple Computers
 
-- Backups go to your own iCloud Drive by default, one folder per Mac. Sessions from all your Macs can be browsed and searched together in Echo
-- Sessions from your other Mac, or ones already cleaned up here, can be synced to this Mac with a right-click and continued
-- For a session you haven't finished, right-click and choose "Hand off to another Mac"; that Mac picks it up on its next backup. Syncing and handing off work with Claude Code sessions for now
+- Backups go to your own iCloud Drive by default, one folder per computer. Sessions from all your computers can be browsed and searched together in Echo
+- Sessions from another computer, or ones already cleaned up locally, can be restored to this machine with a right-click and continued (Claude Code, Codex, and Antigravity)
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/storage-dark.png"><img src="docs/storage-light.png" width="49%" alt="Storage settings: 1.1 GB of backups split by conversation, tool calls, tool results, thinking and system records, each with its own retention"></picture> <img src="docs/finder.svg" width="49%" alt="Finder showing iCloud Drive › 回响备份 with one folder per Mac"></p>
 
@@ -69,7 +68,7 @@ How many tokens you used each day and what they cost, how long the AI worked, wh
 - A calendar shows your busiest days; click a day to expand its sessions
 - Git commits and versions are attached to their sessions, including commits from your other Macs, even if you haven't pulled them here
 - Stats are kept for deleted sessions
-- The Backup tab shows how many sessions are backed up, how much space was saved, and a daily backup log
+- Settings → Storage shows backup usage by app, computer, and content type, plus on-demand cleanup
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png"><img src="docs/overview-light.png" width="100%" alt="Overview: tokens, cost, messages, AI time and commits per day, with a calendar and sessions by day"></picture></p>
 
@@ -83,7 +82,7 @@ Installing Echo gives Claude Code and Codex the `ech` command and a matching ski
 
 <p align="center"><img src="docs/how-ech.svg" width="100%" alt="You say continue the last one; the AI uses ech to find the latest recap in Echo and carries on"></p>
 
-**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/分支到新聊天.md) (in Chinese).
+**Branch to new chat**: branch a new chat off any reply in a session, to try another direction halfway through or to continue in a fresh session. The new chat reads only up to that reply, and the original session stays as it was. See the [guide](docs/branch-chat.md) (in Chinese).
 
 **Look up past decisions and fixes**: ask "why did we decide this?" and your AI finds that conversation. When a problem comes up again, it first checks what you tried last time and how it went, then advises.
 
@@ -122,7 +121,7 @@ Requires an Apple silicon Mac with macOS 14 or later. On first launch, choose th
 
 | Command | What it does |
 |---|---|
-| `ech search <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--agent`, `--since`, `--until`, `--project`; `--tools` also searches tool calls |
+| `ech search <keywords>` | Search all sessions, grouped by session, each hit with a reference (`session#segment`); filter with `--agent`, `--since`, `--until`, `--project` |
 | `ech segments <session>` | All segments of one session: time range, versions committed, what each segment did |
 | `ech read <session>#<segment>` | Read the original text of a segment; `#L1200-1500` by line, `--tools` includes tool output |
 | `ech context <session>` | Resume a session: latest recap, compaction summary and all turns after it |
@@ -139,20 +138,20 @@ Output is up to 8,000 characters per page, `--page` to page through, `--json` fo
 
 ## Privacy
 
-- Echo only reads sessions in `~/.claude` and `~/.codex` and never edits their content. Session files change only when you rename, delete, move, sync or hand off a session, or when auto cleanup is on. Deleted sessions, and older copies replaced by a sync, always go to the Trash.
-- Backups are written only to the folder you choose and are not uploaded anywhere except iCloud.
-- Backups read the commit history of local git repositories without changing them; secrets in commit messages are masked and remote URLs are not recorded.
-- Only two network requests, neither carrying any local information: a weekly download of a public model price list, and a daily update check (can be turned off in Settings).
+- Echo only reads sessions in `~/.claude`, `~/.codex`, and `~/.gemini` and never edits their content. Session files change only when you rename, delete, move, or restore a session, or when auto cleanup is on. Deleted sessions, and older copies replaced by a restore, always go to the Trash.
+- To support lossless restore and accurate search, backups, git commit summaries, and local indexes keep the original plaintext (**without secret or token masking**). Backups are written only to the folder you choose and are never uploaded anywhere except the private sync folder (such as your own iCloud) you select; **do not place the backup folder in a public or shared location**.
+- Backups read local git commit history without changing repositories, and remote URLs are not recorded.
+- Only two network requests, neither carrying any local information: a weekly download of a public model price list, and an update check against GitHub Releases (can be turned off in Settings).
 
 ## Build from source
 
-Requires the Xcode command line tools and zstd (`brew install zstd`):
+Requires Go 1.24+ (pure Go, zero CGO) and Xcode command line tools on macOS:
 
 ```bash
-zsh 代码/应用/build.sh install
+zsh mac/build.sh install
 ```
 
-Without a signing certificate, the build is ad-hoc signed. See [开发说明.md](开发说明.md) (Chinese) for development notes.
+On Windows, run `pwsh win/build.ps1`. Without a signing certificate, the macOS build is ad-hoc signed. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (Chinese) for development notes.
 
 ## License
 

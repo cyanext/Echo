@@ -1,0 +1,17 @@
+* text=auto eol=lf
+*.jsonl text eol=lf
+*.json text eol=lf
+*.go text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.svg text eol=lf
+*.sh text eol=lf
+*.swift text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.ico binary
+*.png binary

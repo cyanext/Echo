@@ -8,7 +8,7 @@ set -e
 REPO=cyanext/Echo
 [[ "$(uname -m)" == arm64 ]] || { echo "回响只支持 Apple 芯片的 Mac" >&2; exit 1; }
 [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]] || { echo "回响需要 macOS 14 或更新的版本" >&2; exit 1; }
-url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep -o '"browser_download_url": *"[^"]*\.zip"' | head -1 | sed -E 's/.*"(https[^"]+)"/\1/')
+url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep -o '"browser_download_url": *"[^"]*\.zip"' | grep -vi 'win' | head -1 | sed -E 's/.*"(https[^"]+)"/\1/')
 [[ -n "$url" ]] || { echo "没找到安装包，请到 https://github.com/$REPO/releases 下载" >&2; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 echo "下载 ${url##*/}"

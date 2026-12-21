@@ -1,0 +1,300 @@
+/* ---------- 响应式框架布局：桌面端老回响双栏零冗余顶栏 + 手机端推拉抽屉 ---------- */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg);
+}
+
+/* 移动端专用顶栏（桌面端隐藏，彻底消除与总览/对话页头部的双标题栏重叠） */
+.bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
+  box-sizing: content-box;
+  flex: none;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.bar-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.bar-title strong {
+  font-weight: var(--weight-semibold);
+  font-size: 15px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#pageSubtitle {
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#pageSubtitle:empty { display: none; }
+
+.bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.view-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+.scrim { display: none; }
+.side-grip { display: none; }
+
+@media (min-width: 768px) {
+  :root {
+    --side-w: clamp(200px, var(--side-drag, 272px), min(420px, 100vw - 440px));
+  }
+  .side {
+    background: var(--side);
+    border-radius: 0 12px 12px 0;
+    border-right: 1px solid var(--side-edge);
+    box-shadow: var(--side-shadow);
+    z-index: 3;
+    transition: margin-left var(--motion-slow) var(--ease), visibility 0s;
+  }
+  .app.side-shut .side {
+    margin-left: calc(-1 * var(--side-w));
+    visibility: hidden;
+    transition: margin-left var(--motion-slow) var(--ease), visibility 0s var(--motion-slow);
+  }
+  .side-grip {
+    display: block;
+    position: absolute;
+    z-index: var(--z-grip);
+    top: 0;
+    bottom: 0;
+    left: calc(var(--side-w) - 5px);
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .app.side-shut .side-grip { display: none; }
+  .side-grip::after {
+    content: "";
+    position: absolute;
+    top: 20px;
+    bottom: 20px;
+    left: 4px;
+    width: 2px;
+    border-radius: 1px;
+    background: transparent;
+    transition: background-color var(--hover-fade);
+  }
+  .side-grip:hover::after { background: var(--line-strong); }
+  .app.side-drag .side-grip::after { background: var(--primary); }
+  .app.side-drag { cursor: col-resize; user-select: none; }
+}
+
+/* 移动端（<= 767px）：顶栏出现，侧栏收成推拉抽屉 */
+@media (max-width: 767px) {
+  .bar { display: flex; }
+  .app {
+    background: var(--side);
+    --push-w: clamp(280px, calc(100vw - 56px), 360px);
+    --push-dur: 0.26s;
+    --push-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: var(--z-local);
+    width: var(--push-w);
+    background: var(--side);
+    visibility: hidden;
+    transition: visibility 0s var(--push-dur);
+  }
+  .app.menu .side { visibility: visible; transition: visibility 0s; }
+  .main {
+    position: relative;
+    z-index: var(--z-main);
+    background: var(--bg);
+    overflow: hidden;
+    transition: transform var(--push-dur) var(--push-ease), border-radius var(--push-dur) var(--push-ease), box-shadow var(--push-dur) var(--push-ease);
+  }
+  .main::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-main);
+    border-radius: inherit;
+    background: var(--push-veil);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--push-dur) var(--push-ease), visibility 0s var(--push-dur);
+  }
+  .app.menu .main {
+    transform: translate3d(var(--push-w), 0, 0);
+    border-radius: 18px 0 0 18px;
+    box-shadow: var(--push-shadow);
+    pointer-events: none;
+  }
+  .app.menu .main::after { opacity: 1; visibility: visible; transition: opacity var(--push-dur) var(--push-ease), visibility 0s; }
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0 0 0 var(--push-w);
+    z-index: var(--z-scrim);
+    background: transparent;
+  }
+  .settings-back { display: grid; }
+  .settings-close { display: none; }
+  .sheet { align-items: flex-end; padding: 0; }
+  .sheet-card {
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  /* 移动端防 iOS 聚焦放大（输入框/下拉字号 >= 16px）与 44×44px 触控热区扩展 */
+  .search input,
+  .c-find input,
+  .r-find,
+  .set-input,
+  .set-select,
+  .sheet-field {
+    font-size: 16px;
+  }
+  .search-clear,
+  .sess-more-btn,
+  .side-logo-btn,
+  .c-btn,
+  .icon-btn {
+    position: relative;
+  }
+  .search-clear::after,
+  .sess-more-btn::after,
+  .side-logo-btn::after,
+  .c-btn::after,
+  .icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(44px, 100%);
+    height: max(44px, 100%);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* ---------- Windows 无边框一体化标题栏与极简 Win11 风格右上角窗口控制组 ---------- */
+.win { --win-controls-w: 148px; }
+.win .bar { padding-right: calc(12px + var(--win-controls-w)); }
+.win .ov-head { padding-right: calc(16px + var(--win-controls-w)); }
+.win .c-head-in { padding-right: calc(16px + var(--win-controls-w)); }
+.win .trash-page-head { padding-right: var(--win-controls-w); }
+.win .lb-bar { padding-right: calc(16px + var(--win-controls-w)); }
+@media (max-width: 767px) {
+  .win .settings-top { padding-right: calc(12px + var(--win-controls-w)); }
+  .win .c-rail.right .r-hd { padding-right: calc(8px + var(--win-controls-w)); }
+}
+/* 宽屏展开右侧「我的消息」栏时，窗口控制组位于右侧栏顶栏上方，正文顶栏无需再重复让位 */
+@media (min-width: 1120px) {
+  .win .conv.urail-open { padding-right: 304px; }
+  .win .conv.urail-open .c-rail.right.open { width: 304px; }
+  .win .conv.urail-open .c-head-in { padding-right: 32px; }
+  .win .conv.urail-open .c-rail.right .r-hd { padding-right: calc(8px + var(--win-controls-w)); }
+}
+
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: var(--z-win-ctrl);
+  display: flex;
+  align-items: stretch;
+  height: 52px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.win-controls::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--line-strong);
+  pointer-events: none;
+}
+.win-ctrl {
+  width: 46px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border-radius: 0;
+  cursor: pointer;
+  transition: background-color var(--hover-fade), color var(--hover-fade);
+}
+.win-ctrl > svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  flex: none;
+}
+.win-ctrl .win-ic-restore { display: none; }
+.win.win-max .win-ctrl .win-ic-max { display: none; }
+.win.win-max .win-ctrl .win-ic-restore { display: block; }
+@media (hover: hover) and (pointer: fine) {
+  .win-ctrl:hover {
+    background: color-mix(in srgb, var(--fg) 7%, transparent);
+    color: var(--fg);
+  }
+  .win-ctrl-close:hover {
+    background: var(--win-close-hover);
+    color: var(--win-close-fg);
+  }
+}
+.win-ctrl:active {
+  background: color-mix(in srgb, var(--fg) 11%, transparent);
+  color: var(--fg);
+}
+.win-ctrl-close:active {
+  background: var(--win-close-active);
+  color: var(--win-close-fg);
+}
+
+/* 减弱动态效果 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0.01ms;
+    --motion-slow: 0.01ms;
+    --hover-fade: 0.01ms;
+  }
+  .app { --push-dur: 0.01ms; }
+  .ui-skel, .trend-line, .flash { animation: none; }
+}

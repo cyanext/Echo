@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'">
+<meta name="theme-color" content="#ffffff">
+<title>回响</title>
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/side.css">
+<link rel="stylesheet" href="css/thread.css">
+<link rel="stylesheet" href="css/overview.css">
+<link rel="stylesheet" href="css/settings.css">
+<link rel="stylesheet" href="css/onboard.css">
+<link rel="stylesheet" href="css/sheet.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/hover.css">
+<link rel="modulepreload" href="main.js">
+<link rel="modulepreload" href="bus.js">
+<link rel="modulepreload" href="shell.js">
+<link rel="modulepreload" href="net.js">
+<link rel="modulepreload" href="ui.js">
+<link rel="modulepreload" href="state.js">
+<link rel="modulepreload" href="icons.js">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="scrim" id="scrim" hidden></div>
+
+  <aside class="side" id="side" aria-label="会话目录">
+    <div class="side-top" data-app-drag>
+      <div class="side-picks" id="sidePicks"></div>
+    </div>
+
+    <div class="search" id="searchBox">
+      <span class="search-ic" id="searchIcon" aria-hidden="true"></span>
+      <input id="globalSearch" type="search" placeholder="搜索全部会话" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="搜索全部会话">
+      <button class="search-clear" id="searchClear" type="button" aria-label="清空搜索" hidden></button>
+    </div>
+
+    <nav class="side-list" id="sideList" aria-label="会话列表"></nav>
+
+    <div class="side-bar" id="sideBar">
+      <div class="side-status-wrap" id="sideStatusWrap">
+        <span class="side-cloud-ic" id="sideCloudIc" aria-hidden="true"></span>
+        <span class="side-status-text" id="sideStatusText">已就绪</span>
+        <button class="side-sync-btn" id="backupBtn" type="button" aria-label="立即备份" data-tip="立即备份"></button>
+      </div>
+      <button class="side-logo-btn" id="logoMenuBtn" type="button" aria-label="回响菜单" aria-haspopup="menu" aria-expanded="false" data-tip="回响"></button>
+    </div>
+  </aside>
+
+  <div class="side-grip" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="拖动调整侧栏宽度" title="拖动调整宽度，双击还原"></div>
+
+  <main class="main" id="main">
+    <header class="bar" id="topBar" data-app-drag>
+      <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="展开或收起目录" title="会话目录"></button>
+      <div class="bar-title" id="barTitle">
+        <strong id="pageTitle">总览</strong>
+        <span id="pageSubtitle"></span>
+      </div>
+      <div class="bar-actions" id="barActions"></div>
+    </header>
+
+    <div class="view-host" id="viewHost">
+      <section class="view" id="viewOverview" aria-label="使用总览" hidden></section>
+      <section class="view" id="viewSession" aria-label="会话详情" hidden></section>
+      <section class="view" id="viewTrash" aria-label="最近删除" hidden></section>
+    </div>
+  </main>
+
+  <section class="settings" id="settings" hidden>
+    <div class="settings-card" id="settingsCard" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
+      <header class="settings-top" id="settingsHead" data-app-drag>
+        <button class="icon-btn settings-back" id="settingsBack" type="button" aria-label="返回" title="返回"></button>
+        <strong id="settingsTitle">通用</strong>
+        <div class="settings-top-r">
+          <div class="seg" id="settingsSeg" role="tablist" aria-label="设置分组">
+            <button class="seg-btn on" type="button" role="tab" aria-selected="true" data-set-tab="general">通用</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-set-tab="storage">存储</button>
+          </div>
+          <button class="icon-btn settings-close" id="settingsClose" type="button" aria-label="关闭设置" title="关闭"></button>
+        </div>
+      </header>
+      <div class="settings-page" id="settingsPage"></div>
+    </div>
+  </section>
+
+  <section class="onboard" id="onboard" aria-label="首次引导" data-app-drag hidden></section>
+</div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-card" id="sheetCard" role="dialog" aria-modal="true" tabindex="-1"></div>
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="查看大图" hidden>
+  <div class="lb-bar" data-app-drag>
+    <span class="lb-name" id="lbName"></span>
+    <div class="lb-acts">
+      <button class="lb-btn" id="lbReveal" type="button" hidden>在文件管理器中显示</button>
+      <button class="lb-btn icon" id="lbClose" type="button" aria-label="关闭大图预览"></button>
+    </div>
+  </div>
+  <div class="lb-stage" id="lbStage">
+    <img id="lbImg" alt="">
+  </div>
+</div>
+
+<div class="pop-layer" id="popLayer" hidden></div>
+<div class="ui-tip" id="uiTip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="vendor/marked.min.js" defer></script>
+<script src="vendor/purify.min.js" defer></script>
+<script src="vendor/highlight.min.js" defer></script>
+<script type="module" src="main.js"></script>
+</body>
+</html>

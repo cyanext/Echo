@@ -1,0 +1,107 @@
+name: Build & Test
+
+on:
+  push:
+    branches:
+      - main
+      - "ci-*"
+      - "win-*"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows-go-test:
+    name: Windows Go Tests (windows-amd64)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet & unit tests (windows-amd64)
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
+          go test -count=1 -p 2 ./...
+          if ($LASTEXITCODE -ne 0) { throw "go test failed" }
+
+  windows-shell-build:
+    name: Windows Desktop Shell (MSVC + WebView2)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build bin\echo.exe & Echo.exe (MSVC + WebView2)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\win\build.ps1 -Arch amd64
+          $goExe = Get-Item "win/dist/bin/echo.exe"
+          $shellExe = Get-Item "win/dist/Echo.exe"
+          if ($goExe.Length -lt 5MB) { throw "win/dist/bin/echo.exe size unexpected: $($goExe.Length)" }
+          if ($shellExe.Length -lt 100KB) { throw "win/dist/Echo.exe size unexpected: $($shellExe.Length)" }
+          $verOut = & $goExe.FullName version
+          if ($LASTEXITCODE -ne 0 -or -not ($verOut -match "0\.22\.0")) { throw "bin\echo.exe version unexpected: $verOut" }
+          Write-Host "bin\echo.exe version: $verOut"
+          @($goExe, $shellExe) | Format-Table FullName, Length
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Echo-win-amd64
+          path: |
+            win/dist/Echo.exe
+            win/dist/bin/echo.exe
+          if-no-files-found: error
+
+  macos-and-web:
+    name: macOS & Web (Go + Node + App Bundle)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Web syntax & unit tests
+        run: |
+          for f in web/*.js; do node --check "$f" || exit 1; done
+          node --test tests/web_arch.test.mjs tests/overview_test.mjs
+
+      - name: Go vet & unit tests (darwin)
+        run: |
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+
+      - name: Build macOS app bundle
+        run: zsh mac/build.sh

@@ -1,0 +1,64 @@
+/* ---------- 悬停交互：仅在支持精确指针的设备上生效，避免触屏残留悬停态 ---------- */
+@media (hover: hover) and (pointer: fine) {
+  button, a {
+    transition: color var(--hover-fade), background-color var(--hover-fade), box-shadow var(--hover-fade), opacity var(--hover-fade);
+  }
+  .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+  .btn:hover:not(:disabled, .primary, .danger, .ghost) { background: var(--surface-sub-hover); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--err-surface), var(--bad) 12%); }
+  .btn.ghost:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+  .seg-btn:not(.on):hover { color: var(--fg); }
+
+  .pick-btn:hover { background: var(--side-hover); color: var(--fg); }
+  .pick-item:hover { background: var(--on-side-hover); }
+  .side-overview-row:hover { background: var(--side-hover); }
+  .dir-row:hover { background: var(--side-hover); }
+  .dir-twist:hover { background: var(--on-side-hover); }
+  .sess-item:hover { background: var(--side-hover); }
+  .dir-more-rows:hover { background: var(--side-hover); color: var(--fg-muted); }
+  .dir-more-btn:hover, .sess-more-btn:hover { background: var(--on-side-hover); color: var(--fg); opacity: 1; }
+  .side-trash-head:hover, .side-trash-row:hover { background: var(--side-hover); }
+  .side-sync-btn:hover:not(:disabled), .side-logo-btn:hover { background: var(--side-hover); color: var(--fg); }
+  .sr-sess-row:hover, .sr-hit-row:hover, .sr-more-btn:hover { background: var(--side-hover); }
+  .mp-cell:not(:disabled, .on):hover, .mp-nav:not(:disabled):hover { background: var(--on-side-hover); }
+  .search-clear:hover { background: var(--on-side-hover); color: var(--fg); }
+
+  .c-btn:hover,
+  .c-find:hover,
+  .k-row:hover:not(.on),
+  .fold-head:hover,
+  .steps > summary:hover,
+  .step > details > summary:hover,
+  .step-quiet > summary:hover,
+  .br-btn:hover,
+  .br-n:hover,
+  .msg-copy:hover,
+  .code-copy:hover,
+  .ib:hover:not(:disabled),
+  .ms-item.ms-more:hover,
+  .toggle:hover,
+  .row.sess:not(.gone):hover,
+  .ob-skip-btn:hover { background: var(--bg-hover); }
+
+  :is(.pop-item, .c-menu label, .c-menu button, .br-menu button, .guess-item, .pmenu .mi):hover:not(:disabled) {
+    background: var(--glass-fill-hover);
+  }
+  .spark button:not(.on):hover span { background: var(--bar-idle-hover); transform: translateY(-1px); }
+  .mr .c[data-t]:hover { box-shadow: 0 0 0 1.5px var(--fg-muted); }
+  .lb-btn:hover { background: var(--glass-media-hover); }
+  .md a:hover, .c-branch:hover { text-decoration: underline; text-underline-offset: 2px; }
+  button.ref:hover { background: var(--chip-bg-hover); }
+  .pic:hover { box-shadow: var(--pic-shadow-hover); }
+
+  /* 桌面精确指针下隐藏次要行内按钮，悬停或键盘聚焦均显示 */
+  .dir-more-btn, .sess-more-btn { opacity: 0; }
+  .dir-row:is(:hover, :focus-within) .dir-more-btn,
+  .sess-item:is(:hover, :focus-within) .sess-more-btn { opacity: 1; }
+  .msg.user .msg-copy { opacity: 0; }
+  .msg.user:is(:hover, :focus-within) .msg-copy, .msg.user .msg-copy.done { opacity: 1; }
+  .br-row:not(.last, .has, .done, .open) { opacity: 0; }
+  .msg.ai:hover + .br-row, .br-row:is(:hover, :focus-within) { opacity: 1; }
+  .code-copy { opacity: 0.5; }
+  .code:is(:hover, :focus-within) .code-copy, .code-copy.done { opacity: 1; }
+}

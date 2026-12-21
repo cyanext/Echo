@@ -1,0 +1,49 @@
+#include <winver.h>
+#include "resource.h"
+
+#ifndef ECHO_VER_MAJOR
+#define ECHO_VER_MAJOR 0
+#endif
+#ifndef ECHO_VER_MINOR
+#define ECHO_VER_MINOR 22
+#endif
+#ifndef ECHO_VER_PATCH
+#define ECHO_VER_PATCH 0
+#endif
+#ifndef ECHO_VER_STR
+#define ECHO_VER_STR "0.22.0"
+#endif
+
+IDI_ECHO ICON "echo.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION ECHO_VER_MAJOR,ECHO_VER_MINOR,ECHO_VER_PATCH,0
+ PRODUCTVERSION ECHO_VER_MAJOR,ECHO_VER_MINOR,ECHO_VER_PATCH,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "Cyanext"
+            VALUE "FileDescription", "回响"
+            VALUE "FileVersion", ECHO_VER_STR
+            VALUE "InternalName", "Echo"
+            VALUE "OriginalFilename", "Echo.exe"
+            VALUE "ProductName", "回响"
+            VALUE "ProductVersion", ECHO_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

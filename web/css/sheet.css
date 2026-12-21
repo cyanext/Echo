@@ -1,0 +1,135 @@
+/* ---------- 弹窗、右键/操作菜单、悬浮提示与轻提示 ---------- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+.sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+}
+.sheet-card {
+  position: relative;
+  width: min(100%, 26rem);
+  max-height: 86dvh;
+  overflow-y: auto;
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  outline: none;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.sheet-head strong { font-size: var(--text-title); font-weight: var(--weight-semibold); color: var(--fg); }
+.sheet-note { margin: 0; font-size: var(--text-label); line-height: var(--leading-ui); color: var(--fg-muted); }
+.rename-form { display: flex; flex-direction: column; gap: var(--space-3); }
+.sheet-field {
+  width: 100%;
+  min-height: var(--hit);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  box-shadow: var(--field-border-dark);
+  color: var(--fg);
+  font: var(--text-body)/var(--leading-ui) var(--sans);
+}
+.sheet-field:focus { background: var(--bg-card); box-shadow: var(--field-focus-shadow); outline: 0; }
+.sheet-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-label);
+  color: var(--fg);
+  cursor: pointer;
+}
+.sheet-check input { width: 16px; height: 16px; accent-color: var(--primary); }
+.sheet-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+.guess-list { display: flex; flex-direction: column; gap: var(--space-1); max-height: 40dvh; overflow-y: auto; }
+.guess-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--hit);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--glass-fill);
+  text-align: left;
+}
+.guess-name { font-size: var(--text-label); font-weight: var(--weight-medium); color: var(--fg); }
+.guess-path { font-size: var(--text-note); color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 全局浮动菜单层 */
+.pop-layer { position: fixed; inset: 0; z-index: var(--z-pop); }
+.pop-menu {
+  position: fixed;
+  z-index: var(--z-pop);
+  min-width: 184px;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: var(--space-1);
+  border-radius: var(--radius-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 38px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-item);
+  font-size: var(--text-label);
+  color: var(--fg);
+  text-align: left;
+}
+.pop-item svg { width: 15px; height: 15px; color: var(--fg-muted); }
+.pop-item.danger, .pop-item.danger svg { color: var(--err-fg); }
+.pop-item:disabled { opacity: 0.45; }
+.pop-sep { height: 1px; margin: 4px var(--space-2); background: var(--glass-sep); }
+
+/* 悬停提示气泡：--z-tip (66) 严格低于灯箱 --z-viewer (70) */
+.ui-tip {
+  position: fixed;
+  z-index: var(--z-tip);
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: var(--radius-item);
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font: var(--text-note)/var(--leading-ui) var(--sans);
+  white-space: pre-line;
+  box-shadow: var(--elev-2);
+  pointer-events: none;
+}
+
+/* 轻提示胶囊 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px));
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  max-width: min(90vw, 420px);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full);
+  color: var(--fg);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
