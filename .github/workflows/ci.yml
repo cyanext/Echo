@@ -64,7 +64,7 @@ jobs:
           if ($shellExe.Length -lt 100KB) { throw "win/dist/Echo.exe size unexpected: $($shellExe.Length)" }
           if (-not $setupExe -or $setupExe.Length -lt 3MB) { throw "installer exe missing or too small" }
           $verOut = & $goExe.FullName version
-          if ($LASTEXITCODE -ne 0 -or -not ($verOut -match "0\.22\.0")) { throw "bin\echo.exe version unexpected: $verOut" }
+          if ($LASTEXITCODE -ne 0 -or -not ($verOut -match "0\.22\.1")) { throw "bin\echo.exe version unexpected: $verOut" }
           Write-Host "bin\echo.exe version: $verOut"
           @($goExe, $shellExe, $setupExe) | Format-Table FullName, Length
 

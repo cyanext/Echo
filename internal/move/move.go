@@ -198,10 +198,17 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 	}
 
 	fromPrefix := osutil.NormalizedPrefix(from)
-	allCands := append([]provider.Session(nil), sessions...)
+	allCands := make([]provider.Session, 0, len(sessions))
 	seenKey := map[string]bool{}
-	for _, s := range allCands {
-		seenKey[string(s.App)+"|"+s.SessionID] = true
+	for _, s := range sessions {
+		if s.Computer != myComputer {
+			continue
+		}
+		key := string(s.App) + "|" + s.SessionID
+		if !seenKey[key] {
+			seenKey[key] = true
+			allCands = append(allCands, s)
+		}
 	}
 	// 合并尚未备份但本机原目录已存在的会话
 	if reg != nil {

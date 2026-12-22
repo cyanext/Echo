@@ -13,7 +13,7 @@ $BinDir = Join-Path $Dist "bin"
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
 if (-not $Version) {
-    $Version = if ($env:ECHO_VERSION) { $env:ECHO_VERSION } else { "0.22.0" }
+    $Version = if ($env:ECHO_VERSION) { $env:ECHO_VERSION } else { "0.22.1" }
 }
 
 Push-Location $Root

@@ -3,8 +3,8 @@
 # 用法：zsh mac/build.sh [install|release]
 set -e
 D="${0:A:h}"; ROOT="${D:h}"
-VERSION="${ECHO_VERSION:-0.22.0}"
-BUILD="${ECHO_BUILD:-60}"
+VERSION="${ECHO_VERSION:-0.22.1}"
+BUILD="${ECHO_BUILD:-61}"
 SIGN_REQ='identifier "com.cyanext.echo" and certificate leaf = H"b9501208416657f30b619c3b9376be6abd910576"'
 SIGN_KC="$HOME/Library/Keychains/echo-sign.keychain-db"
 if [[ "$1" == release ]] && ! { [[ -f "$SIGN_KC" ]] && security find-generic-password -s echo-sign-keychain >/dev/null 2>&1; }; then

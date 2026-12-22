@@ -3,7 +3,7 @@
 ; 支持静默升级：/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=<app> /ECHO_AUTORESTART=1
 
 #ifndef AppVersion
-  #define AppVersion "0.22.0"
+  #define AppVersion "0.22.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"

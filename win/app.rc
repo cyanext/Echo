@@ -8,10 +8,10 @@
 #define ECHO_VER_MINOR 22
 #endif
 #ifndef ECHO_VER_PATCH
-#define ECHO_VER_PATCH 0
+#define ECHO_VER_PATCH 1
 #endif
 #ifndef ECHO_VER_STR
-#define ECHO_VER_STR "0.22.0"
+#define ECHO_VER_STR "0.22.1"
 #endif
 
 IDI_ECHO ICON "echo.ico"

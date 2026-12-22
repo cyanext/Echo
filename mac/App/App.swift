@@ -203,7 +203,7 @@ final class EchoThinApp: NSObject, NSApplicationDelegate {
     @objc func openMainWindow() {
         guard let url = serverURL else { return }
         if mainWindow == nil {
-            let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.22.0"
+            let ver = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.22.1"
             mainWindow = MainWindow(url: url, token: serverToken, version: ver) { [weak self] in
                 self?.updateDockPolicy()
             }
