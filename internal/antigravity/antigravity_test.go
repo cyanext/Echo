@@ -188,3 +188,184 @@ func TestExternalMetaTitleOverridesFirstUserFallback(t *testing.T) {
 		t.Fatalf("外部索引标题必须覆盖首句兜底，实际=%q", sessions[0].Meta.Title)
 	}
 }
+
+func TestWorkspaceURIAndMoveOriginSessions(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	oldParent := filepath.Join(dir, "IT 系统")
+	oldDir := filepath.Join(oldParent, "续费计划方案分析-2026-12-16")
+	newDir := filepath.Join(oldParent, "合同与ARR改造项目")
+	_ = os.MkdirAll(newDir, 0o755)
+
+	oldURI := PathToWorkspaceURI(oldDir)
+	newURI := PathToWorkspaceURI(newDir)
+	parentURI := PathToWorkspaceURI(oldParent)
+	if ParseWorkspaceURIs(`["`+oldURI+`"]`) != oldDir {
+		t.Fatalf("PathToWorkspaceURI 与 ParseWorkspaceURIs 未互逆：uri=%q parsed=%q want=%q", oldURI, ParseWorkspaceURIs(`["`+oldURI+`"]`), oldDir)
+	}
+
+	cliRoot := filepath.Join(dir, "antigravity-cli")
+	_ = os.MkdirAll(filepath.Join(cliRoot, "conversations"), 0o755)
+	_ = os.MkdirAll(filepath.Join(cliRoot, "brain"), 0o755)
+
+	mainSID := "60eb2fa8-1e45-4fe1-957a-3617bf76c432"
+	subSID := "b7080d95-7982-485f-9122-a0ae54b29fb4"
+
+	// 构造 conversation_summaries.db（包含主会话与刚建无 transcript 的子会话）
+	sumPath := filepath.Join(cliRoot, "conversation_summaries.db")
+	sdb, err := sql.Open("sqlite", sumPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sdb.Exec(`
+CREATE TABLE conversation_summaries(
+  conversation_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  workspace_uris TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  parent_conversation_id TEXT NOT NULL DEFAULT '',
+  nesting_depth INTEGER NOT NULL DEFAULT 0,
+  raw_summary BLOB
+);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造含 f9(f1=oldURI, f2=parentURI 保留父级 git root) 与 f17(f1.f1=oldURI, f7=oldURI) 的 raw_summary
+	wsMsg := encodePBFields([]pbField{
+		{num: 1, wireType: 2, raw: []byte(oldURI)},
+		{num: 2, wireType: 2, raw: []byte(parentURI)},
+	})
+	trajMsg := encodePBFields([]pbField{
+		{num: 1, wireType: 2, raw: wsMsg},
+		{num: 7, wireType: 2, raw: []byte(oldURI)},
+	})
+	rawSummary := encodePBFields([]pbField{
+		{num: 1, wireType: 2, raw: []byte("ARR 数据修复")},
+		{num: 9, wireType: 2, raw: wsMsg},
+		{num: 17, wireType: 2, raw: trajMsg},
+	})
+	if _, err := sdb.Exec(
+		`INSERT INTO conversation_summaries(conversation_id, title, workspace_uris, status, parent_conversation_id, nesting_depth, raw_summary) VALUES(?,?,?,?,?,?,?),(?,?,?,?,?,?,?)`,
+		mainSID, "ARR 数据修复", `["`+oldURI+`"]`, "CASCADE_RUN_STATUS_IDLE", "", 0, rawSummary,
+		subSID, "子会话梳理", `["`+oldURI+`"]`, "CASCADE_RUN_STATUS_IDLE", mainSID, 1, rawSummary,
+	); err != nil {
+		t.Fatal(err)
+	}
+	sdb.Close()
+
+	// 构造主会话与子会话各自的 conversations/<sid>.db
+	execBlob := encodePBFields([]pbField{
+		{num: 10, wireType: 2, raw: buildPBStringField(12, oldURI)},
+		{num: 17, wireType: 2, raw: buildPBStringField(12, oldURI)},
+	})
+	for _, sid := range []string{mainSID, subSID} {
+		cdb, err := sql.Open("sqlite", filepath.Join(cliRoot, "conversations", sid+".db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = cdb.Exec(`
+CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB);
+CREATE TABLE executor_metadata(idx INTEGER PRIMARY KEY, data BLOB);
+INSERT INTO trajectory_metadata_blob VALUES('main', ?);
+INSERT INTO executor_metadata VALUES(1, ?);
+`, trajMsg, execBlob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cdb.Close()
+	}
+
+	// 将文件时间拨回 10 分钟前，避免触发 2 分钟活跃写保护
+	oldTime := time.Now().Add(-10 * time.Minute)
+	for _, pth := range []string{sumPath, filepath.Join(cliRoot, "conversations", mainSID+".db"), filepath.Join(cliRoot, "conversations", subSID+".db")} {
+		_ = os.Chtimes(pth, oldTime, oldTime)
+	}
+
+	// 写 history.jsonl
+	histPath := filepath.Join(cliRoot, "history.jsonl")
+	_ = os.WriteFile(histPath, []byte(`{"conversationId":"`+mainSID+`","workspace":"`+oldDir+`"}`+"\n"), 0o600)
+
+	p := &Provider{
+		HomeDir:      dir,
+		Origins:      []string{cliRoot},
+		DBBackupsDir: filepath.Join(dir, "db-backups"),
+		OpenCheck:    func(string) bool { return false },
+	}
+	found := p.ScanOriginByCWD(oldDir, oldDir+string(filepath.Separator), "MacMini")
+	if len(found) != 2 {
+		t.Fatalf("ScanOriginByCWD 应同时扫出主会话与子会话（2 条），实际=%d", len(found))
+	}
+
+	done, err := p.MoveOriginSessions(found, newDir, "")
+	if err != nil || len(done) != 2 {
+		t.Fatalf("MoveOriginSessions 失败：done=%d err=%v", len(done), err)
+	}
+
+	// 1. 校验 conversation_summaries.db 备份与字段更新
+	if baks, _ := os.ReadDir(p.DBBackupsDir); len(baks) == 0 {
+		t.Fatalf("修改 conversation_summaries.db 前未生成备份")
+	}
+	sdb2, err := sql.Open("sqlite", sumPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sdb2.Close()
+	for _, sid := range []string{mainSID, subSID} {
+		var ws string
+		var raw []byte
+		if err := sdb2.QueryRow(`SELECT workspace_uris, raw_summary FROM conversation_summaries WHERE conversation_id=?`, sid).Scan(&ws, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if ParseWorkspaceURIs(ws) != newDir {
+			t.Fatalf("sid=%s workspace_uris 未更新：%q", sid, ws)
+		}
+		if !strings.Contains(string(raw), newURI) || strings.Contains(string(raw), oldURI) {
+			t.Fatalf("sid=%s raw_summary URI 未完整替换", sid)
+		}
+		// 父级 git root（parentURI）不应被误改
+		if !strings.Contains(string(raw), parentURI) {
+			t.Fatalf("sid=%s 父级 git root URI 被误改", sid)
+		}
+		if _, ok := parsePBFields(raw); !ok {
+			t.Fatalf("sid=%s raw_summary protobuf 结构损坏", sid)
+		}
+	}
+
+	// 2. 校验 conversations/<sid>.db 内部 protobuf 与 quick_check
+	for _, sid := range []string{mainSID, subSID} {
+		cdb2, err := sql.Open("sqlite", filepath.Join(cliRoot, "conversations", sid+".db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var metaBlob, exBlob []byte
+		_ = cdb2.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id='main'`).Scan(&metaBlob)
+		_ = cdb2.QueryRow(`SELECT data FROM executor_metadata WHERE idx=1`).Scan(&exBlob)
+		cdb2.Close()
+		if !strings.Contains(string(metaBlob), newURI) || strings.Contains(string(metaBlob), oldURI) {
+			t.Fatalf("sid=%s trajectory_metadata_blob 未更新", sid)
+		}
+		if !strings.Contains(string(exBlob), newURI) || strings.Contains(string(exBlob), oldURI) {
+			t.Fatalf("sid=%s executor_metadata 未更新", sid)
+		}
+		if _, ok := parsePBFields(metaBlob); !ok {
+			t.Fatalf("sid=%s trajectory_metadata_blob protobuf 损坏", sid)
+		}
+		if _, ok := parsePBFields(exBlob); !ok {
+			t.Fatalf("sid=%s executor_metadata protobuf 损坏", sid)
+		}
+	}
+
+	// 3. 校验 history.jsonl 更新
+	hRaw, _ := os.ReadFile(histPath)
+	if !strings.Contains(string(hRaw), newDir) || strings.Contains(string(hRaw), oldDir) {
+		t.Fatalf("history.jsonl 未更新：%s", string(hRaw))
+	}
+
+	// 4. 校验环境变量 ANTIGRAVITY_CONVERSATION_ID 命中当前运行会话
+	pLive := &Provider{HomeDir: dir, Origins: []string{cliRoot}}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", mainSID)
+	if !pLive.IsSessionOpen(mainSID) {
+		t.Fatalf("环境变量匹配当前会话时 IsSessionOpen 应返回 true")
+	}
+}

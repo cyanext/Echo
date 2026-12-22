@@ -110,6 +110,31 @@ func (app *App) cmdMv(a parsedArgs) (string, error) {
 		fmt.Fprintf(&b, "[预览 --dry-run] %s\n将迁移 %d 个会话，%d 份项目记忆", folderAct, res.Moved, len(res.MetaPlans))
 		for _, g := range res.Groups {
 			fmt.Fprintf(&b, "\n  %s -> %s（%d 个会话）", g.From, g.To, len(g.Sessions))
+			for _, s := range g.Sessions {
+				sid := s.SessionID
+				if len(sid) > 8 {
+					sid = sid[:8]
+				}
+				appTitle := string(s.App)
+				if p, ok := app.Registry.Get(s.App); ok {
+					appTitle = p.Display().Title
+				}
+				fmt.Fprintf(&b, "\n    - [%s] %s  %s", appTitle, sid, s.DisplayTitle())
+			}
+		}
+		if len(res.OpenSessions) > 0 {
+			fmt.Fprintf(&b, "\n警告：以下 %d 个会话正在运行，无法热切换，执行前请先关闭：", len(res.OpenSessions))
+			for _, osess := range res.OpenSessions {
+				sid := osess.SessionID
+				if len(sid) > 8 {
+					sid = sid[:8]
+				}
+				appTitle := string(osess.App)
+				if p, ok := app.Registry.Get(osess.App); ok {
+					appTitle = p.Display().Title
+				}
+				fmt.Fprintf(&b, "\n  - [%s] %s  %s", appTitle, sid, osess.Title)
+			}
 		}
 		if len(res.Conflicts) > 0 {
 			fmt.Fprintf(&b, "\n记忆同名冲突（不会覆盖）：%s", strings.Join(res.Conflicts, "、"))
@@ -122,6 +147,9 @@ func (app *App) cmdMv(a parsedArgs) (string, error) {
 	}
 	if len(res.Conflicts) > 0 {
 		msg += "\n记忆同名未覆盖：" + strings.Join(res.Conflicts, "、")
+	}
+	if len(res.Errors) > 0 {
+		msg += "\n部分迁移提示：\n  - " + strings.Join(res.Errors, "\n  - ")
 	}
 	return msg, nil
 }

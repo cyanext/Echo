@@ -5,9 +5,11 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -134,6 +136,39 @@ func VacuumInto(ctx context.Context, db *sql.DB, dst string) error {
 	escaped := strings.ReplaceAll(dst, "'", "''")
 	_, err := db.ExecContext(ctx, "VACUUM INTO '"+escaped+"'")
 	return err
+}
+
+// BackupKeep 将 SQLite 快照备份至 backupsDir（按 prefix + 时间戳命名），并保留最近 keep 份。
+func BackupKeep(ctx context.Context, db *sql.DB, backupsDir, prefix string, keep int) error {
+	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
+		return err
+	}
+	stamp := time.Now().Format("20060102-150405")
+	out := filepath.Join(backupsDir, prefix+"-"+stamp+".sqlite")
+	for i := 2; ; i++ {
+		if _, err := os.Stat(out); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		out = filepath.Join(backupsDir, fmt.Sprintf("%s-%s-%d.sqlite", prefix, stamp, i))
+	}
+	if err := VacuumInto(ctx, db, out); err != nil {
+		return err
+	}
+	if keep <= 0 {
+		keep = 10
+	}
+	entries, _ := os.ReadDir(backupsDir)
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), prefix+"-") && strings.HasSuffix(e.Name(), ".sqlite") {
+			files = append(files, e.Name())
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i] > files[j] })
+	for _, name := range files[min(keep, len(files)):] {
+		_ = os.Remove(filepath.Join(backupsDir, name))
+	}
+	return nil
 }
 
 // RetryBusy 对 SQLITE_BUSY / database is locked 做有界指数退避重试。

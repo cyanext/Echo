@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cyanext/echo/internal/config"
 	"github.com/cyanext/echo/internal/jsonl"
 	"github.com/cyanext/echo/internal/osutil"
 	"github.com/cyanext/echo/internal/provider"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,8 +27,14 @@ const (
 )
 
 type Provider struct {
-	HomeDir string
-	Origins []string
+	HomeDir      string
+	Origins      []string
+	DBBackupsDir string
+	OpenCheck    func(string) bool
+
+	openMu       sync.Mutex
+	openCacheAt  time.Time
+	openCacheIDs map[string]bool
 }
 
 func New() *Provider { return &Provider{} }
@@ -45,9 +53,15 @@ func (p *Provider) Display() provider.Display {
 }
 func (p *Provider) Caps() provider.Caps {
 	return provider.Caps{
-		CanSyncLocal: true, HasExternalIndex: true, SupportsSharedIndex: true,
+		CanSyncLocal: true, CanMoveOrigin: true, HasExternalIndex: true, SupportsSharedIndex: true,
 		ShortIDLength: 8, EnvSessionIDKey: "ANTIGRAVITY_CONVERSATION_ID",
 	}
+}
+func (p *Provider) backupsDir() string {
+	if p.DBBackupsDir != "" {
+		return p.DBBackupsDir
+	}
+	return filepath.Join(config.DefaultSupportDir(), "Antigravity 数据库备份")
 }
 func (p *Provider) OriginDir() string { return p.allOrigins()[0] }
 func (p *Provider) ProtectedPaths(home string) []string {
@@ -76,9 +90,6 @@ func (p *Provider) Rename(_ provider.Session, _ string) error {
 func (p *Provider) AfterDeleteOrigin(_ []string) error { return nil }
 func (p *Provider) AutoDeleteCandidates(string, int, time.Time) []provider.AutoDeleteCandidate {
 	return nil
-}
-func (p *Provider) MoveOriginSessions([]provider.Session, string, string) ([]provider.Session, error) {
-	return nil, nil
 }
 
 // --- 发现与元数据 ---
@@ -251,6 +262,9 @@ func ParseWorkspaceURIs(raw string) string {
 			first = dec
 		} else {
 			first = without
+		}
+		if len(first) >= 3 && first[0] == '/' && ((first[1] >= 'A' && first[1] <= 'Z') || (first[1] >= 'a' && first[1] <= 'z')) && first[2] == ':' {
+			first = first[1:]
 		}
 	}
 	for len(first) > 1 && strings.HasSuffix(first, "/") {

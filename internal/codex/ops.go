@@ -20,33 +20,7 @@ import (
 // --- SQLite state_5.sqlite、恢复、删除与移动 ---
 
 func BackupDB(db *sql.DB, backupsDir string) error {
-	if err := os.MkdirAll(backupsDir, 0o700); err != nil {
-		return err
-	}
-	stamp := time.Now().Format("20060102-150405")
-	out := filepath.Join(backupsDir, fmt.Sprintf("state_5-%s.sqlite", stamp))
-	for i := 2; ; i++ {
-		if _, err := os.Stat(out); errors.Is(err, os.ErrNotExist) {
-			break
-		}
-		out = filepath.Join(backupsDir, fmt.Sprintf("state_5-%s-%d.sqlite", stamp, i))
-	}
-	if err := sqlite.VacuumInto(context.Background(), db, out); err != nil {
-		return err
-	}
-	if entries, err := os.ReadDir(backupsDir); err == nil {
-		var files []string
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".sqlite") {
-				files = append(files, e.Name())
-			}
-		}
-		sort.Slice(files, func(i, j int) bool { return files[i] > files[j] })
-		for _, name := range files[min(10, len(files)):] {
-			_ = os.Remove(filepath.Join(backupsDir, name))
-		}
-	}
-	return nil
+	return sqlite.BackupKeep(context.Background(), db, backupsDir, "state_5", 10)
 }
 
 func RemoveThreads(dbPath, backupsDir string, ids []string) (int, error) {

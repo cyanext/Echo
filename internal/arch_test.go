@@ -65,15 +65,15 @@ var forbiddenToolLiterals = map[string]bool{
 
 var packageLineLimits = map[string]int{
 	"internal/jsonl":       150,
-	"internal/sqlite":      200,
+	"internal/sqlite":      210,
 	"internal/slim":        360,
 	"internal/sharedindex": 430,
 	"internal/export":      250,
 }
 
-// 经架构拆分、全删打码、补齐旧版全量功能并接入唯一文件安全闸门/Windows跨卷安全删除/原子批次修复后的生产代码预算红线
+// 经架构拆分、全删打码、补齐旧版全量功能并接入 Antigravity 迁移与活会话检测后的生产代码预算红线
 const (
-	totalProdLineLimit = 16200
+	totalProdLineLimit = 16500
 	maxSingleFileLines = 850
 )
 

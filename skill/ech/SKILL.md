@@ -62,7 +62,7 @@ ech list --since 2026-11-16 --until 2026-11-22 --detail
 ech list --since 2026-11-16 --until 2026-11-22 --json
 # 最近 7 天、只看文件夹路径或项目里有 NAS 的（和 search 的 --project 同一个比法）
 ech list --since 7d --project NAS
-# 改文件夹名，本机的会话（Claude Code、Codex）随之移动；先 --dry-run 看会移动几个会话、哪些不移动
+# 改文件夹名，本机的会话（Claude Code、Codex、Antigravity）随之移动；先 --dry-run 看会移动几个会话、是否有运行中会话阻塞
 ech mv ~/Documents/Projects/demo-app ~/Documents/Projects/demo-app-v2 --dry-run
 ech mv ~/Documents/Projects/demo-app ~/Documents/Projects/demo-app-v2
 # 备份并更新索引和总览数据
@@ -90,6 +90,6 @@ ech schema read
 - 给用户引用原话时写会话标题和日期。
 - `ech list` 的提交和总览是同一份：本机仓库现读，加上各台电脑备份时记下的提交记录（另一台电脑上提交、本机还没拉到的，本机没有这个仓库的，都在），按提交号去重。另一台电脑当天的提交要等它备份过才有，急用时先在那台运行 `ech backup`。
 - `ech list` 第一行写了总览数据是什么时候更新的，`search`、`segments` 写了索引是什么时候更新的；比要查的内容早就先 `ech backup`。
-- `ech mv` 先 `--dry-run`，把会移动几个会话、几份记忆、哪些不移动告诉用户；有会话正在进行时它整个不动，让用户结束那个会话再改。
+- `ech mv` 先 `--dry-run`，把会移动的会话（含 Claude Code、Codex、Antigravity 及子会话）、几份记忆和是否有运行中会话告诉用户；有会话正在进行或被进程打开时执行会被拦下，避免半迁移，须先关闭对应会话再执行。
 - 记忆在新位置有同名文件时不覆盖，执行后会列出这些文件；对应不上唯一文件夹的记忆不移动。把这两类原样告诉用户，由用户决定怎么处理，不自己合并。
 - 命令找不到（command not found）：让用户打开回响，在设置「通用」的「命令行工具」一行点「安装」。

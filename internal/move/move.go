@@ -161,13 +161,21 @@ type PlannedGroup struct {
 	Sessions []provider.Session `json:"sessions"`
 }
 
+type OpenSessionInfo struct {
+	App       provider.Source `json:"app"`
+	SessionID string          `json:"sessionId"`
+	Title     string          `json:"title"`
+	CWD       string          `json:"cwd"`
+}
+
 type DirMoveResult struct {
-	Moved      int                        `json:"moved"`
-	FolderMove bool                       `json:"folderMove,omitempty"`
-	Groups     []PlannedGroup             `json:"groups,omitempty"`
-	MetaPlans  []provider.ProjectMetaPlan `json:"metaPlans,omitempty"`
-	Conflicts  []string                   `json:"conflicts,omitempty"`
-	Errors     []string                   `json:"errors"`
+	Moved        int                        `json:"moved"`
+	FolderMove   bool                       `json:"folderMove,omitempty"`
+	Groups       []PlannedGroup             `json:"groups,omitempty"`
+	OpenSessions []OpenSessionInfo          `json:"openSessions,omitempty"`
+	MetaPlans    []provider.ProjectMetaPlan `json:"metaPlans,omitempty"`
+	Conflicts    []string                   `json:"conflicts,omitempty"`
+	Errors       []string                   `json:"errors"`
 }
 
 func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backupRoot string, reg *provider.Registry, sessions []provider.Session) (DirMoveResult, error) {
@@ -211,6 +219,7 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 	}
 
 	groups := map[string]*PlannedGroup{}
+	openSeen := map[string]bool{}
 	for _, s := range allCands {
 		if s.Computer != myComputer {
 			continue
@@ -227,7 +236,16 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 		if reg != nil {
 			if p, ok := reg.Get(s.App); ok {
 				if checker, ok := p.(provider.SessionOpenChecker); ok && checker.IsSessionOpen(s.SessionID) {
-					return res, fmt.Errorf("会话「%s」当前正在打开中，请关闭后再移动文件夹", s.DisplayTitle())
+					key := string(s.App) + "|" + s.SessionID
+					if !openSeen[key] {
+						openSeen[key] = true
+						res.OpenSessions = append(res.OpenSessions, OpenSessionInfo{
+							App:       s.App,
+							SessionID: s.SessionID,
+							Title:     s.DisplayTitle(),
+							CWD:       realCWD,
+						})
+					}
 				}
 			}
 		}
@@ -238,6 +256,12 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 		}
 		g.Sessions = append(g.Sessions, s)
 	}
+	sort.Slice(res.OpenSessions, func(i, j int) bool {
+		if res.OpenSessions[i].App != res.OpenSessions[j].App {
+			return res.OpenSessions[i].App < res.OpenSessions[j].App
+		}
+		return res.OpenSessions[i].SessionID < res.OpenSessions[j].SessionID
+	})
 
 	if opts.MoveFolder {
 		if _, err := os.Stat(to); err == nil {
@@ -293,6 +317,10 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 			res.Moved += len(g.Sessions)
 		}
 		return res, nil
+	}
+
+	if len(res.OpenSessions) > 0 {
+		return res, formatOpenSessionsError(res.OpenSessions, reg)
 	}
 
 	if opts.MoveFolder {
@@ -354,6 +382,33 @@ func MoveDirWithOpts(fromRaw, toRaw string, opts MoveOptions, myComputer, backup
 		}
 	}
 	return res, nil
+}
+
+func formatOpenSessionsError(list []OpenSessionInfo, reg *provider.Registry) error {
+	appName := func(app provider.Source) string {
+		if reg != nil {
+			if p, ok := reg.Get(app); ok && p.Display().Title != "" {
+				return p.Display().Title
+			}
+		}
+		return string(app)
+	}
+	shortID := func(id string) string {
+		if len(id) > 8 {
+			return id[:8]
+		}
+		return id
+	}
+	if len(list) == 1 {
+		s := list[0]
+		return fmt.Errorf("会话「%s」（%s %s）当前正在运行，无法热切换，请先关闭后再移动文件夹", s.Title, appName(s.App), shortID(s.SessionID))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "以下 %d 个会话当前正在运行，无法热切换，请先关闭后再移动文件夹：", len(list))
+	for _, s := range list {
+		fmt.Fprintf(&b, "\n  - [%s] %s  %s", appName(s.App), shortID(s.SessionID), s.Title)
+	}
+	return errors.New(b.String())
 }
 
 // --- 文件夹丢失/改名模糊猜找 ---
