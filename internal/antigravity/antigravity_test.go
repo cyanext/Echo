@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,9 +283,10 @@ INSERT INTO executor_metadata VALUES(1, ?);
 		_ = os.Chtimes(pth, oldTime, oldTime)
 	}
 
-	// 写 history.jsonl
+	// 写 history.jsonl（用 json.Marshal 兼容 Windows 反斜杠路径）
 	histPath := filepath.Join(cliRoot, "history.jsonl")
-	_ = os.WriteFile(histPath, []byte(`{"conversationId":"`+mainSID+`","workspace":"`+oldDir+`"}`+"\n"), 0o600)
+	histLine, _ := json.Marshal(map[string]string{"conversationId": mainSID, "workspace": oldDir})
+	_ = os.WriteFile(histPath, append(histLine, '\n'), 0o600)
 
 	p := &Provider{
 		HomeDir:      dir,
@@ -358,8 +360,9 @@ INSERT INTO executor_metadata VALUES(1, ?);
 
 	// 3. 校验 history.jsonl 更新
 	hRaw, _ := os.ReadFile(histPath)
-	if !strings.Contains(string(hRaw), newDir) || strings.Contains(string(hRaw), oldDir) {
-		t.Fatalf("history.jsonl 未更新：%s", string(hRaw))
+	var hObj map[string]string
+	if err := json.Unmarshal(hRaw, &hObj); err != nil || hObj["workspace"] != newDir {
+		t.Fatalf("history.jsonl 未更新：raw=%s parsed=%+v want=%q", string(hRaw), hObj, newDir)
 	}
 
 	// 4. 校验环境变量 ANTIGRAVITY_CONVERSATION_ID 命中当前运行会话

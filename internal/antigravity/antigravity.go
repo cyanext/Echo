@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -265,6 +266,9 @@ func ParseWorkspaceURIs(raw string) string {
 		}
 		if len(first) >= 3 && first[0] == '/' && ((first[1] >= 'A' && first[1] <= 'Z') || (first[1] >= 'a' && first[1] <= 'z')) && first[2] == ':' {
 			first = first[1:]
+			if runtime.GOOS == "windows" {
+				first = filepath.FromSlash(first)
+			}
 		}
 	}
 	for len(first) > 1 && strings.HasSuffix(first, "/") {

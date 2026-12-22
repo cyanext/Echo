@@ -36,6 +36,14 @@ func TestGuessFindsMovedAndRenamedFolders(t *testing.T) {
 
 func TestMoveDirDetectsOpenAntigravityAndPreventsHalfMigration(t *testing.T) {
 	root := t.TempDir()
+	// 隔离用户目录与 Windows AppData 环境变量，避免在 Windows Runner 的 AppData\Local\Temp 下触发受保护目录拦截
+	fakeHome := filepath.Join(root, "fake-home")
+	_ = os.MkdirAll(fakeHome, 0o755)
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("APPDATA", filepath.Join(fakeHome, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(fakeHome, "AppData", "Local"))
+
 	oldDir := filepath.Join(root, "proj-old")
 	newDir := filepath.Join(root, "proj-new")
 	_ = os.MkdirAll(oldDir, 0o755)
